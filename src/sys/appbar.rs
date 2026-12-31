@@ -29,14 +29,15 @@ pub struct AppBar {
 pub fn register(core: HWND) {
     CORE.store(id(core), std::sync::atomic::Ordering::Relaxed);
     unsafe {
-        let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: crate::ui::window::instance(), lpszClassName: CLASS, ..Default::default() };
+        let wc =
+            WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: crate::ui::window::instance(), lpszClassName: CLASS, ..Default::default() };
         RegisterClassW(&wc);
     }
 }
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == MSG {
-        push(CORE.load(std::sync::atomic::Ordering::Relaxed), Ev::AppBar { which: h.0 as usize as u32, code: wp.0 as u32, on: lp.0 != 0 });
+        push(CORE.load(std::sync::atomic::Ordering::Relaxed), Ev::AppBar { which: h.0 as usize as u32, code: wp.0 as u32 });
         return LRESULT(0);
     }
     DefWindowProcW(h, msg, wp, lp)
@@ -49,7 +50,20 @@ fn send(msg: u32, d: &mut APPBARDATA) -> usize {
 impl AppBar {
     pub fn new(edge: Edge, monitor: IRect, thickness: i32) -> Result<AppBar> {
         unsafe {
-            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, w!(""), WS_POPUP, monitor.l, monitor.t, 1, 1, None, None, Some(crate::ui::window::instance()), None)?;
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                CLASS,
+                w!(""),
+                WS_POPUP,
+                monitor.l,
+                monitor.t,
+                1,
+                1,
+                None,
+                None,
+                Some(crate::ui::window::instance()),
+                None,
+            )?;
             let mut b = AppBar { hwnd, edge, monitor, thickness };
             b.register();
             Ok(b)
@@ -67,7 +81,12 @@ impl AppBar {
     }
 
     fn data(&self) -> APPBARDATA {
-        APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, uEdge: if self.edge == Edge::Top { ABE_TOP } else { ABE_BOTTOM }, ..Default::default() }
+        APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            hWnd: self.hwnd,
+            uEdge: if self.edge == Edge::Top { ABE_TOP } else { ABE_BOTTOM },
+            ..Default::default()
+        }
     }
 
     fn wanted(&self) -> IRect {

@@ -56,7 +56,21 @@ impl Library {
         if !cx.apps.indexed {
             cx.work.send(Job::IndexApps);
         }
-        let mut l = Library { win, plate, luma, field: Field::new(cx.now), apps: vec![], pick: None, press: None, scroll: Spring::new(0.0, 0.22, 1.0).eps(0.2), open, drag_bar: None, dirty: true, closing: false, px: (ICON * k).round() as u32 };
+        let mut l = Library {
+            win,
+            plate,
+            luma,
+            field: Field::new(cx.now),
+            apps: vec![],
+            pick: None,
+            press: None,
+            scroll: Spring::new(0.0, 0.22, 1.0).eps(0.2),
+            open,
+            drag_bar: None,
+            dirty: true,
+            closing: false,
+            px: (ICON * k).round() as u32,
+        };
         l.filter(cx);
         l.draw(cx);
         l.win.show();
@@ -85,8 +99,10 @@ impl Library {
 
     pub fn filter(&mut self, cx: &mut Ctx) {
         let q = self.field.text.trim().to_string();
-        let hits: Vec<(i32, usize)> = cx.apps.installed.iter().enumerate().filter_map(|(i, a)| fuzzy::score(&q, &a.name).map(|s| (s, i))).collect();
-        let mut v: Vec<(i32, String, String)> = hits.into_iter().map(|(s, i)| (s, cx.apps.register_installed(i), cx.apps.installed[i].name.clone())).collect();
+        let hits: Vec<(i32, usize)> =
+            cx.apps.installed.iter().enumerate().filter_map(|(i, a)| fuzzy::score(&q, &a.name).map(|s| (s, i))).collect();
+        let mut v: Vec<(i32, String, String)> =
+            hits.into_iter().map(|(s, i)| (s, cx.apps.register_installed(i), cx.apps.installed[i].name.clone())).collect();
         if !q.is_empty() {
             v.sort_by_key(|x| std::cmp::Reverse(x.0));
         }
@@ -209,7 +225,14 @@ impl Library {
                     (Btn::Right, Some(i)) => {
                         let (key, _) = self.apps[i].clone();
                         let pinned = cx.cfg.dock.pins.clone().unwrap_or_default().iter().any(|p| cx.apps.register_pin(p) == key);
-                        let mut v = vec![Item::new("Open", Cmd::Launch(key.clone())), if pinned { Item::new("Remove from Dock", Cmd::Unpin(key.clone())) } else { Item::new("Keep in Dock", Cmd::Pin(key.clone())) }];
+                        let mut v = vec![
+                            Item::new("Open", Cmd::Launch(key.clone())),
+                            if pinned {
+                                Item::new("Remove from Dock", Cmd::Unpin(key.clone()))
+                            } else {
+                                Item::new("Keep in Dock", Cmd::Pin(key.clone()))
+                            },
+                        ];
                         if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty()) {
                             v.push(Item::separator());
                             v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", a.path), vec![])));
@@ -266,7 +289,13 @@ impl Library {
         let grid = self.grid();
         c.push_clip(rect(p.x, grid.y - 4.0, p.w, grid.h + 4.0));
         if self.apps.is_empty() {
-            let msg = if !cx.apps.indexed { "Finding your apps…" } else if self.field.is_empty() { "No apps found" } else { "No matching apps" };
+            let msg = if !cx.apps.indexed {
+                "Finding your apps…"
+            } else if self.field.is_empty() {
+                "No apps found"
+            } else {
+                "No matching apps"
+            };
             c.text(msg, rect(p.x, grid.y + 60.0, p.w, 30.0), Style::new(15.0).medium().center(), ink.alpha(0.55));
         }
         for i in 0..self.apps.len() {

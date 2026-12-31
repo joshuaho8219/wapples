@@ -190,7 +190,7 @@ impl App {
                     _ => self.cx.cmd(Cmd::NextWindow),
                 }
             }
-            Ev::AppBar { which, code, on } => {
+            Ev::AppBar { which, code } => {
                 const POSCHANGED: u32 = 1;
                 const FULLSCREEN: u32 = 2;
                 if code == POSCHANGED {
@@ -201,7 +201,6 @@ impl App {
                         b.reapply();
                     }
                 } else if code == FULLSCREEN {
-                    let _ = on;
                     self.check_fullscreen();
                 }
             }

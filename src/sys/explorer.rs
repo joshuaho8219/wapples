@@ -46,7 +46,9 @@ pub fn selected(top: HWND) -> Option<String> {
         let desktop = matches!(class_name(top).as_str(), "Progman" | "WorkerW");
         if desktop {
             let mut h = 0;
-            let d = wins.FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH).ok()?;
+            let d = wins
+                .FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH)
+                .ok()?;
             return selection_of(&d);
         }
         // Explorer keeps one shell window per tab; the front tab is the first child of its class.

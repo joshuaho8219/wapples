@@ -92,7 +92,15 @@ impl Field {
             k @ (VK_LEFT | VK_RIGHT) => {
                 let back = k == VK_LEFT;
                 let (a, b) = self.sel();
-                self.caret = if a != b && !shift { if back { a } else { b } } else { self.step(self.caret, back, ctrl) };
+                self.caret = if a != b && !shift {
+                    if back {
+                        a
+                    } else {
+                        b
+                    }
+                } else {
+                    self.step(self.caret, back, ctrl)
+                };
                 if !shift {
                     self.anchor = self.caret;
                 }

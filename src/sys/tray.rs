@@ -125,8 +125,22 @@ impl TrayHost {
                 let wc = WNDCLASSW { lpfnWndProc: Some(p), hInstance: inst, lpszClassName: name, ..Default::default() };
                 RegisterClassW(&wc);
             }
-            let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), w!(""), WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0, None, None, Some(inst), None)?;
-            let _ = CreateWindowExW(WINDOW_EX_STYLE(0), w!("TrayNotifyWnd"), None, WS_CHILD, 0, 0, 0, 0, Some(hwnd), None, Some(inst), None);
+            let hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("Shell_TrayWnd"),
+                w!(""),
+                WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(inst),
+                None,
+            )?;
+            let _ =
+                CreateWindowExW(WINDOW_EX_STYLE(0), w!("TrayNotifyWnd"), None, WS_CHILD, 0, 0, 0, 0, Some(hwnd), None, Some(inst), None);
             let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
             HOST.store(id(hwnd), Relaxed);
             let h = TrayHost { hwnd, icons: vec![] };
@@ -161,7 +175,17 @@ impl TrayHost {
             wire::NIM_ADD | wire::NIM_MODIFY => {
                 // A MODIFY for an icon we never saw is an app updating one it added before we started.
                 let i = at.unwrap_or_else(|| {
-                    self.icons.push(TrayIcon { hwnd: m.hwnd, id: m.id, guid: m.guid, callback: 0, version: 0, tip: String::new(), hidden: false, image: None, stamp: 0 });
+                    self.icons.push(TrayIcon {
+                        hwnd: m.hwnd,
+                        id: m.id,
+                        guid: m.guid,
+                        callback: 0,
+                        version: 0,
+                        tip: String::new(),
+                        hidden: false,
+                        image: None,
+                        stamp: 0,
+                    });
                     self.icons.len() - 1
                 });
                 let ic = &mut self.icons[i];
@@ -296,7 +320,9 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             }
             3 => {
                 if let Some(q) = wire::parse_rect_query(bytes) {
-                    let r = RECTS.with(|r| r.borrow().iter().find(|x| (x.0 == q.hwnd && x.1 == q.id) || (q.guid != [0; 16] && x.2 == q.guid)).map(|x| x.3));
+                    let r = RECTS.with(|r| {
+                        r.borrow().iter().find(|x| (x.0 == q.hwnd && x.1 == q.id) || (q.guid != [0; 16] && x.2 == q.guid)).map(|x| x.3)
+                    });
                     if let Some(r) = r {
                         let (x, y) = if q.part == 1 { (r.l, r.t) } else { (r.r, r.b) };
                         return LRESULT(((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as isize);

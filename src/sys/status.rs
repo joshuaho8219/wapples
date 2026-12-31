@@ -207,7 +207,15 @@ pub fn set_system_dark(dark: bool) {
     use windows::Win32::UI::WindowsAndMessaging::*;
     std::thread::spawn(|| unsafe {
         let s = w!("ImmersiveColorSet");
-        let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(s.0 as isize), SMTO_ABORTIFHUNG, 200, None);
+        let _ = SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            windows::Win32::Foundation::WPARAM(0),
+            windows::Win32::Foundation::LPARAM(s.0 as isize),
+            SMTO_ABORTIFHUNG,
+            200,
+            None,
+        );
     });
 }
 
@@ -215,10 +223,6 @@ pub fn set_system_dark(dark: bool) {
 pub fn system_accent() -> Option<u32> {
     let v = super::reg::read_dword(super::reg::Root::User, r"Software\Microsoft\Windows\DWM", "AccentColor")?;
     Some((v & 0xff) << 16 | (v & 0xff00) | (v >> 16) & 0xff)
-}
-
-pub fn accessibility_text_scale() -> f32 {
-    super::reg::read_dword(super::reg::Root::User, r"Software\Microsoft\Accessibility", "TextScaleFactor").map_or(1.0, |v| (v as f32 / 100.0).clamp(1.0, 2.25))
 }
 
 /// Whether the user asked Windows to avoid animation or transparency.
@@ -233,6 +237,7 @@ pub fn wants_less_motion() -> bool {
 
 pub fn os_name() -> String {
     let b = os_build();
-    let ver = super::reg::read_string(super::reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "DisplayVersion").unwrap_or_default();
+    let ver = super::reg::read_string(super::reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "DisplayVersion")
+        .unwrap_or_default();
     format!("{} {ver}", if b >= 22000 { "Windows 11" } else { "Windows 10" }).trim().to_string()
 }

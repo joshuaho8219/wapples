@@ -77,12 +77,25 @@ impl Apps {
             }
         }
         self.by_id = v.iter().enumerate().map(|(i, a)| (a.id.to_lowercase(), i)).collect();
-        self.keys = v.iter().enumerate().map(|(i, a)| if a.exe.is_empty() || is_own_identity(&a.id) || self.by_exe.get(&a.exe.to_lowercase()) != Some(&i) { id_key(&a.id) } else { exe_key(&a.exe) }).collect();
+        self.keys = v
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if a.exe.is_empty() || is_own_identity(&a.id) || self.by_exe.get(&a.exe.to_lowercase()) != Some(&i) {
+                    id_key(&a.id)
+                } else {
+                    exe_key(&a.exe)
+                }
+            })
+            .collect();
         self.installed = v;
         self.indexed = true;
         // Start-menu names are localised and friendlier than what executables call themselves.
         for (key, app) in &mut self.map {
-            let i = key.strip_prefix("exe:").and_then(|e| self.by_exe.get(e)).or_else(|| key.strip_prefix("id:").and_then(|e| self.by_id.get(e)));
+            let i = key
+                .strip_prefix("exe:")
+                .and_then(|e| self.by_exe.get(e))
+                .or_else(|| key.strip_prefix("id:").and_then(|e| self.by_id.get(e)));
             if let Some(&i) = i {
                 app.name = self.installed[i].name.clone();
             }
@@ -98,7 +111,12 @@ impl Apps {
             LIBRARY => "Library".into(),
             TRASH => "Recycle Bin".into(),
             SETTINGS => "Wapples Settings".into(),
-            _ => self.map.get(key).map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| key.rsplit(['\\', ':']).next().unwrap_or(key).trim_end_matches(".exe").to_string()),
+            _ => self
+                .map
+                .get(key)
+                .map(|a| a.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| key.rsplit(['\\', ':']).next().unwrap_or(key).trim_end_matches(".exe").to_string()),
         }
     }
 
@@ -162,7 +180,8 @@ impl Apps {
             None => format!("pid:{pid}"),
         };
         let mut name = String::new();
-        let hit = key.strip_prefix("exe:").and_then(|e| self.by_exe.get(e)).or_else(|| key.strip_prefix("id:").and_then(|e| self.by_id.get(e)));
+        let hit =
+            key.strip_prefix("exe:").and_then(|e| self.by_exe.get(e)).or_else(|| key.strip_prefix("id:").and_then(|e| self.by_id.get(e)));
         if let Some(&i) = hit {
             name = self.installed[i].name.clone();
         } else if exe.to_lowercase().ends_with(r"\explorer.exe") {
@@ -201,7 +220,11 @@ impl Apps {
 
     /// The icon at (or near) `size` pixels, requesting it in the background if needed.
     pub fn icon(&mut self, key: &str, sizes: &[u32], want: u32, style: IconStyle, dark: bool, work: &Workers) -> Option<&Icon> {
-        let missing: Vec<u32> = sizes.iter().copied().filter(|s| !self.icons.contains_key(&(key.to_string(), *s)) && !self.asked.contains(&(key.to_string(), *s))).collect();
+        let missing: Vec<u32> = sizes
+            .iter()
+            .copied()
+            .filter(|s| !self.icons.contains_key(&(key.to_string(), *s)) && !self.asked.contains(&(key.to_string(), *s)))
+            .collect();
         if !missing.is_empty() {
             for s in &missing {
                 self.asked.insert((key.to_string(), *s));
@@ -235,10 +258,6 @@ impl Apps {
     pub fn evict(&mut self, size: u32) {
         self.icons.retain(|k, _| k.1 != size);
         self.asked.retain(|k| k.1 != size);
-    }
-
-    pub fn loaded_count(&self) -> usize {
-        self.icons.len()
     }
 
     pub fn has(&self, key: &str, size: u32) -> bool {

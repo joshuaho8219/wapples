@@ -132,7 +132,13 @@ impl Backdrops {
     }
 
     pub fn jobs(&self, monitors: &[Monitor]) -> Vec<WallJob> {
-        monitors.iter().map(|m| WallJob { monitor: m.clone(), crops: self.wanted.iter().filter(|(_, w)| w.0 == m.handle).map(|(t, w)| (*t, w.1)).collect() }).collect()
+        monitors
+            .iter()
+            .map(|m| WallJob {
+                monitor: m.clone(),
+                crops: self.wanted.iter().filter(|(_, w)| w.0 == m.handle).map(|(t, w)| (*t, w.1)).collect(),
+            })
+            .collect()
     }
 
     pub fn arrived(&mut self, v: Vec<WallResult>) {

@@ -52,7 +52,9 @@ impl Peek {
                 let b = image::to_bitmap(&px, &cx.gpu).ok()?;
                 ((px.w as f32 / k).max(260.0), (px.h as f32 / k).max(120.0), Body::Image(b), info)
             }
-            PreviewContent::Text { text, info } => (720.0f32.min(m.work.w() as f32 / k * 0.7), 560.0f32.min(m.work.h() as f32 / k * 0.7), Body::Text(text), info),
+            PreviewContent::Text { text, info } => {
+                (720.0f32.min(m.work.w() as f32 / k * 0.7), 560.0f32.min(m.work.h() as f32 / k * 0.7), Body::Text(text), info)
+            }
             PreviewContent::Icon { px, info } => (440.0, 190.0, Body::Icon(px.and_then(|p| image::to_bitmap(&p, &cx.gpu).ok())), info),
         };
         let (w, h) = (w + PAD * 2.0, h + HEAD + PAD);
@@ -174,7 +176,12 @@ impl Peek {
                 let page = if cx.dark { hex(0x1b1d22) } else { Color::WHITE };
                 c.fill_round(body, 15.0, page.alpha(0.86));
                 c.push_clip(body.inset(0.0, 6.0));
-                c.text(text, rect(body.x + 18.0, body.y + 14.0 - self.scroll, body.w - 36.0, self.text_h.max(body.h)), CODE, if cx.dark { hex(0xe6e8ee) } else { hex(0x1c1e24) });
+                c.text(
+                    text,
+                    rect(body.x + 18.0, body.y + 14.0 - self.scroll, body.w - 36.0, self.text_h.max(body.h)),
+                    CODE,
+                    if cx.dark { hex(0xe6e8ee) } else { hex(0x1c1e24) },
+                );
                 c.pop_clip();
             }
             Body::Icon(b) => {
@@ -187,8 +194,18 @@ impl Peek {
                     }
                     None => c.symbol(Sym::File, r.inset(16.0, 16.0), ink.alpha(0.6)),
                 }
-                c.text(&name, rect(r.right() + 22.0, body.cy() - 30.0, body.right() - r.right() - 40.0, 28.0), Style::new(17.0).semi(), ink);
-                c.text(&self.info, rect(r.right() + 22.0, body.cy() + 1.0, body.right() - r.right() - 40.0, 22.0), Style::new(13.0), ink.alpha(0.65));
+                c.text(
+                    &name,
+                    rect(r.right() + 22.0, body.cy() - 30.0, body.right() - r.right() - 40.0, 28.0),
+                    Style::new(17.0).semi(),
+                    ink,
+                );
+                c.text(
+                    &self.info,
+                    rect(r.right() + 22.0, body.cy() + 1.0, body.right() - r.right() - 40.0, 22.0),
+                    Style::new(13.0),
+                    ink.alpha(0.65),
+                );
             }
         }
         let _ = c.end();

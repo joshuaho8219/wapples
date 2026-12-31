@@ -66,7 +66,10 @@ fn lex(s: &str) -> Option<Vec<Tok>> {
                 while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.' || is_thousands_comma(&c, i)) {
                     i += 1;
                 }
-                if i + 1 < c.len() && (c[i] == 'e' || c[i] == 'E') && (c[i + 1].is_ascii_digit() || (c[i + 1] == '-' && c.get(i + 2).is_some_and(|d| d.is_ascii_digit()))) {
+                if i + 1 < c.len()
+                    && (c[i] == 'e' || c[i] == 'E')
+                    && (c[i + 1].is_ascii_digit() || (c[i + 1] == '-' && c.get(i + 2).is_some_and(|d| d.is_ascii_digit())))
+                {
                     i += 2;
                     while i < c.len() && c[i].is_ascii_digit() {
                         i += 1;
@@ -172,7 +175,9 @@ impl Parser<'_> {
             } else if self.peek() == Some(&Tok::Of) {
                 self.i += 1;
                 v *= self.power()?;
-            } else if matches!(self.peek(), Some(Tok::Op('(') | Tok::Func(_) | Tok::Num(_))) && matches!(self.t[self.i - 1], Tok::Op(')') | Tok::Num(_)) {
+            } else if matches!(self.peek(), Some(Tok::Op('(') | Tok::Func(_) | Tok::Num(_)))
+                && matches!(self.t[self.i - 1], Tok::Op(')') | Tok::Num(_))
+            {
                 v *= self.power()?;
             } else {
                 return Some(v);
@@ -305,7 +310,11 @@ fn unit(name: &str) -> Option<&'static (&'static [&'static str], Dim, f64, f64)>
 fn convert(q: &str) -> Option<Answer> {
     let low = q.to_lowercase();
     // Split on the last separator, so "5 in to cm" reads the first "in" as inches.
-    let (left, right) = [" to ", " in ", " as ", " = "].iter().filter_map(|s| low.rfind(s).map(|i| (i, s.len()))).max_by_key(|(i, _)| *i).map(|(i, n)| (&low[..i], &low[i + n..]))?;
+    let (left, right) = [" to ", " in ", " as ", " = "]
+        .iter()
+        .filter_map(|s| low.rfind(s).map(|i| (i, s.len())))
+        .max_by_key(|(i, _)| *i)
+        .map(|(i, n)| (&low[..i], &low[i + n..]))?;
     let left = left.trim();
     let split = left.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | ' ')))?;
     let n: f64 = left[..split].trim().replace([',', ' '], "").parse().ok()?;

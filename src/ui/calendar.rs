@@ -55,7 +55,19 @@ impl Calendar {
         open.to(1.0);
         let st = clock::local();
         grab::start(cx.core, false);
-        let mut c = Calendar { win, plate, luma, open, from_x: ((anchor.l + anchor.r) / 2 - x) as f32 / k, year: st.wYear as i32, month: st.wMonth as u32, first: clock::first_weekday(), days: clock::weekday_initials(), hover: None, dirty: true };
+        let mut c = Calendar {
+            win,
+            plate,
+            luma,
+            open,
+            from_x: ((anchor.l + anchor.r) / 2 - x) as f32 / k,
+            year: st.wYear as i32,
+            month: st.wMonth as u32,
+            first: clock::first_weekday(),
+            days: clock::weekday_initials(),
+            hover: None,
+            dirty: true,
+        };
         c.draw(cx);
         c.win.show();
         Some(c)
@@ -162,7 +174,12 @@ impl Calendar {
         c.set_opacity(clamp01((t - 0.5) * 2.2));
         let now = clock::local();
         c.text(&clock::time(&now, false), rect(p.x + 20.0, p.y + 14.0, W - 40.0, 40.0), Style::new(32.0).semi().tabular(), ink);
-        c.text(&clock::date(&now, "dddd, MMMM d"), rect(p.x + 21.0, p.y + 53.0, W - 40.0, 20.0), Style::new(13.0).medium(), ink.alpha(0.66));
+        c.text(
+            &clock::date(&now, "dddd, MMMM d"),
+            rect(p.x + 21.0, p.y + 53.0, W - 40.0, 20.0),
+            Style::new(13.0).medium(),
+            ink.alpha(0.66),
+        );
         c.fill(rect(p.x + 18.0, p.y + 79.0, W - 36.0, 1.0).snap(self.win.scale), ink.alpha(0.12));
         for (h, r) in Self::hits() {
             let button = matches!(h, Hit::Alerts | Hit::Settings);

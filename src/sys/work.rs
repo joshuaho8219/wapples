@@ -14,13 +14,30 @@ use windows::Win32::System::Threading::*;
 pub enum Job {
     IndexApps,
     ImportPins,
-    Icon { key: String, sources: Vec<IconSource>, sizes: Vec<u32>, style: IconStyle, dark: bool },
+    Icon {
+        key: String,
+        sources: Vec<IconSource>,
+        sizes: Vec<u32>,
+        style: IconStyle,
+        dark: bool,
+    },
     /// The product name of an executable.
-    Name { key: String, path: String },
+    Name {
+        key: String,
+        path: String,
+    },
     TrashInfo,
-    Preview { gen: u32, path: String, w: u32, h: u32 },
+    Preview {
+        gen: u32,
+        path: String,
+        w: u32,
+        h: u32,
+    },
     Wallpaper(Vec<WallJob>),
-    Files { gen: u32, query: String },
+    Files {
+        gen: u32,
+        query: String,
+    },
     Brightness(Option<f32>),
     Radios(Option<(RadioWhich, bool)>),
     Media(MediaCmd),
@@ -29,12 +46,24 @@ pub enum Job {
 pub enum Reply {
     Apps(Vec<InstalledApp>),
     Pins(Vec<Pin>),
-    Icon { key: String, tiles: Vec<Pixels> },
-    Name { key: String, name: String },
+    Icon {
+        key: String,
+        tiles: Vec<Pixels>,
+    },
+    Name {
+        key: String,
+        name: String,
+    },
     Trash(i64),
-    Preview { gen: u32, content: PreviewContent },
+    Preview {
+        gen: u32,
+        content: PreviewContent,
+    },
     Wallpaper(Vec<WallResult>),
-    Files { gen: u32, hits: Vec<FileHit> },
+    Files {
+        gen: u32,
+        hits: Vec<FileHit>,
+    },
     Brightness(Option<f32>),
     Radios(Radios),
     Media(Option<Media>),
@@ -114,7 +143,11 @@ impl Workers {
 fn supersedes(new: &Job, old: &Job) -> bool {
     matches!(
         (new, old),
-        (Job::Brightness(Some(_)), Job::Brightness(_)) | (Job::Files { .. }, Job::Files { .. }) | (Job::Preview { .. }, Job::Preview { .. }) | (Job::Wallpaper(_), Job::Wallpaper(_)) | (Job::TrashInfo, Job::TrashInfo)
+        (Job::Brightness(Some(_)), Job::Brightness(_))
+            | (Job::Files { .. }, Job::Files { .. })
+            | (Job::Preview { .. }, Job::Preview { .. })
+            | (Job::Wallpaper(_), Job::Wallpaper(_))
+            | (Job::TrashInfo, Job::TrashInfo)
     )
 }
 

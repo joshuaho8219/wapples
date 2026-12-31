@@ -87,7 +87,20 @@ impl Window {
         }
         let style = if kind == Kind::App { WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX } else { WS_POPUP };
         unsafe {
-            let hwnd = CreateWindowExW(ex, CLASS, &HSTRING::from(title), style, rect.l, rect.t, rect.w(), rect.h(), None, None, Some(instance()), Some(kind as u8 as usize as *const _))?;
+            let hwnd = CreateWindowExW(
+                ex,
+                CLASS,
+                &HSTRING::from(title),
+                style,
+                rect.l,
+                rect.t,
+                rect.w(),
+                rect.h(),
+                None,
+                None,
+                Some(instance()),
+                Some(kind as u8 as usize as *const _),
+            )?;
             if kind == Kind::Sensor {
                 // One part in 255 is invisible, yet still hit-tested.
                 SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA)?;
@@ -113,7 +126,21 @@ impl Window {
         gpu.dcomp.as_ref()?;
         unsafe {
             let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP;
-            let hwnd = CreateWindowExW(ex, CLASS, &HSTRING::from(title), WS_POPUP, rect.l, rect.t, rect.w(), rect.h(), None, None, Some(instance()), Some(Kind::Overlay as u8 as usize as *const _)).ok()?;
+            let hwnd = CreateWindowExW(
+                ex,
+                CLASS,
+                &HSTRING::from(title),
+                WS_POPUP,
+                rect.l,
+                rect.t,
+                rect.w(),
+                rect.h(),
+                None,
+                None,
+                Some(instance()),
+                Some(Kind::Overlay as u8 as usize as *const _),
+            )
+            .ok()?;
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             let off = 1i32;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
@@ -125,7 +152,21 @@ impl Window {
     pub fn layered(title: &str) -> Option<Window> {
         unsafe {
             let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
-            let hwnd = CreateWindowExW(ex, CLASS, &HSTRING::from(title), WS_POPUP, 0, 0, 1, 1, None, None, Some(instance()), Some(Kind::Overlay as u8 as usize as *const _)).ok()?;
+            let hwnd = CreateWindowExW(
+                ex,
+                CLASS,
+                &HSTRING::from(title),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                Some(instance()),
+                Some(Kind::Overlay as u8 as usize as *const _),
+            )
+            .ok()?;
             let off = 1i32;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
             Some(Window { hwnd, kind: Kind::Overlay, rect: IRect::default(), scale: 1.0, surface: None, visible: false })
@@ -192,11 +233,6 @@ impl Window {
         }
     }
 
-    /// Screen pixels to this window's DIPs.
-    pub fn to_local(&self, sx: i32, sy: i32) -> (f32, f32) {
-        ((sx - self.rect.l) as f32 / self.scale, (sy - self.rect.t) as f32 / self.scale)
-    }
-
     pub fn dip(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
     }
@@ -250,7 +286,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEMOVE => {
             if TRACKING.get() != hid {
                 TRACKING.set(hid);
-                let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: h,
+                    dwHoverTime: 0,
+                };
                 let _ = TrackMouseEvent(&mut t);
             }
             let (x, y) = xy(lp);

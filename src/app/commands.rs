@@ -48,7 +48,10 @@ impl App {
                 let mut wins: Vec<isize> = cx.desk.of(&k).iter().map(|w| w.hwnd).collect();
                 wins.sort_unstable();
                 if !wins.is_empty() {
-                    let i = wins.iter().position(|w| *w == cx.desk.active).map_or(0, |i| (i as i32 + dir).rem_euclid(wins.len() as i32) as usize);
+                    let i = wins
+                        .iter()
+                        .position(|w| *w == cx.desk.active)
+                        .map_or(0, |i| (i as i32 + dir).rem_euclid(wins.len() as i32) as usize);
                     activate(hw(wins[i]));
                 }
             }
@@ -69,7 +72,10 @@ impl App {
                 let _ = PostMessageW(Some(hw(h)), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
             Cmd::Arrange(h, r) => {
-                let work = monitor_info(unsafe { windows::Win32::Graphics::Gdi::MonitorFromWindow(hw(h), windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST) }).map(|m| m.work);
+                let work = monitor_info(unsafe {
+                    windows::Win32::Graphics::Gdi::MonitorFromWindow(hw(h), windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST)
+                })
+                .map(|m| m.work);
                 if let Some(w) = work {
                     arrange(hw(h), r, w);
                 }
@@ -103,7 +109,11 @@ impl App {
                 }
             }
             Cmd::PinPath(path, at) => {
-                let s = if path.to_lowercase().ends_with(".lnk") { shell::read_shortcut(&path).unwrap_or_default() } else { shell::Shortcut { target: path.clone(), ..Default::default() } };
+                let s = if path.to_lowercase().ends_with(".lnk") {
+                    shell::read_shortcut(&path).unwrap_or_default()
+                } else {
+                    shell::Shortcut { target: path.clone(), ..Default::default() }
+                };
                 let name = std::path::Path::new(&path).file_stem().unwrap_or_default().to_string_lossy().into_owned();
                 let pin = Pin { name, path: if s.target.is_empty() { path } else { s.target }, args: s.args, aumid: s.aumid };
                 let pins = cx.cfg.dock.pins.get_or_insert_default();
@@ -313,6 +323,14 @@ fn arrange(h: HWND, r: Region, w: IRect) {
             let _ = ShowWindow(h, SW_RESTORE);
         }
         let (o, f) = (window_rect(h), frame_rect(h));
-        let _ = SetWindowPos(h, None, t.l - (f.l - o.l), t.t - (f.t - o.t), t.w() + (f.l - o.l) + (o.r - f.r), t.h() + (f.t - o.t) + (o.b - f.b), SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        let _ = SetWindowPos(
+            h,
+            None,
+            t.l - (f.l - o.l),
+            t.t - (f.t - o.t),
+            t.w() + (f.l - o.l) + (o.r - f.r),
+            t.h() + (f.t - o.t) + (o.b - f.b),
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
     }
 }

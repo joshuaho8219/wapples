@@ -24,7 +24,10 @@ pub enum Ev {
     Up(Btn, i32, i32),
     Double(i32, i32),
     Wheel(f32, i32, i32),
-    Key { vk: u32, down: bool },
+    Key {
+        vk: u32,
+        down: bool,
+    },
     Char(char),
     Active(bool),
     Dpi(u32),
@@ -39,9 +42,18 @@ pub enum Ev {
 
     // Delivered to the core window.
     Hotkey(i32),
-    Shell { code: u32, hwnd: isize },
-    WinEvent { event: u32, hwnd: isize },
-    AppBar { which: u32, code: u32, on: bool },
+    Shell {
+        code: u32,
+        hwnd: isize,
+    },
+    WinEvent {
+        event: u32,
+        hwnd: isize,
+    },
+    AppBar {
+        which: u32,
+        code: u32,
+    },
     Tray(NotifyMessage),
     TaskbarCreated,
     DisplayChange,

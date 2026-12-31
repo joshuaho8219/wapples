@@ -56,7 +56,8 @@ fn u32_at(b: &[u8], o: usize) -> Option<u32> {
 
 fn wide_at(b: &[u8], o: usize, chars: usize) -> String {
     let end = (o + chars * 2).min(b.len());
-    let u: Vec<u16> = b.get(o..end).unwrap_or(&[]).chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+    let u: Vec<u16> =
+        b.get(o..end).unwrap_or(&[]).chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
     String::from_utf16_lossy(&u)
 }
 

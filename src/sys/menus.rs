@@ -45,7 +45,12 @@ pub fn titles(h: isize) -> Vec<(String, u32)> {
             return vec![];
         }
         let n = GetMenuItemCount(Some(m)).max(0) as u32;
-        let v: Vec<(String, u32)> = (0..n.min(16)).filter_map(|i| raw(m, i).map(|r| (r, i))).filter(|(r, _)| r.sub != 0 && r.state.0 & MFS_DISABLED.0 == 0).map(|(r, i)| (split_menu_label(&r.text).0, i)).filter(|(t, _)| !t.is_empty()).collect();
+        let v: Vec<(String, u32)> = (0..n.min(16))
+            .filter_map(|i| raw(m, i).map(|r| (r, i)))
+            .filter(|(r, _)| r.sub != 0 && r.state.0 & MFS_DISABLED.0 == 0)
+            .map(|(r, i)| (split_menu_label(&r.text).0, i))
+            .filter(|(t, _)| !t.is_empty())
+            .collect();
         // Owner-drawn bars carry no text; a lone title is usually a remnant.
         if v.len() >= 2 {
             v

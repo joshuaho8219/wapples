@@ -27,7 +27,11 @@ struct Msgs {
 fn msgs() -> &'static Msgs {
     static M: OnceLock<Msgs> = OnceLock::new();
     M.get_or_init(|| unsafe {
-        Msgs { taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")), shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), command: RegisterWindowMessageW(w!("WapplesCommand")) }
+        Msgs {
+            taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")),
+            command: RegisterWindowMessageW(w!("WapplesCommand")),
+        }
     })
 }
 
@@ -163,7 +167,12 @@ fn hook(lo: u32, hi: u32, pid: u32, tid: u32) -> HWINEVENTHOOK {
 impl EventHooks {
     pub fn new(core: HWND) -> EventHooks {
         CORE.store(id(core), std::sync::atomic::Ordering::Relaxed);
-        let fixed = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)];
+        let fixed = [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+            (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+        ];
         EventHooks { fixed: fixed.iter().map(|&(a, b)| hook(a, b, 0, 0)).collect(), follow: None, files: None, shell: None }
     }
 

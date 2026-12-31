@@ -84,7 +84,8 @@ impl Previews {
             .collect();
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.26, 0.88);
         open.to(1.0);
-        let mut p = Previews { key: key.into(), win, host, plate, luma, cards, hover: None, open, from_x: (ax - x) as f32 / k, dirty: true };
+        let mut p =
+            Previews { key: key.into(), win, host, plate, luma, cards, hover: None, open, from_x: (ax - x) as f32 / k, dirty: true };
         p.draw(cx);
         p.win.show();
         if let Some(h) = &mut p.host {
@@ -186,7 +187,12 @@ impl Previews {
             if hot {
                 c.fill_round(card.rect.inset(-5.0, -5.0), 14.0, ink.alpha(0.12));
             }
-            c.text(&card.title, rect(card.rect.x + 4.0, card.rect.y, card.rect.w - if hot { 32.0 } else { 8.0 }, HEAD - 4.0), Style::new(12.0).medium(), ink);
+            c.text(
+                &card.title,
+                rect(card.rect.x + 4.0, card.rect.y, card.rect.w - if hot { 32.0 } else { 8.0 }, HEAD - 4.0),
+                Style::new(12.0).medium(),
+                ink,
+            );
             if hot {
                 let b = Self::close_box(card.rect);
                 c.circle(b.cx(), b.cy(), 9.0, ink.alpha(0.16));

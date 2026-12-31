@@ -14,41 +14,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  logic:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cross-${{ hashFiles('Cargo.lock') }}
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mingw-w64
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: cargo test --lib
+      - run: cargo build --release --target x86_64-pc-windows-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wapples
+          path: target/x86_64-pc-windows-gnu/release/wapples.exe
+
+  # Runs the very file built above on a real Windows desktop.
+  desktop:
+    needs: build
+    runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --lib
-
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: win-gnu-${{ hashFiles('Cargo.lock') }}
-      - run: rustup target add x86_64-pc-windows-gnu
-      - run: cargo build --release --target x86_64-pc-windows-gnu
-      - uses: actions/cache/save@v4
-        # Save straight after building, so a failed desktop check does not throw the work away.
-        continue-on-error: true
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: win-gnu-${{ hashFiles('Cargo.lock') }}
-      - name: Run on a real desktop
-        shell: pwsh
-        run: ./tests/windows/desktop.ps1 -Exe target/x86_64-pc-windows-gnu/release/wapples.exe -Out shots
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/desktop.ps1 -Exe wapples.exe -Out shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wapples-windows
-          path: |
-            target/x86_64-pc-windows-gnu/release/wapples.exe
-            shots
+          name: screenshots
+          path: shots

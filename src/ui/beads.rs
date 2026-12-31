@@ -9,7 +9,7 @@ use crate::geom::*;
 use crate::gfx::surface::Dib;
 use crate::logic::beadart::{render, Button};
 use crate::sys::win::*;
-use crate::ui::window::{Kind, Window};
+use crate::ui::window::Window;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
@@ -88,7 +88,9 @@ fn probe(h: isize) -> Result<Option<Layout>, Busy> {
         // Windows draws these buttons itself. It still answers hit tests from outside with the
         // narrower sizes of older versions, so take the position from the compositor instead.
         let mut b = RECT::default();
-        let ok = unsafe { DwmGetWindowAttribute(w, DWMWA_CAPTION_BUTTON_BOUNDS, &mut b as *mut _ as _, std::mem::size_of::<RECT>() as u32) }.is_ok();
+        let ok =
+            unsafe { DwmGetWindowAttribute(w, DWMWA_CAPTION_BUTTON_BOUNDS, &mut b as *mut _ as _, std::mem::size_of::<RECT>() as u32) }
+                .is_ok();
         if !ok || b.right <= b.left || ex_style(w) & WS_EX_TOOLWINDOW.0 != 0 {
             return Ok(None);
         }
@@ -140,7 +142,8 @@ fn probe(h: isize) -> Result<Option<Layout>, Busy> {
     while bottom + 2 < floor && hit(who, x0, bottom + 2)? == HTCLOSE {
         bottom += 2;
     }
-    let buttons: Vec<(Button, i32)> = found.iter().filter(|v| v.2 - v.1 >= (24.0 * k) as i32).map(|v| (v.0, r.r - (v.1 + v.2) / 2)).collect();
+    let buttons: Vec<(Button, i32)> =
+        found.iter().filter(|v| v.2 - v.1 >= (24.0 * k) as i32).map(|v| (v.0, r.r - (v.1 + v.2) / 2)).collect();
     Ok((buttons.first().is_some_and(|b| b.0 == Button::Close)).then(|| Layout { buttons, y: (top + bottom) / 2 - r.t, scale: k }))
 }
 
@@ -155,7 +158,11 @@ impl Beads {
 
     /// Match beads to the current set of windows.
     pub fn sync(&mut self, cx: &mut Ctx) {
-        let wanted: Vec<isize> = if cx.cfg.windows.beads { cx.desk.wins.iter().filter(|w| !w.minimized && w.key != crate::sys::apps::SETTINGS).map(|w| w.hwnd).take(32).collect() } else { vec![] };
+        let wanted: Vec<isize> = if cx.cfg.windows.beads {
+            cx.desk.wins.iter().filter(|w| !w.minimized && w.key != crate::sys::apps::SETTINGS).map(|w| w.hwnd).take(32).collect()
+        } else {
+            vec![]
+        };
         self.list.retain(|b| wanted.contains(&b.target));
         self.skip.retain(|s| wanted.contains(&s.0));
         self.tries.retain(|h, _| wanted.contains(h));
@@ -277,7 +284,8 @@ impl Bead {
         let w = hw(self.target);
         let r = window_rect(w);
         let k = self.layout.scale;
-        let (far, near) = (self.layout.buttons.iter().map(|b| b.1).max().unwrap_or(0), self.layout.buttons.iter().map(|b| b.1).min().unwrap_or(0));
+        let (far, near) =
+            (self.layout.buttons.iter().map(|b| b.1).max().unwrap_or(0), self.layout.buttons.iter().map(|b| b.1).min().unwrap_or(0));
         let pad = (23.0 * k) as i32;
         let (bw, bh) = (far - near + pad * 2, (H * k) as i32);
         let x = r.r - far - pad;
@@ -315,6 +323,5 @@ impl Bead {
             let _ = SetWindowPos(me, after, x, y, bw, bh, flags);
         }
         self.win.rect = irect(x, y, x + bw, y + bh);
-        let _ = Kind::Overlay;
     }
 }

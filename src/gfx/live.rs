@@ -65,7 +65,8 @@ impl Live {
             drop(output.DuplicateOutput(&gpu.d3d)?);
             let _ = multi.SetMultithreadProtected(true);
         }
-        let job = Job { d3d: gpu.d3d.clone(), ctx: gpu.ctx.clone(), output, origin: (screen.l, screen.t), region, dest: plate.sharp.tex.clone() };
+        let job =
+            Job { d3d: gpu.d3d.clone(), ctx: gpu.ctx.clone(), output, origin: (screen.l, screen.t), region, dest: plate.sharp.tex.clone() };
         let (stop, pending) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (s, p) = (stop.clone(), pending.clone());
         let thread = std::thread::Builder::new()
@@ -127,7 +128,14 @@ fn run(j: &Job, stop: &AtomicBool, pending: &AtomicBool, tx: &Sender<Reply>, cor
             let mut sent = false;
             if hit && !pending.load(Acquire) {
                 if let Some(t) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
-                    let b = D3D11_BOX { left: local.l as u32, top: local.t as u32, front: 0, right: local.r as u32, bottom: local.b as u32, back: 1 };
+                    let b = D3D11_BOX {
+                        left: local.l as u32,
+                        top: local.t as u32,
+                        front: 0,
+                        right: local.r as u32,
+                        bottom: local.b as u32,
+                        back: 1,
+                    };
                     unsafe { j.ctx.CopySubresourceRegion(&j.dest, 0, 0, 0, 0, &t, 0, Some(&b)) };
                     first = false;
                     sent = true;
@@ -171,7 +179,10 @@ fn touched(dup: &IDXGIOutputDuplication, info: &DXGI_OUTDUPL_FRAME_INFO, buf: &m
         if dup.GetFrameMoveRects(mcap, moves.as_mut_ptr(), &mut used).is_err() {
             return true;
         }
-        if moves[..used as usize / std::mem::size_of::<DXGI_OUTDUPL_MOVE_RECT>()].iter().any(|m| IRect::from(m.DestinationRect).intersects(area)) {
+        if moves[..used as usize / std::mem::size_of::<DXGI_OUTDUPL_MOVE_RECT>()]
+            .iter()
+            .any(|m| IRect::from(m.DestinationRect).intersects(area))
+        {
             return true;
         }
         if dup.GetFrameDirtyRects(cap, buf.as_mut_ptr(), &mut used).is_err() {

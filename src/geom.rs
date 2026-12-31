@@ -120,12 +120,7 @@ pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
 
 /// `0xRRGGBB` to an opaque colour.
 pub const fn hex(v: u32) -> Color {
-    Color {
-        r: ((v >> 16) & 0xff) as f32 / 255.0,
-        g: ((v >> 8) & 0xff) as f32 / 255.0,
-        b: (v & 0xff) as f32 / 255.0,
-        a: 1.0,
-    }
+    Color { r: ((v >> 16) & 0xff) as f32 / 255.0, g: ((v >> 8) & 0xff) as f32 / 255.0, b: (v & 0xff) as f32 / 255.0, a: 1.0 }
 }
 
 impl Color {

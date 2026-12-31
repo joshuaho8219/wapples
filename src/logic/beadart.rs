@@ -40,7 +40,9 @@ fn blend(dst: &mut [f32; 4], c: Color, a: f32) {
 /// `buttons` gives each button's centre in pixels from the left of a `w` x `h` image.
 pub fn render(w: u32, h: u32, buttons: &[(Button, f32)], scale: f32, active: bool, dark: bool) -> Pixels {
     let mut out = Pixels::new(w, h);
-    let (Some(first), Some(last)) = (buttons.iter().map(|b| b.1).reduce(f32::min), buttons.iter().map(|b| b.1).reduce(f32::max)) else { return out };
+    let (Some(first), Some(last)) = (buttons.iter().map(|b| b.1).reduce(f32::min), buttons.iter().map(|b| b.1).reduce(f32::max)) else {
+        return out;
+    };
     let cy = h as f32 * 0.5;
     let (hh, reach) = (10.5 * scale, 18.0 * scale);
     let (cx, hw) = ((first + last) * 0.5, (last - first) * 0.5 + reach);
@@ -66,7 +68,13 @@ pub fn render(w: u32, h: u32, buttons: &[(Button, f32)], scale: f32, active: boo
                 let bd = pill(px, py, bx, cy, lw, lh);
                 let bc = (0.5 - bd).clamp(0.0, 1.0);
                 if bc > 0.0 {
-                    let base = if active { b.color() } else if dark { hex(0x5d616c) } else { hex(0xc3c8d1) };
+                    let base = if active {
+                        b.color()
+                    } else if dark {
+                        hex(0x5d616c)
+                    } else {
+                        hex(0xc3c8d1)
+                    };
                     let bt = ((py - (cy - lh)) / (2.0 * lh)).clamp(0.0, 1.0);
                     let lit = base.mix(Color::WHITE, 0.26 * (1.0 - bt)).mix(Color::BLACK, 0.10 * bt);
                     blend(&mut c, lit, bc);

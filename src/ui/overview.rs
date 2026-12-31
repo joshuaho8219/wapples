@@ -219,7 +219,12 @@ impl Sheet {
             let r = c.from.lerp(&c.to, t).scale(k);
             let p = DWM_THUMBNAIL_PROPERTIES {
                 dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-                rcDestination: RECT { left: r.x.round() as i32, top: r.y.round() as i32, right: r.right().round() as i32, bottom: r.bottom().round() as i32 },
+                rcDestination: RECT {
+                    left: r.x.round() as i32,
+                    top: r.y.round() as i32,
+                    right: r.right().round() as i32,
+                    bottom: r.bottom().round() as i32,
+                },
                 rcSource: c.crop,
                 opacity: 255,
                 fVisible: true.into(),
@@ -284,7 +289,12 @@ fn image_of(gpu: &Gpu, t: &Tex) -> windows::core::Result<windows::Win32::Graphic
     use windows::Win32::Graphics::Direct2D::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
     use windows::Win32::Graphics::Dxgi::IDXGISurface;
-    let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+    let props = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        ..Default::default()
+    };
     unsafe { gpu.dc.CreateBitmapFromDxgiSurface(&t.tex.cast::<IDXGISurface>()?, Some(&props)) }
 }
 

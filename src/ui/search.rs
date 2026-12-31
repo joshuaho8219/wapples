@@ -122,7 +122,23 @@ impl Search {
         if !cx.apps.indexed {
             cx.work.send(Job::IndexApps);
         }
-        let mut s = Search { win, plate, luma, field: Field::new(cx.now), hits: vec![], files: vec![], gen: 0, pick: 0, armed: None, hover_side: None, open, height: Spring::new(BAR, 0.26, 0.90).eps(0.1), side, dirty: true, closing: false };
+        let mut s = Search {
+            win,
+            plate,
+            luma,
+            field: Field::new(cx.now),
+            hits: vec![],
+            files: vec![],
+            gen: 0,
+            pick: 0,
+            armed: None,
+            hover_side: None,
+            open,
+            height: Spring::new(BAR, 0.26, 0.90).eps(0.1),
+            side,
+            dirty: true,
+            closing: false,
+        };
         s.draw(cx);
         s.win.show();
         crate::sys::win::activate(s.win.hwnd);
@@ -169,40 +185,83 @@ impl Search {
         let mut v: Vec<Hit> = vec![];
         if !q.is_empty() {
             if let Some(a) = calc::evaluate(&q) {
-                v.push(Hit { title: a.text.clone(), detail: format!("{}  ·  Enter to copy", a.label), look: Look::Symbol(Sym::Calculator, hex(0xf08a4b)), act: Act::Copy(a.text), score: 2000 });
+                v.push(Hit {
+                    title: a.text.clone(),
+                    detail: format!("{}  ·  Enter to copy", a.label),
+                    look: Look::Symbol(Sym::Calculator, hex(0xf08a4b)),
+                    act: Act::Copy(a.text),
+                    score: 2000,
+                });
             }
             for (i, a) in cx.apps.installed.iter().enumerate() {
                 if let Some(s) = fuzzy::score(&q, &a.name) {
                     let key = cx.apps.keys[i].clone();
                     let running = !cx.desk.of(&key).is_empty();
-                    v.push(Hit { title: a.name.clone(), detail: if running { "Running".into() } else { "App".into() }, look: Look::App(key.clone()), act: Act::Do(if running { Cmd::ActivateApp(key) } else { Cmd::Launch(key) }), score: s + 60 });
+                    v.push(Hit {
+                        title: a.name.clone(),
+                        detail: if running { "Running".into() } else { "App".into() },
+                        look: Look::App(key.clone()),
+                        act: Act::Do(if running { Cmd::ActivateApp(key) } else { Cmd::Launch(key) }),
+                        score: s + 60,
+                    });
                 }
             }
             for w in &cx.desk.wins {
                 // An app with a single window is already in the list as the app itself.
                 let shown = v.iter().any(|h| matches!(&h.look, Look::App(k) if *k == w.key)) && cx.desk.of(&w.key).len() == 1;
                 if let Some(s) = fuzzy::score(&q, &w.title).filter(|s| *s > 450 && !shown) {
-                    v.push(Hit { title: w.title.clone(), detail: format!("Open window  ·  {}", cx.apps.name(&w.key)), look: Look::App(w.key.clone()), act: Act::Do(Cmd::Activate(w.hwnd)), score: s - 120 });
+                    v.push(Hit {
+                        title: w.title.clone(),
+                        detail: format!("Open window  ·  {}", cx.apps.name(&w.key)),
+                        look: Look::App(w.key.clone()),
+                        act: Act::Do(Cmd::Activate(w.hwnd)),
+                        score: s - 120,
+                    });
                 }
             }
             for (name, words, uri) in PAGES {
-                let s = fuzzy::score(&q, name).or_else(|| words.split(' ').filter_map(|w| fuzzy::score(&q, w).filter(|s| *s > 700)).max().map(|s| s - 330));
+                let s = fuzzy::score(&q, name)
+                    .or_else(|| words.split(' ').filter_map(|w| fuzzy::score(&q, w).filter(|s| *s > 700)).max().map(|s| s - 330));
                 if let Some(s) = s.filter(|s| *s > 330) {
-                    v.push(Hit { title: name.to_string(), detail: "Windows Settings".into(), look: Look::Symbol(Sym::Gear, hex(0x7d8798)), act: Act::Do(Cmd::Open(uri.to_string())), score: s - 40 });
+                    v.push(Hit {
+                        title: name.to_string(),
+                        detail: "Windows Settings".into(),
+                        look: Look::Symbol(Sym::Gear, hex(0x7d8798)),
+                        act: Act::Do(Cmd::Open(uri.to_string())),
+                        score: s - 40,
+                    });
                 }
             }
             for (name, sym, cmd) in actions() {
                 if let Some(s) = fuzzy::score(&q, name).filter(|s| *s > 450) {
-                    v.push(Hit { title: name.into(), detail: "Action".into(), look: Look::Symbol(sym, hex(0x5b6ee1)), act: Act::Do(cmd), score: s - 70 });
+                    v.push(Hit {
+                        title: name.into(),
+                        detail: "Action".into(),
+                        look: Look::Symbol(sym, hex(0x5b6ee1)),
+                        act: Act::Do(cmd),
+                        score: s - 70,
+                    });
                 }
             }
             for (i, f) in self.files.iter().enumerate() {
                 let folder = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                v.push(Hit { title: f.name.clone(), detail: folder, look: Look::App(format!("file:{}", f.path)), act: Act::Do(Cmd::Open(f.path.clone())), score: 420 - i as i32 * 6 });
+                v.push(Hit {
+                    title: f.name.clone(),
+                    detail: folder,
+                    look: Look::App(format!("file:{}", f.path)),
+                    act: Act::Do(Cmd::Open(f.path.clone())),
+                    score: 420 - i as i32 * 6,
+                });
             }
             v.sort_by_key(|h| std::cmp::Reverse(h.score));
             v.truncate(MAX_ROWS - 1);
-            v.push(Hit { title: format!("Search the web for “{q}”"), detail: crate::settings::WebEngine::ALL.iter().find(|e| e.0 == cx.cfg.web_engine).map_or("", |e| e.1).into(), look: Look::Symbol(Sym::Globe, hex(0x3b9ec9)), act: Act::Do(Cmd::WebSearch(q)), score: 0 });
+            v.push(Hit {
+                title: format!("Search the web for “{q}”"),
+                detail: crate::settings::WebEngine::ALL.iter().find(|e| e.0 == cx.cfg.web_engine).map_or("", |e| e.1).into(),
+                look: Look::Symbol(Sym::Globe, hex(0x3b9ec9)),
+                act: Act::Do(Cmd::WebSearch(q)),
+                score: 0,
+            });
         }
         // Icons are fetched by app details, so make sure those are known.
         let keys: Vec<String> = v.iter().filter_map(|h| if let Look::App(k) = &h.look { Some(k.clone()) } else { None }).collect();
@@ -396,7 +455,12 @@ impl Search {
                 let h = &self.hits[i];
                 let dw = c.measure(&h.detail, Style::new(12.0), 260.0).0.min(240.0);
                 c.text(&h.title, rect(r.x + 54.0, r.y, r.w - 54.0 - dw - 34.0, r.h), Style::new(14.5).medium(), col);
-                c.text(&h.detail, rect(r.right() - dw - 16.0, r.y, dw + 2.0, r.h), Style::new(12.0).right(), col.fade(if on { 0.8 } else { 0.52 }));
+                c.text(
+                    &h.detail,
+                    rect(r.right() - dw - 16.0, r.y, dw + 2.0, r.h),
+                    Style::new(12.0).right(),
+                    col.fade(if on { 0.8 } else { 0.52 }),
+                );
             }
             c.pop_clip();
         }
@@ -411,7 +475,11 @@ impl Search {
             let h = ImmGetContext(self.win.hwnd);
             if !h.is_invalid() {
                 let k = self.win.scale;
-                let f = COMPOSITIONFORM { dwStyle: CFS_POINT, ptCurrentPos: windows::Win32::Foundation::POINT { x: (r.x * k) as i32, y: ((r.cy() - 12.0) * k) as i32 }, ..Default::default() };
+                let f = COMPOSITIONFORM {
+                    dwStyle: CFS_POINT,
+                    ptCurrentPos: windows::Win32::Foundation::POINT { x: (r.x * k) as i32, y: ((r.cy() - 12.0) * k) as i32 },
+                    ..Default::default()
+                };
                 let _ = ImmSetCompositionWindow(h, &f);
                 let _ = ImmReleaseContext(self.win.hwnd, h);
             }

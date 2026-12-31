@@ -146,7 +146,17 @@ unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext, bool)> {
         // Older runtimes reject the whole list if they do not know 11.1.
         for skip in [0, 1] {
             let (mut dev, mut ctx) = (None, None);
-            match D3D11CreateDevice(None, driver, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, Some(&levels[skip..]), D3D11_SDK_VERSION, Some(&mut dev), None, Some(&mut ctx)) {
+            match D3D11CreateDevice(
+                None,
+                driver,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&levels[skip..]),
+                D3D11_SDK_VERSION,
+                Some(&mut dev),
+                None,
+                Some(&mut ctx),
+            ) {
                 Ok(()) => return Ok((dev.unwrap(), ctx.unwrap(), driver == D3D_DRIVER_TYPE_WARP)),
                 Err(e) => last = e,
             }

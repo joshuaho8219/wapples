@@ -25,9 +25,24 @@ type S = Settings;
 
 enum Ctl {
     Toggle(fn(&S) -> bool, fn(&mut S, bool)),
-    Slider { get: fn(&S) -> f32, set: fn(&mut S, f32), lo: f32, hi: f32, ends: (&'static str, &'static str) },
-    Segment { names: &'static [&'static str], get: fn(&S) -> usize, set: fn(&mut S, usize) },
-    Popup { names: Vec<&'static str>, get: fn(&S, usize) -> usize, set: fn(&mut S, usize), slot: usize },
+    Slider {
+        get: fn(&S) -> f32,
+        set: fn(&mut S, f32),
+        lo: f32,
+        hi: f32,
+        ends: (&'static str, &'static str),
+    },
+    Segment {
+        names: &'static [&'static str],
+        get: fn(&S) -> usize,
+        set: fn(&mut S, usize),
+    },
+    Popup {
+        names: Vec<&'static str>,
+        get: fn(&S, usize) -> usize,
+        set: fn(&mut S, usize),
+        slot: usize,
+    },
     Button(&'static str, Cmd),
     Login,
     Accent,
@@ -70,98 +85,313 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
     let g = |title, rows| Group { title, rows };
     match page {
         "Welcome" => vec![
-            g("", vec![
-                row("Dock", "Your apps, along the bottom. Right-click any icon for more.", Ctl::Point(Sym::DockBar)),
-                row("Menu bar", "The active app's menus, your tray icons and the clock.", Ctl::Point(Sym::TopBar)),
-                row("Search", "Press Alt + Space for apps, files, sums and settings.", Ctl::Point(Sym::Search)),
-                row("Peek", "Press Space on a file in File Explorer for a quick look.", Ctl::Point(Sym::Eye)),
-                row("Everything Windows", "The Windows key, Snap, Task View and notifications work as before.", Ctl::Point(Sym::Window)),
-            ]),
+            g(
+                "",
+                vec![
+                    row("Dock", "Your apps, along the bottom. Right-click any icon for more.", Ctl::Point(Sym::DockBar)),
+                    row("Menu bar", "The active app's menus, your tray icons and the clock.", Ctl::Point(Sym::TopBar)),
+                    row("Search", "Press Alt + Space for apps, files, sums and settings.", Ctl::Point(Sym::Search)),
+                    row("Peek", "Press Space on a file in File Explorer for a quick look.", Ctl::Point(Sym::Eye)),
+                    row(
+                        "Everything Windows",
+                        "The Windows key, Snap, Task View and notifications work as before.",
+                        Ctl::Point(Sym::Window),
+                    ),
+                ],
+            ),
             g("Wallpaper", vec![row("", "", Ctl::Walls)]),
-            g("", vec![row("Open at login", "", Ctl::Login), row("To go back", "Choose Quit Wapples from the menu at the top left. Windows returns to exactly how it was.", Ctl::Button("Get Started", Cmd::CloseSettings))]),
+            g(
+                "",
+                vec![
+                    row("Open at login", "", Ctl::Login),
+                    row(
+                        "To go back",
+                        "Choose Quit Wapples from the menu at the top left. Windows returns to exactly how it was.",
+                        Ctl::Button("Get Started", Cmd::CloseSettings),
+                    ),
+                ],
+            ),
         ],
         "Glass" => vec![
-            g("Material", vec![
-                row("Clarity", "Applies to every glass surface at once.", Ctl::Slider { get: |s| s.glass.tint, set: |s, v| s.glass.tint = v, lo: 0.0, hi: 1.0, ends: ("Clear", "Tinted") }),
-                row("Refraction", "How strongly edges bend what is behind them.", Ctl::Slider { get: |s| s.glass.refraction, set: |s, v| s.glass.refraction = v, lo: 0.0, hi: 1.0, ends: ("None", "Strong") }),
-                row("Refract moving windows", "Captures the strip behind the dock, only while a window is under it.", Ctl::Toggle(|s| s.glass.live == LiveGlass::Auto, |s, v| s.glass.live = if v { LiveGlass::Auto } else { LiveGlass::Off })),
-            ]),
-            g("Appearance", vec![
-                row("Theme", "", Ctl::Segment { names: &["Auto", "Light", "Dark"], get: |s| s.appearance as usize, set: |s, i| s.appearance = [Appearance::Auto, Appearance::Light, Appearance::Dark][i] }),
-                row("Accent color", "", Ctl::Accent),
-                row("Typeface", "", Ctl::Segment { names: &["Inter", "Segoe"], get: |s| s.font as usize, set: |s, i| s.font = [FontChoice::Inter, FontChoice::System][i] }),
-                row("Reduce motion", "Panels appear at once instead of flowing into place.", Ctl::Toggle(|s| s.glass.reduce_motion, |s, v| s.glass.reduce_motion = v)),
-            ]),
+            g(
+                "Material",
+                vec![
+                    row(
+                        "Clarity",
+                        "Applies to every glass surface at once.",
+                        Ctl::Slider { get: |s| s.glass.tint, set: |s, v| s.glass.tint = v, lo: 0.0, hi: 1.0, ends: ("Clear", "Tinted") },
+                    ),
+                    row(
+                        "Refraction",
+                        "How strongly edges bend what is behind them.",
+                        Ctl::Slider {
+                            get: |s| s.glass.refraction,
+                            set: |s, v| s.glass.refraction = v,
+                            lo: 0.0,
+                            hi: 1.0,
+                            ends: ("None", "Strong"),
+                        },
+                    ),
+                    row(
+                        "Refract moving windows",
+                        "Captures the strip behind the dock, only while a window is under it.",
+                        Ctl::Toggle(
+                            |s| s.glass.live == LiveGlass::Auto,
+                            |s, v| s.glass.live = if v { LiveGlass::Auto } else { LiveGlass::Off },
+                        ),
+                    ),
+                ],
+            ),
+            g(
+                "Appearance",
+                vec![
+                    row(
+                        "Theme",
+                        "",
+                        Ctl::Segment {
+                            names: &["Auto", "Light", "Dark"],
+                            get: |s| s.appearance as usize,
+                            set: |s, i| s.appearance = [Appearance::Auto, Appearance::Light, Appearance::Dark][i],
+                        },
+                    ),
+                    row("Accent color", "", Ctl::Accent),
+                    row(
+                        "Typeface",
+                        "",
+                        Ctl::Segment {
+                            names: &["Inter", "Segoe"],
+                            get: |s| s.font as usize,
+                            set: |s, i| s.font = [FontChoice::Inter, FontChoice::System][i],
+                        },
+                    ),
+                    row(
+                        "Reduce motion",
+                        "Panels appear at once instead of flowing into place.",
+                        Ctl::Toggle(|s| s.glass.reduce_motion, |s, v| s.glass.reduce_motion = v),
+                    ),
+                ],
+            ),
         ],
         "Wallpaper" => {
-            let kind = reg::read_dword(reg::Root::User, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType").unwrap_or(0);
+            let kind = reg::read_dword(reg::Root::User, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType")
+                .unwrap_or(0);
             let mut v = vec![g("Built in", vec![row("", "", Ctl::Walls)])];
-            v.push(g("", vec![row("Your own picture", "Choosing a built-in wallpaper remembers yours and puts it back when you quit.", Ctl::Button("Restore Mine", Cmd::SetWallpaper(String::new()))), row("Windows background settings", if kind >= 2 { "You use a slideshow or Spotlight. Turn it back on there after trying a built-in one." } else { "" }, Ctl::Button("Open", Cmd::Open("ms-settings:personalization-background".into())))]));
+            v.push(g(
+                "",
+                vec![
+                    row(
+                        "Your own picture",
+                        "Choosing a built-in wallpaper remembers yours and puts it back when you quit.",
+                        Ctl::Button("Restore Mine", Cmd::SetWallpaper(String::new())),
+                    ),
+                    row(
+                        "Windows background settings",
+                        if kind >= 2 { "You use a slideshow or Spotlight. Turn it back on there after trying a built-in one." } else { "" },
+                        Ctl::Button("Open", Cmd::Open("ms-settings:personalization-background".into())),
+                    ),
+                ],
+            ));
             v
         }
         "Dock" => vec![
-            g("Size", vec![
-                row("Icon size", "", Ctl::Slider { get: |s| s.dock.icon_size, set: |s, v| s.dock.icon_size = v.round(), lo: 32.0, hi: 84.0, ends: ("Small", "Large") }),
-                row("Magnify on hover", "", Ctl::Toggle(|s| s.dock.magnify, |s, v| s.dock.magnify = v)),
-                row("Magnification", "", Ctl::Slider { get: |s| s.dock.magnification, set: |s, v| s.dock.magnification = v, lo: 1.1, hi: 2.0, ends: ("Less", "More") }),
-            ]),
-            g("Icons", vec![row("Style", "", Ctl::Segment { names: &["Tiles", "Dark", "Clear", "Original"], get: |s| s.dock.icons as usize, set: |s, i| s.dock.icons = [IconStyle::Tiles, IconStyle::Dark, IconStyle::Clear, IconStyle::Original][i] })]),
-            g("Behavior", vec![
-                row("Show the dock", "", Ctl::Toggle(|s| s.dock.enabled, |s, v| s.dock.enabled = v)),
-                row("Hide until needed", "Slides away, and returns when you touch the bottom edge.", Ctl::Toggle(|s| s.dock.autohide, |s, v| s.dock.autohide = v)),
-                row("Window previews on hover", "", Ctl::Toggle(|s| s.dock.previews, |s, v| s.dock.previews = v)),
-                row("Click the active app to minimize it", "As the Windows taskbar does.", Ctl::Toggle(|s| s.dock.click_minimizes, |s, v| s.dock.click_minimizes = v)),
-                row("Show Library", "", Ctl::Toggle(|s| s.dock.show_library, |s, v| s.dock.show_library = v)),
-                row("Show Recycle Bin", "", Ctl::Toggle(|s| s.dock.show_trash, |s, v| s.dock.show_trash = v)),
-            ]),
+            g(
+                "Size",
+                vec![
+                    row(
+                        "Icon size",
+                        "",
+                        Ctl::Slider {
+                            get: |s| s.dock.icon_size,
+                            set: |s, v| s.dock.icon_size = v.round(),
+                            lo: 32.0,
+                            hi: 84.0,
+                            ends: ("Small", "Large"),
+                        },
+                    ),
+                    row("Magnify on hover", "", Ctl::Toggle(|s| s.dock.magnify, |s, v| s.dock.magnify = v)),
+                    row(
+                        "Magnification",
+                        "",
+                        Ctl::Slider {
+                            get: |s| s.dock.magnification,
+                            set: |s, v| s.dock.magnification = v,
+                            lo: 1.1,
+                            hi: 2.0,
+                            ends: ("Less", "More"),
+                        },
+                    ),
+                ],
+            ),
+            g(
+                "Icons",
+                vec![row(
+                    "Style",
+                    "",
+                    Ctl::Segment {
+                        names: &["Tiles", "Dark", "Clear", "Original"],
+                        get: |s| s.dock.icons as usize,
+                        set: |s, i| s.dock.icons = [IconStyle::Tiles, IconStyle::Dark, IconStyle::Clear, IconStyle::Original][i],
+                    },
+                )],
+            ),
+            g(
+                "Behavior",
+                vec![
+                    row("Show the dock", "", Ctl::Toggle(|s| s.dock.enabled, |s, v| s.dock.enabled = v)),
+                    row(
+                        "Hide until needed",
+                        "Slides away, and returns when you touch the bottom edge.",
+                        Ctl::Toggle(|s| s.dock.autohide, |s, v| s.dock.autohide = v),
+                    ),
+                    row("Window previews on hover", "", Ctl::Toggle(|s| s.dock.previews, |s, v| s.dock.previews = v)),
+                    row(
+                        "Click the active app to minimize it",
+                        "As the Windows taskbar does.",
+                        Ctl::Toggle(|s| s.dock.click_minimizes, |s, v| s.dock.click_minimizes = v),
+                    ),
+                    row("Show Library", "", Ctl::Toggle(|s| s.dock.show_library, |s, v| s.dock.show_library = v)),
+                    row("Show Recycle Bin", "", Ctl::Toggle(|s| s.dock.show_trash, |s, v| s.dock.show_trash = v)),
+                ],
+            ),
         ],
         "Menu Bar" => vec![
-            g("", vec![
-                row("Show the menu bar", "", Ctl::Toggle(|s| s.bar.enabled, |s, v| s.bar.enabled = v)),
-                row("On every display", "", Ctl::Toggle(|s| s.bar.all_monitors, |s, v| s.bar.all_monitors = v)),
-                row("Glass background", "Otherwise the bar is clear and shows the wallpaper.", Ctl::Toggle(|s| s.bar.background, |s, v| s.bar.background = v)),
-                row("App menus", "Menus for whichever app you are using.", Ctl::Toggle(|s| s.bar.app_menus, |s, v| s.bar.app_menus = v)),
-                row("Tray icons", "Show notification-area icons in the bar.", Ctl::Toggle(|s| s.bar.tray_icons, |s, v| s.bar.tray_icons = v)),
-            ]),
-            g("Clock and battery", vec![row("Date", "", Ctl::Toggle(|s| s.bar.date, |s, v| s.bar.date = v)), row("Seconds", "Redraws the bar once a second.", Ctl::Toggle(|s| s.bar.seconds, |s, v| s.bar.seconds = v)), row("Battery percentage", "", Ctl::Toggle(|s| s.bar.battery_percent, |s, v| s.bar.battery_percent = v))]),
+            g(
+                "",
+                vec![
+                    row("Show the menu bar", "", Ctl::Toggle(|s| s.bar.enabled, |s, v| s.bar.enabled = v)),
+                    row("On every display", "", Ctl::Toggle(|s| s.bar.all_monitors, |s, v| s.bar.all_monitors = v)),
+                    row(
+                        "Glass background",
+                        "Otherwise the bar is clear and shows the wallpaper.",
+                        Ctl::Toggle(|s| s.bar.background, |s, v| s.bar.background = v),
+                    ),
+                    row(
+                        "App menus",
+                        "Menus for whichever app you are using.",
+                        Ctl::Toggle(|s| s.bar.app_menus, |s, v| s.bar.app_menus = v),
+                    ),
+                    row(
+                        "Tray icons",
+                        "Show notification-area icons in the bar.",
+                        Ctl::Toggle(|s| s.bar.tray_icons, |s, v| s.bar.tray_icons = v),
+                    ),
+                ],
+            ),
+            g(
+                "Clock and battery",
+                vec![
+                    row("Date", "", Ctl::Toggle(|s| s.bar.date, |s, v| s.bar.date = v)),
+                    row("Seconds", "Redraws the bar once a second.", Ctl::Toggle(|s| s.bar.seconds, |s, v| s.bar.seconds = v)),
+                    row("Battery percentage", "", Ctl::Toggle(|s| s.bar.battery_percent, |s, v| s.bar.battery_percent = v)),
+                ],
+            ),
         ],
         "Windows" => {
             let names: Vec<&'static str> = CornerAction::ALL.iter().map(|c| c.1).collect();
-            const SET: [fn(&mut S, usize); 4] = [|s, v| s.corners[0] = CornerAction::ALL[v].0, |s, v| s.corners[1] = CornerAction::ALL[v].0, |s, v| s.corners[2] = CornerAction::ALL[v].0, |s, v| s.corners[3] = CornerAction::ALL[v].0];
-            let corner = |name: &str, i: usize| row(name, "", Ctl::Popup { names: names.clone(), get: |s, i| CornerAction::ALL.iter().position(|c| c.0 == s.corners[i]).unwrap_or(0), set: SET[i], slot: i });
+            const SET: [fn(&mut S, usize); 4] = [
+                |s, v| s.corners[0] = CornerAction::ALL[v].0,
+                |s, v| s.corners[1] = CornerAction::ALL[v].0,
+                |s, v| s.corners[2] = CornerAction::ALL[v].0,
+                |s, v| s.corners[3] = CornerAction::ALL[v].0,
+            ];
+            let corner = |name: &str, i: usize| {
+                row(
+                    name,
+                    "",
+                    Ctl::Popup {
+                        names: names.clone(),
+                        get: |s, i| CornerAction::ALL.iter().position(|c| c.0 == s.corners[i]).unwrap_or(0),
+                        set: SET[i],
+                        slot: i,
+                    },
+                )
+            };
             vec![
-                g("Title bars", vec![
-                    row("Colored window buttons", "Drawn over the real ones, which keep working, Snap Layouts included.", Ctl::Toggle(|s| s.windows.beads, |s, v| s.windows.beads = v)),
-                    row("Translucent title bars", "For classic windows, on Windows 11.", Ctl::Toggle(|s| s.windows.glass_titles, |s, v| s.windows.glass_titles = v)),
-                ]),
-                g("Files", vec![row("Peek with Space", "Preview the selected file in File Explorer.", Ctl::Toggle(|s| s.peek, |s, v| s.peek = v))]),
+                g(
+                    "Title bars",
+                    vec![
+                        row(
+                            "Colored window buttons",
+                            "Drawn over the real ones, which keep working, Snap Layouts included.",
+                            Ctl::Toggle(|s| s.windows.beads, |s, v| s.windows.beads = v),
+                        ),
+                        row(
+                            "Translucent title bars",
+                            "For classic windows, on Windows 11.",
+                            Ctl::Toggle(|s| s.windows.glass_titles, |s, v| s.windows.glass_titles = v),
+                        ),
+                    ],
+                ),
+                g(
+                    "Files",
+                    vec![row("Peek with Space", "Preview the selected file in File Explorer.", Ctl::Toggle(|s| s.peek, |s, v| s.peek = v))],
+                ),
                 g("Hot corners", vec![corner("Top left", 0), corner("Top right", 1), corner("Bottom left", 2), corner("Bottom right", 3)]),
             ]
         }
-        "Search" => vec![g("", vec![
-            row("Find files", "Uses the index Windows already keeps. Nothing leaves this PC.", Ctl::Toggle(|s| s.search_files, |s, v| s.search_files = v)),
-            row("Web searches go to", "Only when you choose the web result.", Ctl::Popup { names: WebEngine::ALL.iter().map(|e| e.1).collect(), get: |s, _| s.web_engine as usize, set: |s, i| s.web_engine = WebEngine::ALL[i].0, slot: 0 }),
-            row("What gets searched", "Apps, open windows, Windows settings, actions, sums and unit conversions.", Ctl::Info(String::new())),
-        ])],
-        "Shortcuts" => vec![g("Click one, then press the new keys. Backspace turns it off.", vec![
-            row("Search", "", Ctl::Hotkey(|s| &mut s.shortcuts.search)),
-            row("Overview", "", Ctl::Hotkey(|s| &mut s.shortcuts.overview)),
-            row("Library", "", Ctl::Hotkey(|s| &mut s.shortcuts.library)),
-            row("Control Center", "", Ctl::Hotkey(|s| &mut s.shortcuts.control_center)),
-            row("Next window of this app", "", Ctl::Hotkey(|s| &mut s.shortcuts.next_window)),
-        ])],
+        "Search" => vec![g(
+            "",
+            vec![
+                row(
+                    "Find files",
+                    "Uses the index Windows already keeps. Nothing leaves this PC.",
+                    Ctl::Toggle(|s| s.search_files, |s, v| s.search_files = v),
+                ),
+                row(
+                    "Web searches go to",
+                    "Only when you choose the web result.",
+                    Ctl::Popup {
+                        names: WebEngine::ALL.iter().map(|e| e.1).collect(),
+                        get: |s, _| s.web_engine as usize,
+                        set: |s, i| s.web_engine = WebEngine::ALL[i].0,
+                        slot: 0,
+                    },
+                ),
+                row(
+                    "What gets searched",
+                    "Apps, open windows, Windows settings, actions, sums and unit conversions.",
+                    Ctl::Info(String::new()),
+                ),
+            ],
+        )],
+        "Shortcuts" => vec![g(
+            "Click one, then press the new keys. Backspace turns it off.",
+            vec![
+                row("Search", "", Ctl::Hotkey(|s| &mut s.shortcuts.search)),
+                row("Overview", "", Ctl::Hotkey(|s| &mut s.shortcuts.overview)),
+                row("Library", "", Ctl::Hotkey(|s| &mut s.shortcuts.library)),
+                row("Control Center", "", Ctl::Hotkey(|s| &mut s.shortcuts.control_center)),
+                row("Next window of this app", "", Ctl::Hotkey(|s| &mut s.shortcuts.next_window)),
+            ],
+        )],
         _ => vec![
-            g("", vec![
-                row("Open at login", "", Ctl::Login),
-                row("Hide the Windows taskbar", "It comes back whenever Wapples is not running.", Ctl::Toggle(|s| s.hide_taskbar, |s, v| s.hide_taskbar = v)),
-            ]),
-            g("", vec![row("Quit Wapples", "Puts the taskbar, title bars and wallpaper back.", Ctl::Button("Quit", Cmd::Quit)), row("Reset all settings", "Keeps your dock.", Ctl::Button("Reset", Cmd::ResetSettings))]),
-            g("About", vec![
-                row("Version", "", Ctl::Info(env!("CARGO_PKG_VERSION").into())),
-                row("Running on", "", Ctl::Info(crate::sys::status::os_name())),
-                row("Typeface", "Inter, by The Inter Project Authors, under the SIL Open Font License 1.1.", Ctl::Info(String::new())),
-                row("Independent project", "Not made by, or connected with, Apple or Microsoft.", Ctl::Info(String::new())),
-            ]),
+            g(
+                "",
+                vec![
+                    row("Open at login", "", Ctl::Login),
+                    row(
+                        "Hide the Windows taskbar",
+                        "It comes back whenever Wapples is not running.",
+                        Ctl::Toggle(|s| s.hide_taskbar, |s, v| s.hide_taskbar = v),
+                    ),
+                ],
+            ),
+            g(
+                "",
+                vec![
+                    row("Quit Wapples", "Puts the taskbar, title bars and wallpaper back.", Ctl::Button("Quit", Cmd::Quit)),
+                    row("Reset all settings", "Keeps your dock.", Ctl::Button("Reset", Cmd::ResetSettings)),
+                ],
+            ),
+            g(
+                "About",
+                vec![
+                    row("Version", "", Ctl::Info(env!("CARGO_PKG_VERSION").into())),
+                    row("Running on", "", Ctl::Info(crate::sys::status::os_name())),
+                    row("Typeface", "Inter, by The Inter Project Authors, under the SIL Open Font License 1.1.", Ctl::Info(String::new())),
+                    row("Independent project", "Not made by, or connected with, Apple or Microsoft.", Ctl::Info(String::new())),
+                ],
+            ),
         ],
     }
     .into_iter()
@@ -213,7 +443,24 @@ impl Prefs {
         let (pw, ph) = ((W * k) as i32 + e * 2, (h * k) as i32 + e * 2);
         let (x, y) = (m.work.l + (m.work.w() - pw) / 2, m.work.t + (m.work.h() - ph) / 2);
         let win = Window::new(&cx.gpu, Kind::App, "Wapples Settings", irect(x, y, x + pw, y + ph), k).ok()?;
-        let mut p = Prefs { win, h, plate: None, stamp: u32::MAX, page: String::new(), groups: vec![], hits: vec![], hover: None, press: None, rebinding: None, scroll: 0.0, total: 0.0, thumbs: vec![], beads: None, active: true, dirty: true };
+        let mut p = Prefs {
+            win,
+            h,
+            plate: None,
+            stamp: u32::MAX,
+            page: String::new(),
+            groups: vec![],
+            hits: vec![],
+            hover: None,
+            press: None,
+            rebinding: None,
+            scroll: 0.0,
+            total: 0.0,
+            thumbs: vec![],
+            beads: None,
+            active: true,
+            dirty: true,
+        };
         p.goto(cx, page);
         p.set_drag();
         p.frame(cx);
@@ -361,7 +608,10 @@ impl Prefs {
     fn bind(&mut self, cx: &mut Ctx, g: usize, r: usize, vk: u32) {
         let Ctl::Hotkey(f) = self.groups[g].rows[r].ctl else { return };
         let k = VIRTUAL_KEY(vk as u16);
-        if matches!(k, VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN | VK_LCONTROL | VK_RCONTROL | VK_LMENU | VK_RMENU | VK_LSHIFT | VK_RSHIFT) {
+        if matches!(
+            k,
+            VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN | VK_LCONTROL | VK_RCONTROL | VK_LMENU | VK_RMENU | VK_LSHIFT | VK_RSHIFT
+        ) {
             return;
         }
         self.rebinding = None;
@@ -370,7 +620,10 @@ impl Prefs {
             return;
         }
         use crate::sys::win::key_down;
-        let mods = key_down(VK_MENU) as u32 | (key_down(VK_CONTROL) as u32) << 1 | (key_down(VK_SHIFT) as u32) << 2 | ((key_down(VK_LWIN) || key_down(VK_RWIN)) as u32) << 3;
+        let mods = key_down(VK_MENU) as u32
+            | (key_down(VK_CONTROL) as u32) << 1
+            | (key_down(VK_SHIFT) as u32) << 2
+            | ((key_down(VK_LWIN) || key_down(VK_RWIN)) as u32) << 3;
         let off = matches!(k, VK_BACK | VK_DELETE) && mods == 0;
         // A bare letter would swallow normal typing everywhere.
         if !off && mods & !4 == 0 && !(VK_F1.0..=VK_F24.0).contains(&k.0) {
@@ -401,7 +654,12 @@ impl Prefs {
                         let rc = self.hits.iter().find(|q| q.0 == h).map(|q| q.1).unwrap_or_default();
                         let k = self.win.scale;
                         let o = self.win.rect;
-                        let a = irect(o.l + (rc.x * k) as i32, o.t + (rc.y * k) as i32, o.l + (rc.right() * k) as i32, o.t + (rc.bottom() * k) as i32);
+                        let a = irect(
+                            o.l + (rc.x * k) as i32,
+                            o.t + (rc.y * k) as i32,
+                            o.l + (rc.right() * k) as i32,
+                            o.t + (rc.bottom() * k) as i32,
+                        );
                         cx.cmd(Cmd::Menu(MenuRequest { items, anchor: a, place: Place::Below, owner: 4 }));
                         changed = false;
                     }
@@ -468,7 +726,8 @@ impl Prefs {
         let gpu = cx.gpu.clone();
         let luma = self.plate.as_ref().map_or(if cx.dark { 0.15 } else { 0.85 }, |p| p.luma.get());
         let side_ink = cx.ink(luma);
-        let (page_bg, card, ink) = if cx.dark { (hex(0x1c1d22), hex(0x2a2c33), Color::WHITE) } else { (hex(0xf6f7fa), Color::WHITE, hex(0x17181c)) };
+        let (page_bg, card, ink) =
+            if cx.dark { (hex(0x1c1d22), hex(0x2a2c33), Color::WHITE) } else { (hex(0xf6f7fa), Color::WHITE, hex(0x17181c)) };
         let mut hits = vec![];
         let k = self.win.scale;
         let mut c = s.canvas(&gpu);
@@ -483,7 +742,12 @@ impl Prefs {
             let b = rect(r.x + 8.0, r.cy() - 11.0, 22.0, 22.0);
             c.fill_round(b, 6.5, hex(*col));
             c.symbol(*sym, b.inset(4.0, 4.0), Color::WHITE);
-            c.text(name, rect(r.x + 40.0, r.y, r.w - 46.0, r.h), Style::new(13.0).medium(), if on { on_accent(cx.accent) } else { side_ink });
+            c.text(
+                name,
+                rect(r.x + 40.0, r.y, r.w - 46.0, r.h),
+                Style::new(13.0).medium(),
+                if on { on_accent(cx.accent) } else { side_ink },
+            );
             hits.push((Hit::Page(i), r));
         }
         c.symbol(Sym::Logo, rect(EDGE + 20.0, EDGE + 16.0, 25.0, 25.0), side_ink);
@@ -498,7 +762,14 @@ impl Prefs {
         let (bw, bh) = (84.0, 30.0);
         let br = rect(sheet.right() - bw - 8.0, sheet.y + 10.0, bw, bh);
         if self.beads.as_ref().is_none_or(|b| (b.0, b.1) != (self.active, cx.dark)) {
-            let px = render_beads((bw * k) as u32, (bh * k) as u32, &[(Button::Minimize, 24.0 * k), (Button::Close, 60.0 * k)], k, self.active, cx.dark);
+            let px = render_beads(
+                (bw * k) as u32,
+                (bh * k) as u32,
+                &[(Button::Minimize, 24.0 * k), (Button::Close, 60.0 * k)],
+                k,
+                self.active,
+                cx.dark,
+            );
             self.beads = image::to_bitmap(&px, &gpu).ok().map(|b| (self.active, cx.dark, b));
         }
         if let Some(b) = &self.beads {
@@ -533,7 +804,11 @@ impl Prefs {
         let max = (self.total - view.h).max(0.0);
         if max > 0.0 {
             let th = (view.h * view.h / self.total).max(30.0);
-            c.fill_round(rect(sheet.right() - 9.0, view.y + (view.h - th - 8.0) * (self.scroll / max).min(1.0), 4.0, th), 2.0, ink.alpha(0.20));
+            c.fill_round(
+                rect(sheet.right() - 9.0, view.y + (view.h - th - 8.0) * (self.scroll / max).min(1.0), 4.0, th),
+                2.0,
+                ink.alpha(0.20),
+            );
         }
         self.scroll = self.scroll.min(max);
         hits.push((Hit::Minimize, rect(br.x + 6.0, br.y, 36.0, bh)));
@@ -573,8 +848,12 @@ impl Prefs {
             }
         }
         match &row.ctl {
-            Ctl::Toggle(get, _) => toggle(c, cx, rect(right - 42.0, r.cy() - 12.0, 42.0, 24.0), get(&cx.cfg), hot(0), ink, &mut |q| hit(Hit::Ctl(g, i, 0), q)),
-            Ctl::Login => toggle(c, cx, rect(right - 42.0, r.cy() - 12.0, 42.0, 24.0), autostart::enabled(), hot(0), ink, &mut |q| hit(Hit::Ctl(g, i, 0), q)),
+            Ctl::Toggle(get, _) => {
+                toggle(c, cx, rect(right - 42.0, r.cy() - 12.0, 42.0, 24.0), get(&cx.cfg), hot(0), ink, &mut |q| hit(Hit::Ctl(g, i, 0), q))
+            }
+            Ctl::Login => toggle(c, cx, rect(right - 42.0, r.cy() - 12.0, 42.0, 24.0), autostart::enabled(), hot(0), ink, &mut |q| {
+                hit(Hit::Ctl(g, i, 0), q)
+            }),
             Ctl::Slider { get, lo, hi, ends, .. } => {
                 let t = rect(right - 196.0, r.cy() - 13.0, 196.0, 26.0);
                 let v = clamp01((get(&cx.cfg) - lo) / (hi - lo));
@@ -600,14 +879,30 @@ impl Prefs {
                     if n == cur {
                         c.fill_round(q.inset(2.0, 2.0), 12.0, if cx.dark { hex(0x5c606c) } else { Color::WHITE });
                     }
-                    c.text(name, q, Style::new(12.0).medium().center(), ink.alpha(if n == cur { 1.0 } else if hot(n) { 0.85 } else { 0.62 }));
+                    c.text(
+                        name,
+                        q,
+                        Style::new(12.0).medium().center(),
+                        ink.alpha(if n == cur {
+                            1.0
+                        } else if hot(n) {
+                            0.85
+                        } else {
+                            0.62
+                        }),
+                    );
                     hit(Hit::Ctl(g, i, n), q);
                 }
             }
             Ctl::Popup { names, get, slot, .. } => {
                 let t = rect(right - 150.0, r.cy() - 14.0, 150.0, 28.0);
                 c.fill_round(t, 14.0, ink.alpha(if hot(0) { 0.14 } else { 0.09 }));
-                c.text(names[get(&cx.cfg, *slot).min(names.len() - 1)], rect(t.x + 14.0, t.y, t.w - 40.0, t.h), Style::new(12.5).medium(), ink);
+                c.text(
+                    names[get(&cx.cfg, *slot).min(names.len() - 1)],
+                    rect(t.x + 14.0, t.y, t.w - 40.0, t.h),
+                    Style::new(12.5).medium(),
+                    ink,
+                );
                 c.symbol_w(Sym::Down, rect(t.right() - 24.0, t.cy() - 6.0, 12.0, 12.0), ink.alpha(0.6), 1.3);
                 hit(Hit::Ctl(g, i, 0), t);
             }

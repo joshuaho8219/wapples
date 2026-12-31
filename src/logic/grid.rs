@@ -78,7 +78,10 @@ mod tests {
         let area = rect(40.0, 40.0, 1840.0, 940.0);
         let out = arrange(wins, area, 28.0, 30.0);
         for (i, a) in out.iter().enumerate() {
-            assert!(a.x >= area.x - 0.5 && a.right() <= area.right() + 0.5 && a.y >= area.y - 0.5 && a.bottom() <= area.bottom() + 0.5, "{a:?} outside");
+            assert!(
+                a.x >= area.x - 0.5 && a.right() <= area.right() + 0.5 && a.y >= area.y - 0.5 && a.bottom() <= area.bottom() + 0.5,
+                "{a:?} outside"
+            );
             assert!((a.w / a.h - wins[i].w / wins[i].h).abs() < 0.02, "aspect ratio changed");
             assert!(a.w <= wins[i].w + 0.5, "window was enlarged");
             for b in &out[i + 1..] {

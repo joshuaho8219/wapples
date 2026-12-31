@@ -16,7 +16,8 @@ struct Sink {
     has_files: std::cell::Cell<bool>,
 }
 
-const FORMAT: FORMATETC = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+const FORMAT: FORMATETC =
+    FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
 
 fn local(h: isize, p: &POINTL) -> (i32, i32) {
     let mut q = POINT { x: p.x, y: p.y };

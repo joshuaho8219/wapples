@@ -6,7 +6,7 @@ use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::text::duration;
 use crate::sys::appbar::{AppBar, Edge};
-use crate::sys::win::{hw, Monitor};
+use crate::sys::win::Monitor;
 use crate::sys::{clock, menus, tray};
 use crate::ui::menu::{Item, Kind as MenuKind, MenuRequest, Place};
 use crate::ui::window::{Kind, Window};
@@ -79,7 +79,23 @@ impl Bar {
         let edge = AppBar::new(Edge::Top, m.rect, h).map_err(|e| crate::log!("menu bar edge: {e}")).ok();
         let tag = TAG + index;
         cx.want_backdrop(tag, m.handle, glass::plate_region(r, (24.0 * k) as i32, m.rect));
-        let mut b = Bar { win, edge, monitor: m.clone(), tag, plate: None, stamp: u32::MAX, ink: (Color::WHITE, Color::WHITE), cells: vec![], hover: None, lit: None, tray_open: false, tray_bmps: HashMap::new(), tip: None, suspended: false, dirty: true };
+        let mut b = Bar {
+            win,
+            edge,
+            monitor: m.clone(),
+            tag,
+            plate: None,
+            stamp: u32::MAX,
+            ink: (Color::WHITE, Color::WHITE),
+            cells: vec![],
+            hover: None,
+            lit: None,
+            tray_open: false,
+            tray_bmps: HashMap::new(),
+            tip: None,
+            suspended: false,
+            dirty: true,
+        };
         b.relayout(cx);
         b.win.show();
         Some(b)
@@ -322,7 +338,20 @@ impl Bar {
     }
 
     fn has_menu(&self, w: What) -> bool {
-        matches!(w, What::Logo | What::App | What::Native(_) | What::File | What::Edit | What::View | What::Go | What::Window | What::Help | What::Battery | What::Network)
+        matches!(
+            w,
+            What::Logo
+                | What::App
+                | What::Native(_)
+                | What::File
+                | What::Edit
+                | What::View
+                | What::Go
+                | What::Window
+                | What::Help
+                | What::Battery
+                | What::Network
+        )
     }
 
     fn press(&mut self, cx: &mut Ctx, i: usize, b: Btn, menu_owner: u32) {
@@ -374,7 +403,12 @@ impl Bar {
         let Some(c) = self.hover.map(|i| &self.cells[i]) else { return };
         let s = &cx.status;
         let text = match c.what {
-            What::Tray(n) => cx.tray.as_ref().and_then(|t| t.visible().nth(n)).map(|i| i.tip.lines().next().unwrap_or("").to_string()).unwrap_or_default(),
+            What::Tray(n) => cx
+                .tray
+                .as_ref()
+                .and_then(|t| t.visible().nth(n))
+                .map(|i| i.tip.lines().next().unwrap_or("").to_string())
+                .unwrap_or_default(),
             What::Volume => s.volume.map(|(v, m)| if m { "Muted".into() } else { format!("Volume {:.0}%", v * 100.0) }).unwrap_or_default(),
             What::Search => format!("Search  ({})", cx.cfg.shortcuts.search.label()),
             What::Control => "Control Center".into(),
@@ -448,11 +482,29 @@ impl Bar {
             ],
             What::App => {
                 if !any {
-                    return vec![Item::new("Show Desktop", Cmd::ShowDesktop).key("Win+D"), Item::new("Personalize…", Cmd::Open("ms-settings:personalization".into())), Item::new("Display Settings…", Cmd::Open("ms-settings:display".into()))];
+                    return vec![
+                        Item::new("Show Desktop", Cmd::ShowDesktop).key("Win+D"),
+                        Item::new("Personalize…", Cmd::Open("ms-settings:personalization".into())),
+                        Item::new("Display Settings…", Cmd::Open("ms-settings:display".into())),
+                    ];
                 }
-                let mut v = vec![Item::new(format!("Hide {name}"), Cmd::HideApp(key.clone())), Item::new("Hide Others", Cmd::HideOthers(key.clone())), Item::separator()];
-                let pinned = cx.cfg.dock.pins.iter().flatten().any(|p| key.ends_with(&p.path.to_lowercase()) && !p.path.is_empty() || key == crate::sys::apps::id_key(&p.aumid));
-                v.push(if pinned { Item::new("Remove from Dock", Cmd::Unpin(key.clone())) } else { Item::new("Keep in Dock", Cmd::Pin(key.clone())) });
+                let mut v = vec![
+                    Item::new(format!("Hide {name}"), Cmd::HideApp(key.clone())),
+                    Item::new("Hide Others", Cmd::HideOthers(key.clone())),
+                    Item::separator(),
+                ];
+                let pinned = cx
+                    .cfg
+                    .dock
+                    .pins
+                    .iter()
+                    .flatten()
+                    .any(|p| key.ends_with(&p.path.to_lowercase()) && !p.path.is_empty() || key == crate::sys::apps::id_key(&p.aumid));
+                v.push(if pinned {
+                    Item::new("Remove from Dock", Cmd::Unpin(key.clone()))
+                } else {
+                    Item::new("Keep in Dock", Cmd::Pin(key.clone()))
+                });
                 if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty() && !a.aumid.contains('!')) {
                     v.push(Item::new("Show in File Explorer", Cmd::Reveal(a.path.clone())));
                 }
@@ -463,7 +515,11 @@ impl Bar {
             What::Native(i) => menus::read(hwnd, menus::bar(hwnd), i),
             What::File => {
                 let explorer = !any || key.ends_with(r"\explorer.exe");
-                let mut v = if explorer { vec![keys("New Window", "Win+E", &[VK_LWIN, VK_E]), keys("New Folder", "Ctrl+Shift+N", &[VK_LCONTROL, VK_LSHIFT, VK_N])] } else { vec![Item::new("New Window", Cmd::NewWindow(key.clone())), ctrl("New", "Ctrl+N", VK_N), ctrl("Open…", "Ctrl+O", VK_O)] };
+                let mut v = if explorer {
+                    vec![keys("New Window", "Win+E", &[VK_LWIN, VK_E]), keys("New Folder", "Ctrl+Shift+N", &[VK_LCONTROL, VK_LSHIFT, VK_N])]
+                } else {
+                    vec![Item::new("New Window", Cmd::NewWindow(key.clone())), ctrl("New", "Ctrl+N", VK_N), ctrl("Open…", "Ctrl+O", VK_O)]
+                };
                 if any {
                     v.push(Item::separator());
                     if !explorer {
@@ -489,9 +545,27 @@ impl Bar {
                 keys("Emoji & Symbols", "Win+.", &[VK_LWIN, VK_OEM_PERIOD]),
                 keys("Start Dictation", "Win+H", &[VK_LWIN, VK_H]),
             ],
-            What::View => vec![ctrl("Zoom In", "Ctrl++", VK_OEM_PLUS), ctrl("Zoom Out", "Ctrl+-", VK_OEM_MINUS), ctrl("Actual Size", "Ctrl+0", VK_0), Item::separator(), keys("Reload", "F5", &[VK_F5]), keys("Full Screen", "F11", &[VK_F11])],
+            What::View => vec![
+                ctrl("Zoom In", "Ctrl++", VK_OEM_PLUS),
+                ctrl("Zoom Out", "Ctrl+-", VK_OEM_MINUS),
+                ctrl("Actual Size", "Ctrl+0", VK_0),
+                Item::separator(),
+                keys("Reload", "F5", &[VK_F5]),
+                keys("Full Screen", "F11", &[VK_F11]),
+            ],
             What::Go => {
-                let mut v: Vec<Item> = [("Home", "shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"), ("Desktop", "shell:Desktop"), ("Documents", "shell:Personal"), ("Downloads", "shell:Downloads"), ("Pictures", "shell:My Pictures"), ("Music", "shell:My Music"), ("Videos", "shell:My Video")].into_iter().map(|(n, t)| Item::new(n, Cmd::Open(t.into()))).collect();
+                let mut v: Vec<Item> = [
+                    ("Home", "shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"),
+                    ("Desktop", "shell:Desktop"),
+                    ("Documents", "shell:Personal"),
+                    ("Downloads", "shell:Downloads"),
+                    ("Pictures", "shell:My Pictures"),
+                    ("Music", "shell:My Music"),
+                    ("Videos", "shell:My Video"),
+                ]
+                .into_iter()
+                .map(|(n, t)| Item::new(n, Cmd::Open(t.into())))
+                .collect();
                 v.push(Item::separator());
                 v.push(Item::new("This PC", Cmd::Open("shell:MyComputerFolder".into())));
                 v.push(Item::new("Network", Cmd::Open("shell:NetworkPlacesFolder".into())));
@@ -508,7 +582,18 @@ impl Bar {
                     Item::separator(),
                     r("Left Half", Region::Left).key("Win+Left"),
                     r("Right Half", Region::Right).key("Win+Right"),
-                    Item::sub("Halves & Quarters", vec![r("Top Half", Region::Top), r("Bottom Half", Region::Bottom), Item::separator(), r("Top Left", Region::TopLeft), r("Top Right", Region::TopRight), r("Bottom Left", Region::BottomLeft), r("Bottom Right", Region::BottomRight)]),
+                    Item::sub(
+                        "Halves & Quarters",
+                        vec![
+                            r("Top Half", Region::Top),
+                            r("Bottom Half", Region::Bottom),
+                            Item::separator(),
+                            r("Top Left", Region::TopLeft),
+                            r("Top Right", Region::TopRight),
+                            r("Bottom Left", Region::BottomLeft),
+                            r("Bottom Right", Region::BottomRight),
+                        ],
+                    ),
                     keys("Snap Layouts", "Win+Z", &[VK_LWIN, VK_Z]).enabled(any),
                     Item::separator(),
                     Item::new("Overview", Cmd::Overview).key(cx.cfg.shortcuts.overview.label().replace(" + ", "+")),
@@ -520,10 +605,21 @@ impl Bar {
                 }
                 v
             }
-            What::Help => vec![keys(&format!("{name} Help"), "F1", &[VK_F1]).enabled(any), Item::new(format!("Search the Web for “{name}”"), Cmd::WebSearch(format!("{name} help"))), Item::separator(), Item::new("Get Help from Microsoft", Cmd::Open("ms-contact-support:".into()))],
+            What::Help => vec![
+                keys(&format!("{name} Help"), "F1", &[VK_F1]).enabled(any),
+                Item::new(format!("Search the Web for “{name}”"), Cmd::WebSearch(format!("{name} help"))),
+                Item::separator(),
+                Item::new("Get Help from Microsoft", Cmd::Open("ms-contact-support:".into())),
+            ],
             What::Battery => {
                 let b = &cx.status.battery;
-                let state = if b.charging { "Charging".to_string() } else if b.plugged { "Plugged in".into() } else { b.seconds_left.map_or("On battery".into(), |s| format!("{} left", duration(s))) };
+                let state = if b.charging {
+                    "Charging".to_string()
+                } else if b.plugged {
+                    "Plugged in".into()
+                } else {
+                    b.seconds_left.map_or("On battery".into(), |s| format!("{} left", duration(s)))
+                };
                 let mut v = vec![Item::header(format!("{}%  ·  {state}", b.percent)), Item::separator()];
                 v.push(Item::new("Energy Saver…", Cmd::Open("ms-settings:batterysaver".into())).checked(b.saver));
                 v.push(Item::new("Show Percentage", Cmd::Settings("Menu Bar")).checked(cx.cfg.bar.battery_percent));
@@ -537,7 +633,12 @@ impl Bar {
                     (true, true) => "Connected".into(),
                     (true, false) => n.name.clone(),
                 };
-                vec![Item::header(head), Item::separator(), Item::new("Available Networks…", Cmd::Open("ms-availablenetworks:".into())), Item::new("Network Settings…", Cmd::Open("ms-settings:network".into()))]
+                vec![
+                    Item::header(head),
+                    Item::separator(),
+                    Item::new("Available Networks…", Cmd::Open("ms-availablenetworks:".into())),
+                    Item::new("Network Settings…", Cmd::Open("ms-settings:network".into())),
+                ]
             }
             _ => vec![Item { label: "Nothing here".into(), key: String::new(), enabled: false, checked: false, kind: MenuKind::Header }],
         }
@@ -623,7 +724,9 @@ impl Bar {
                     draw_battery(&c, &cx.status.battery, Rect::from_center(r.right() - 20.0, h * 0.5, 25.0, 12.0), ink);
                 }
                 What::Tray(n) => {
-                    if let Some((_, b)) = cx.tray.as_ref().and_then(|t| t.visible().nth(n)).and_then(|i| self.tray_bmps.get(&(i.hwnd, i.id))) {
+                    if let Some((_, b)) =
+                        cx.tray.as_ref().and_then(|t| t.visible().nth(n)).and_then(|i| self.tray_bmps.get(&(i.hwnd, i.id)))
+                    {
                         c.bitmap(b, mid(16.0), 1.0);
                     }
                 }
@@ -632,10 +735,6 @@ impl Bar {
         }
         let _ = c.end();
         let _ = s.present(&gpu);
-    }
-
-    pub fn active_hwnd_menu(&self, cx: &Ctx) -> bool {
-        cx.desk.active_win().is_some_and(|w| menus::bar(w.hwnd) != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hw(w.hwnd))).as_bool() })
     }
 }
 
@@ -686,6 +785,10 @@ pub fn draw_battery(c: &Canvas, b: &crate::sys::status::Battery, r: Rect, ink: C
     };
     c.fill_round(rect(inner.x, inner.y, inner.w * level, inner.h), 2.2, col);
     if b.charging {
-        c.symbol(Sym::Bolt, Rect::from_center(body.cx(), body.cy(), 11.0, 11.0), if ink.luma() > 0.5 { Color::WHITE } else { hex(0x111217) });
+        c.symbol(
+            Sym::Bolt,
+            Rect::from_center(body.cx(), body.cy(), 11.0, 11.0),
+            if ink.luma() > 0.5 { Color::WHITE } else { hex(0x111217) },
+        );
     }
 }

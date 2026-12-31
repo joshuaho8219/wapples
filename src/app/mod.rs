@@ -113,7 +113,34 @@ impl App {
         cx.status.volume = cx.status.audio.as_ref().and_then(|a| a.get());
         cx.status.network = status::network();
         status::watch_network(cx.work.tx.clone(), id(core));
-        let mut app = App { cx, dock: Dock::default(), bars: vec![], menu: Menu::default(), control: None, calendar: None, search: None, library: None, overview: None, previews: None, peek: None, peeking: None, prefs: None, beads: Beads::default(), corners: vec![], applied: Settings::default(), space_key: false, live: None, live_failed: false, hooks: EventHooks::new(core), quit: false, relaunch: false, own_announce: -10.0, locked: false, closed_by_click: -1.0, settings_file: settings_path() };
+        let mut app = App {
+            cx,
+            dock: Dock::default(),
+            bars: vec![],
+            menu: Menu::default(),
+            control: None,
+            calendar: None,
+            search: None,
+            library: None,
+            overview: None,
+            previews: None,
+            peek: None,
+            peeking: None,
+            prefs: None,
+            beads: Beads::default(),
+            corners: vec![],
+            applied: Settings::default(),
+            space_key: false,
+            live: None,
+            live_failed: false,
+            hooks: EventHooks::new(core),
+            quit: false,
+            relaunch: false,
+            own_announce: -10.0,
+            locked: false,
+            closed_by_click: -1.0,
+            settings_file: settings_path(),
+        };
         app.read_theme();
         app.take_over();
         app.start_tray();
@@ -239,9 +266,18 @@ impl App {
 
     fn setup_bars(&mut self) {
         let cx = &mut self.cx;
-        let want: Vec<Monitor> = if !cx.cfg.bar.enabled { vec![] } else { cx.monitors.iter().filter(|m| m.primary || cx.cfg.bar.all_monitors).cloned().collect() };
+        let want: Vec<Monitor> = if !cx.cfg.bar.enabled {
+            vec![]
+        } else {
+            cx.monitors.iter().filter(|m| m.primary || cx.cfg.bar.all_monitors).cloned().collect()
+        };
         // Work-area changes are caused by the bars themselves, so they do not count as a different display.
-        let same = self.bars.len() == want.len() && self.bars.iter().zip(&want).all(|(b, m)| b.monitor.rect == m.rect && b.monitor.scale == m.scale && b.monitor.handle == m.handle);
+        let same = self.bars.len() == want.len()
+            && self
+                .bars
+                .iter()
+                .zip(&want)
+                .all(|(b, m)| b.monitor.rect == m.rect && b.monitor.scale == m.scale && b.monitor.handle == m.handle);
         if same {
             for b in &mut self.bars {
                 b.theme_changed();
@@ -370,7 +406,11 @@ impl App {
         let m = self.cx.primary();
         let (w, h) = (m.rect.w() as u32, m.rect.h() as u32);
         let path = dir.join(format!("{id}-{}-{w}x{h}.png", if self.cx.dark { "dark" } else { "light" }));
-        let px = if path.exists() { None } else { wallpaper::render(&self.cx.gpu, t, self.cx.dark, w, h).and_then(|x| x.read(&self.cx.gpu)).ok() };
+        let px = if path.exists() {
+            None
+        } else {
+            wallpaper::render(&self.cx.gpu, t, self.cx.dark, w, h).and_then(|x| x.read(&self.cx.gpu)).ok()
+        };
         std::thread::spawn(move || {
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
@@ -509,7 +549,11 @@ impl App {
     fn check_fullscreen(&mut self) {
         let fg = unsafe { GetForegroundWindow() };
         let r = window_rect(fg);
-        let real = !fg.is_invalid() && !matches!(class_name(fg).as_str(), "Progman" | "WorkerW" | "WapplesSurface" | "Shell_TrayWnd") && unsafe { IsWindowVisible(fg).as_bool() } && style(fg) & WS_CAPTION.0 != WS_CAPTION.0 && !is_cloaked(fg);
+        let real = !fg.is_invalid()
+            && !matches!(class_name(fg).as_str(), "Progman" | "WorkerW" | "WapplesSurface" | "Shell_TrayWnd")
+            && unsafe { IsWindowVisible(fg).as_bool() }
+            && style(fg) & WS_CAPTION.0 != WS_CAPTION.0
+            && !is_cloaked(fg);
         let full = |m: &Monitor| real && r.covers(&m.rect);
         self.dock.suspend(full(&self.cx.primary()));
         for b in &mut self.bars {
@@ -521,7 +565,11 @@ impl App {
     /// Capture the strip behind the dock only while a window is actually under it.
     fn update_live(&mut self) {
         const EXCLUDE_FROM_CAPTURE_BUILD: u32 = 19041;
-        let want = self.cx.cfg.glass.live == LiveGlass::Auto && !self.live_failed && !self.cx.status.battery.saver && os_build() >= EXCLUDE_FROM_CAPTURE_BUILD && self.dock.screen_rect().is_some_and(|r| covered(&self.cx, r));
+        let want = self.cx.cfg.glass.live == LiveGlass::Auto
+            && !self.live_failed
+            && !self.cx.status.battery.saver
+            && os_build() >= EXCLUDE_FROM_CAPTURE_BUILD
+            && self.dock.screen_rect().is_some_and(|r| covered(&self.cx, r));
         if !want {
             if self.live.is_some() && !self.cx.timers.pending(Tick::LiveStop) {
                 self.cx.after(Tick::LiveStop, 0.8);
@@ -703,7 +751,13 @@ impl Stats {
     }
     fn flush(&mut self) {
         if self.n > 5 && std::env::var_os("WAPPLES_VERBOSE").is_some() {
-            crate::log!("{} frames, {:.0} fps, {:.2} ms each, worst {:.2} ms", self.n, self.n as f64 / self.span.max(0.001), self.cpu * 1000.0 / self.n as f64, self.worst * 1000.0);
+            crate::log!(
+                "{} frames, {:.0} fps, {:.2} ms each, worst {:.2} ms",
+                self.n,
+                self.n as f64 / self.span.max(0.001),
+                self.cpu * 1000.0 / self.n as f64,
+                self.worst * 1000.0
+            );
         }
         *self = Stats::default();
     }
@@ -740,7 +794,11 @@ fn default_pins() -> Vec<Pin> {
     let win = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let pf = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
     let mut v = vec![Pin { name: "File Explorer".into(), path: shell::explorer_path(), ..Default::default() }];
-    for (n, p) in [("Microsoft Edge", format!(r"{pf}\Microsoft\Edge\Application\msedge.exe")), ("Notepad", format!(r"{win}\System32\notepad.exe")), ("Command Prompt", format!(r"{win}\System32\cmd.exe"))] {
+    for (n, p) in [
+        ("Microsoft Edge", format!(r"{pf}\Microsoft\Edge\Application\msedge.exe")),
+        ("Notepad", format!(r"{win}\System32\notepad.exe")),
+        ("Command Prompt", format!(r"{win}\System32\cmd.exe")),
+    ] {
         if std::path::Path::new(&p).exists() {
             v.push(Pin { name: n.into(), path: p, ..Default::default() });
         }

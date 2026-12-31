@@ -84,7 +84,19 @@ fn glass_sheet(gpu: &Gpu, frame: &mut image::Pixels, dark: bool) -> Result<()> {
         let y = 20 + i as i32 * 112;
         put(irect(20, y, 620, y + 112), *t, &[Shape::new(rect(30.0, 22.0, 540.0, 68.0), 24.0)], 0.0, &format!("Clarity {t}"))?;
     }
-    put(irect(640, 20, 1260, 250), 0.42, &[Shape::new(rect(30.0, 30.0, 400.0, 56.0), 28.0), Shape::new(rect(436.0, 30.0, 56.0, 56.0), 28.0), Shape::new(rect(520.0, 30.0, 56.0, 56.0), 28.0), Shape::new(rect(30.0, 120.0, 250.0, 80.0), 24.0), Shape::new(rect(296.0, 120.0, 80.0, 80.0), 24.0)], 26.0, "")?;
+    put(
+        irect(640, 20, 1260, 250),
+        0.42,
+        &[
+            Shape::new(rect(30.0, 30.0, 400.0, 56.0), 28.0),
+            Shape::new(rect(436.0, 30.0, 56.0, 56.0), 28.0),
+            Shape::new(rect(520.0, 30.0, 56.0, 56.0), 28.0),
+            Shape::new(rect(30.0, 120.0, 250.0, 80.0), 24.0),
+            Shape::new(rect(296.0, 120.0, 80.0, 80.0), 24.0),
+        ],
+        26.0,
+        "",
+    )?;
     put(irect(640, 250, 1260, 560), 0.42, &[Shape::new(rect(30.0, 30.0, 560.0, 250.0), 30.0)], 0.0, "The quick brown fox")?;
 
     // Every symbol, on glass.
@@ -93,7 +105,16 @@ fn glass_sheet(gpu: &Gpu, frame: &mut image::Pixels, dark: bool) -> Result<()> {
     let plate = Plate::new(gpu, region, 22.0)?;
     plate.upload(gpu, &frame.crop(region.l, region.t, region.w() as u32, region.h() as u32).data);
     let s = Surface::offscreen(gpu, r.w() as u32, r.h() as u32, 1.0)?;
-    gpu.glass.draw(gpu, &s.rtv, s.w, s.h, (r.l, r.t), Some(&plate), &[Shape::new(rect(16.0, 10.0, 1208.0, 164.0), 26.0)], &GlassLook::new(0.6, 0.6, dark, 1.0));
+    gpu.glass.draw(
+        gpu,
+        &s.rtv,
+        s.w,
+        s.h,
+        (r.l, r.t),
+        Some(&plate),
+        &[Shape::new(rect(16.0, 10.0, 1208.0, 164.0), 26.0)],
+        &GlassLook::new(0.6, 0.6, dark, 1.0),
+    );
     let c = s.canvas(gpu);
     for (i, sym) in Sym::ALL.iter().enumerate() {
         let (cx, cy) = (46.0 + (i % 24) as f32 * 50.0, 44.0 + (i / 24) as f32 * 48.0);

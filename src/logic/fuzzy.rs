@@ -86,7 +86,18 @@ mod tests {
 
     #[test]
     fn ranks_like_a_launcher() {
-        let apps = ["Visual Studio Code", "Notepad", "Notepad++", "Paint", "Microsoft Paint 3D", "Windows PowerShell", "PowerPoint", "Google Chrome", "Calculator", "Command Prompt"];
+        let apps = [
+            "Visual Studio Code",
+            "Notepad",
+            "Notepad++",
+            "Paint",
+            "Microsoft Paint 3D",
+            "Windows PowerShell",
+            "PowerPoint",
+            "Google Chrome",
+            "Calculator",
+            "Command Prompt",
+        ];
         assert_eq!(best("note", &apps), "Notepad");
         assert_eq!(best("vsc", &apps), "Visual Studio Code");
         assert_eq!(best("code", &apps), "Visual Studio Code");

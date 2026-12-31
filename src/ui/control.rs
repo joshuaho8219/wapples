@@ -75,7 +75,19 @@ impl Control {
         cx.work.send(Job::Media(MediaCmd::Query));
         cx.after(Tick::MediaPoll, 2.0);
         grab::start(cx.core, false);
-        let mut c = Control { win, plate, luma, tiles: vec![], open, seed: rect(ax - 16.0, EDGE - 26.0, 32.0, 20.0), hover: None, press: None, art: None, art_for: String::new(), dirty: true };
+        let mut c = Control {
+            win,
+            plate,
+            luma,
+            tiles: vec![],
+            open,
+            seed: rect(ax - 16.0, EDGE - 26.0, 32.0, 20.0),
+            hover: None,
+            press: None,
+            art: None,
+            art_for: String::new(),
+            dirty: true,
+        };
         c.layout(cx);
         c.draw(cx);
         c.win.show();
@@ -134,7 +146,11 @@ impl Control {
 
     fn media_buttons(r: Rect) -> [Rect; 3] {
         let y = r.cy();
-        [Rect::from_center(r.right() - 104.0, y, 34.0, 34.0), Rect::from_center(r.right() - 66.0, y, 38.0, 38.0), Rect::from_center(r.right() - 28.0, y, 34.0, 34.0)]
+        [
+            Rect::from_center(r.right() - 104.0, y, 34.0, 34.0),
+            Rect::from_center(r.right() - 66.0, y, 38.0, 38.0),
+            Rect::from_center(r.right() - 28.0, y, 34.0, 34.0),
+        ]
     }
 
     /// Returns true when the panel should close.
@@ -336,11 +352,16 @@ impl Control {
                         None => (Sym::Ethernet, "Network", n.online, if n.online { "Connected".into() } else { "Offline".into() }),
                     }
                 } else {
-                    (Sym::Bluetooth, "Bluetooth", st.radios.bluetooth == Some(true), match st.radios.bluetooth {
-                        Some(true) => "On".into(),
-                        Some(false) => "Off".into(),
-                        None => "Unavailable".to_string(),
-                    })
+                    (
+                        Sym::Bluetooth,
+                        "Bluetooth",
+                        st.radios.bluetooth == Some(true),
+                        match st.radios.bluetooth {
+                            Some(true) => "On".into(),
+                            Some(false) => "Off".into(),
+                            None => "Unavailable".to_string(),
+                        },
+                    )
                 };
                 let b = Rect::from_center(r.x + 31.0, r.cy(), 36.0, 36.0);
                 c.circle(b.cx(), b.cy(), 18.0, if on { cx.accent } else { ink.alpha(0.13) });
@@ -350,7 +371,11 @@ impl Control {
                 c.text(&sub, rect(r.x + 57.0, r.y + 30.0, w, 17.0), Style::new(11.5), ink.alpha(0.66));
             }
             What::Brightness | What::Volume => {
-                let (v, sym) = if tile.what == What::Volume { (st.volume.map_or(0.0, |v| if v.1 { 0.0 } else { v.0 }), volume_symbol(st.volume)) } else { (st.brightness.unwrap_or(0.0), if st.brightness.unwrap_or(0.0) < 0.35 { Sym::SunSmall } else { Sym::Sun }) };
+                let (v, sym) = if tile.what == What::Volume {
+                    (st.volume.map_or(0.0, |v| if v.1 { 0.0 } else { v.0 }), volume_symbol(st.volume))
+                } else {
+                    (st.brightness.unwrap_or(0.0), if st.brightness.unwrap_or(0.0) < 0.35 { Sym::SunSmall } else { Sym::Sun })
+                };
                 let track = r.inset(5.0, 5.0);
                 c.fill_round(track, track.h * 0.5, ink.alpha(0.10));
                 // Never narrower than its own round end, so low values still look like a slider.
@@ -359,7 +384,12 @@ impl Control {
                 c.symbol(sym, Rect::from_center(track.x + track.h * 0.5 + 1.0, track.cy(), 19.0, 19.0), hex(0x3a3f4b));
                 let label = format!("{:.0}", v * 100.0);
                 let over = v > 0.90;
-                c.text(&label, rect(track.right() - 50.0, track.y, 38.0, track.h), Style::new(12.0).medium().right().tabular(), if over { hex(0x3a3f4b).alpha(0.8) } else { ink.alpha(0.7) });
+                c.text(
+                    &label,
+                    rect(track.right() - 50.0, track.y, 38.0, track.h),
+                    Style::new(12.0).medium().right().tabular(),
+                    if over { hex(0x3a3f4b).alpha(0.8) } else { ink.alpha(0.7) },
+                );
             }
             What::Media => {
                 let Some(m) = &st.media else { return };
@@ -374,7 +404,9 @@ impl Control {
                 let w = r.w - 84.0 - 128.0;
                 c.text(&m.title, rect(a.right() + 12.0, r.cy() - 20.0, w, 19.0), Style::new(13.0).semi(), ink);
                 c.text(&m.artist, rect(a.right() + 12.0, r.cy() + 1.0, w, 17.0), Style::new(11.5), ink.alpha(0.66));
-                for (b, sym) in Self::media_buttons(r).iter().zip([Sym::Previous, if m.playing { Sym::Pause } else { Sym::Play }, Sym::Next]) {
+                for (b, sym) in
+                    Self::media_buttons(r).iter().zip([Sym::Previous, if m.playing { Sym::Pause } else { Sym::Play }, Sym::Next])
+                {
                     c.symbol(sym, b.inset(7.0, 7.0), ink);
                 }
             }

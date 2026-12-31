@@ -54,7 +54,12 @@ fn framed_small_icon(p: &Pixels) -> Option<(u32, u32, u32, u32)> {
         return None;
     }
     // The outline shows up somewhere along each side's outer strip.
-    let ring = [(0..edge).any(|d| solid(d, p.h / 2)), (0..edge).any(|d| solid(p.w - 1 - d, p.h / 2)), (0..edge).any(|d| solid(p.w / 2, d)), (0..edge).any(|d| solid(p.w / 2, p.h - 1 - d))];
+    let ring = [
+        (0..edge).any(|d| solid(d, p.h / 2)),
+        (0..edge).any(|d| solid(p.w - 1 - d, p.h / 2)),
+        (0..edge).any(|d| solid(p.w / 2, d)),
+        (0..edge).any(|d| solid(p.w / 2, p.h - 1 - d)),
+    ];
     ring.iter().all(|r| *r).then_some((x0, y0, x1, y1))
 }
 
@@ -87,7 +92,22 @@ pub fn analyze(p: &Pixels) -> Option<Analysis> {
     let covers = w.min(h) >= p.w.min(p.h) as f64 * 0.80;
     // Rounded squares keep their edge midpoints solid; circles do too, but fill only 79% of the box.
     let mid = |x: f64, y: f64| p.at((x0 as f64 + x * (w - 1.0)) as u32, (y0 as f64 + y * (h - 1.0)) as u32)[3] > 200;
-    let edges = [(0.5, 0.02), (0.5, 0.98), (0.02, 0.5), (0.98, 0.5), (0.25, 0.03), (0.75, 0.03), (0.25, 0.97), (0.75, 0.97), (0.03, 0.25), (0.03, 0.75), (0.97, 0.25), (0.97, 0.75)].iter().all(|&(x, y)| mid(x, y));
+    let edges = [
+        (0.5, 0.02),
+        (0.5, 0.98),
+        (0.02, 0.5),
+        (0.98, 0.5),
+        (0.25, 0.03),
+        (0.75, 0.03),
+        (0.25, 0.97),
+        (0.75, 0.97),
+        (0.03, 0.25),
+        (0.03, 0.75),
+        (0.97, 0.25),
+        (0.97, 0.75),
+    ]
+    .iter()
+    .all(|&(x, y)| mid(x, y));
     Some(Analysis {
         bounds: Bounds { x: x0 as f32, y: y0 as f32, w: w as f32, h: h as f32 },
         full: square && covers && fill > 0.86 && edges,
@@ -141,7 +161,6 @@ pub fn canvas_size(size: u32) -> u32 {
 /// Render an icon at `size` pixels, shadow included. `icon` may be absent for a blank tile.
 pub fn compose(icon: Option<&Pixels>, size: u32, style: IconStyle, dark: bool, backing: Option<Backing>) -> Pixels {
     let full = canvas_size(size);
-    let m = (full - size) as f32 * 0.5;
     let mut out = Pixels::new(full, full);
     let info = icon.and_then(|i| analyze(i).map(|a| (i, a)));
     let half = size as f32 * 0.5;
@@ -217,7 +236,6 @@ pub fn compose(icon: Option<&Pixels>, size: u32, style: IconStyle, dark: bool, b
             put(&mut out, x, y, col);
         }
     }
-    let _ = m;
     out
 }
 

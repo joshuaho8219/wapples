@@ -57,7 +57,9 @@ pub fn window_rect(h: HWND) -> IRect {
 pub fn frame_rect(h: HWND) -> IRect {
     let mut r = RECT::default();
     unsafe {
-        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, std::mem::size_of::<RECT>() as u32).is_ok() && r.right > r.left {
+        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, std::mem::size_of::<RECT>() as u32).is_ok()
+            && r.right > r.left
+        {
             return r.into();
         }
     }
@@ -110,7 +112,9 @@ pub fn system_fn(dll: PCWSTR, name: PCSTR) -> Option<unsafe extern "system" fn()
 pub fn process_aumid(pid: u32) -> Option<String> {
     type Get = unsafe extern "system" fn(HANDLE, *mut u32, *mut u16) -> i32;
     static GET: std::sync::OnceLock<Option<Get>> = std::sync::OnceLock::new();
-    let get = (*GET.get_or_init(|| system_fn(w!("kernel32.dll"), s!("GetApplicationUserModelId")).map(|f| unsafe { std::mem::transmute::<_, Get>(f) })))?;
+    let get = (*GET.get_or_init(|| {
+        system_fn(w!("kernel32.dll"), s!("GetApplicationUserModelId")).map(|f| unsafe { std::mem::transmute::<_, Get>(f) })
+    }))?;
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut b = [0u16; 256];
@@ -222,7 +226,22 @@ pub fn key_down(vk: VIRTUAL_KEY) -> bool {
 /// first so they cannot change its meaning.
 pub fn send_chord(keys: &[VIRTUAL_KEY]) {
     let ki = |vk: VIRTUAL_KEY, up: bool| {
-        let ext = matches!(vk, VK_LWIN | VK_RWIN | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_INSERT | VK_DELETE | VK_SNAPSHOT);
+        let ext = matches!(
+            vk,
+            VK_LWIN
+                | VK_RWIN
+                | VK_LEFT
+                | VK_RIGHT
+                | VK_UP
+                | VK_DOWN
+                | VK_HOME
+                | VK_END
+                | VK_PRIOR
+                | VK_NEXT
+                | VK_INSERT
+                | VK_DELETE
+                | VK_SNAPSHOT
+        );
         let mut flags = KEYBD_EVENT_FLAGS(0);
         if up {
             flags |= KEYEVENTF_KEYUP;
@@ -232,7 +251,15 @@ pub fn send_chord(keys: &[VIRTUAL_KEY]) {
         }
         INPUT {
             r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
         }
     };
     let mut seq = vec![];
@@ -255,9 +282,9 @@ pub fn send_timeout(h: HWND, msg: u32, wp: usize, lp: isize, ms: u32) -> Option<
 
 pub fn os_build() -> u32 {
     static B: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *B.get_or_init(|| crate::sys::reg::read_string(crate::sys::reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse().ok()).unwrap_or(0))
-}
-
-pub fn is_windows_11() -> bool {
-    os_build() >= 22000
+    *B.get_or_init(|| {
+        crate::sys::reg::read_string(crate::sys::reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0)
+    })
 }

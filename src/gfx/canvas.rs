@@ -65,7 +65,6 @@ pub type FormatKey = (u32, Weight, Align, bool);
 pub struct Canvas<'a> {
     pub gpu: &'a Gpu,
     scale: f32,
-    offset: (f32, f32),
     opacity: f32,
     clips: u32,
 }
@@ -80,23 +79,18 @@ impl<'a> Canvas<'a> {
             gpu.dc.SetTarget(target);
             gpu.dc.BeginDraw();
         }
-        let c = Canvas { gpu, scale, offset: (0.0, 0.0), opacity: 1.0, clips: 0 };
+        let c = Canvas { gpu, scale, opacity: 1.0, clips: 0 };
         c.apply();
         c
     }
 
     fn apply(&self) {
-        let m = Matrix3x2 { M11: self.scale, M12: 0.0, M21: 0.0, M22: self.scale, M31: self.offset.0 * self.scale, M32: self.offset.1 * self.scale };
+        let m = Matrix3x2 { M11: self.scale, M12: 0.0, M21: 0.0, M22: self.scale, M31: 0.0, M32: 0.0 };
         unsafe { self.gpu.dc.SetTransform(&m) };
     }
 
     pub fn scale(&self) -> f32 {
         self.scale
-    }
-
-    pub fn set_offset(&mut self, x: f32, y: f32) {
-        self.offset = (x, y);
-        self.apply();
     }
 
     /// Multiplies the alpha of everything drawn afterwards.
@@ -133,7 +127,9 @@ impl<'a> Canvas<'a> {
     pub fn stroke_round(&self, r: Rect, rad: f32, width: f32, c: Color) {
         let i = r.inset(width * 0.5, width * 0.5);
         let rad = (rad - width * 0.5).max(0.0).min(i.w * 0.5).min(i.h * 0.5);
-        unsafe { self.gpu.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: d2r(i), radiusX: rad, radiusY: rad }, self.ink(c), width, None) };
+        unsafe {
+            self.gpu.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: d2r(i), radiusX: rad, radiusY: rad }, self.ink(c), width, None)
+        };
     }
 
     pub fn circle(&self, cx: f32, cy: f32, r: f32, c: Color) {
@@ -175,7 +171,11 @@ impl<'a> Canvas<'a> {
             let s = b.GetSize();
             let k = (r.w / s.width.max(1.0)).max(r.h / s.height.max(1.0));
             let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: r.cx() - s.width * k * 0.5, M32: r.cy() - s.height * k * 0.5 };
-            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR };
+            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+            };
             let bp = D2D1_BRUSH_PROPERTIES { opacity: opacity * self.opacity, transform: m };
             if let Ok(br) = self.gpu.dc.CreateBitmapBrush(b, Some(&props), Some(&bp)) {
                 let rad = rad.min(r.w * 0.5).min(r.h * 0.5);
@@ -195,7 +195,7 @@ impl<'a> Canvas<'a> {
         let k = r.w.min(r.h) / 24.0;
         let (ox, oy) = (r.cx() - 12.0 * k, r.cy() - 12.0 * k);
         let sc = self.scale;
-        let m = Matrix3x2 { M11: k * sc, M12: 0.0, M21: 0.0, M22: k * sc, M31: (ox + self.offset.0) * sc, M32: (oy + self.offset.1) * sc };
+        let m = Matrix3x2 { M11: k * sc, M12: 0.0, M21: 0.0, M22: k * sc, M31: ox * sc, M32: oy * sc };
         unsafe {
             let dc = &self.gpu.dc;
             dc.SetTransform(&m);
@@ -223,7 +223,15 @@ impl<'a> Canvas<'a> {
         let bundled = gpu.fonts.as_ref().filter(|_| *gpu.font.borrow() == FontChoice::Inter);
         let family = if bundled.is_some() { HSTRING::from("Inter") } else { gpu.system_family.clone() };
         unsafe {
-            let f = gpu.dwrite.CreateTextFormat(&family, bundled, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!(""))?;
+            let f = gpu.dwrite.CreateTextFormat(
+                &family,
+                bundled,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                st.size,
+                w!(""),
+            )?;
             f.SetTextAlignment(match st.align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -236,7 +244,10 @@ impl<'a> Canvas<'a> {
                 f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
                 f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
                 let dots = gpu.dwrite.CreateEllipsisTrimmingSign(&f)?;
-                f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, &dots)?;
+                f.SetTrimming(
+                    &DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 },
+                    &dots,
+                )?;
             }
             gpu.formats.borrow_mut().insert(key, f.clone());
             Ok(f)
@@ -280,18 +291,22 @@ impl<'a> Canvas<'a> {
 
 /// Text width without a frame in progress, for sizing windows before they exist.
 pub fn text_width(gpu: &Gpu, s: &str, st: Style) -> f32 {
-    let c = ManuallyDrop::new(Canvas { gpu, scale: 1.0, offset: (0.0, 0.0), opacity: 1.0, clips: 0 });
+    let c = ManuallyDrop::new(Canvas { gpu, scale: 1.0, opacity: 1.0, clips: 0 });
     c.measure(s, st, 10000.0).0
 }
 
 pub fn text_height(gpu: &Gpu, s: &str, st: Style, width: f32) -> f32 {
-    let c = ManuallyDrop::new(Canvas { gpu, scale: 1.0, offset: (0.0, 0.0), opacity: 1.0, clips: 0 });
+    let c = ManuallyDrop::new(Canvas { gpu, scale: 1.0, opacity: 1.0, clips: 0 });
     c.measure(s, st, width).1
 }
 
 /// The bundled Inter faces, registered privately so nothing is installed on the system.
 pub fn load_bundled_fonts(dw: &IDWriteFactory) -> Result<IDWriteFontCollection> {
-    static FACES: [&[u8]; 3] = [include_bytes!("../../assets/fonts/Inter-Regular.otf"), include_bytes!("../../assets/fonts/Inter-Medium.otf"), include_bytes!("../../assets/fonts/Inter-SemiBold.otf")];
+    static FACES: [&[u8]; 3] = [
+        include_bytes!("../../assets/fonts/Inter-Regular.otf"),
+        include_bytes!("../../assets/fonts/Inter-Medium.otf"),
+        include_bytes!("../../assets/fonts/Inter-SemiBold.otf"),
+    ];
     unsafe {
         let dw5: IDWriteFactory5 = dw.cast()?;
         let loader = dw5.CreateInMemoryFontFileLoader()?;

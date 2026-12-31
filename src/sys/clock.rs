@@ -18,7 +18,9 @@ pub fn date(st: &SYSTEMTIME, pattern: &str) -> String {
 
 pub fn time(st: &SYSTEMTIME, seconds: bool) -> String {
     let mut b = [0u16; 64];
-    unsafe { GetTimeFormatEx(PCWSTR::null(), if seconds { TIME_FORMAT_FLAGS(0) } else { TIME_NOSECONDS }, Some(st), PCWSTR::null(), Some(&mut b)) };
+    unsafe {
+        GetTimeFormatEx(PCWSTR::null(), if seconds { TIME_FORMAT_FLAGS(0) } else { TIME_NOSECONDS }, Some(st), PCWSTR::null(), Some(&mut b))
+    };
     from_wide(&b)
 }
 

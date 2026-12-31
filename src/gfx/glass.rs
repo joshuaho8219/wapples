@@ -33,7 +33,12 @@ pub struct Pipeline {
 }
 
 pub fn constant_buffer(d3d: &ID3D11Device, bytes: usize) -> Result<ID3D11Buffer> {
-    let desc = D3D11_BUFFER_DESC { ByteWidth: bytes.next_multiple_of(16) as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
+    let desc = D3D11_BUFFER_DESC {
+        ByteWidth: bytes.next_multiple_of(16) as u32,
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+        ..Default::default()
+    };
     let mut b = None;
     unsafe { d3d.CreateBuffer(&desc, None, Some(&mut b))? };
     Ok(b.unwrap())
@@ -76,7 +81,16 @@ impl Pipeline {
     }
 
     /// Run a full-surface pixel shader pass.
-    pub fn pass(&self, ctx: &ID3D11DeviceContext, ps: &ID3D11PixelShader, target: &ID3D11RenderTargetView, w: u32, h: u32, cb: &ID3D11Buffer, srvs: &[Option<ID3D11ShaderResourceView>]) {
+    pub fn pass(
+        &self,
+        ctx: &ID3D11DeviceContext,
+        ps: &ID3D11PixelShader,
+        target: &ID3D11RenderTargetView,
+        w: u32,
+        h: u32,
+        cb: &ID3D11Buffer,
+        srvs: &[Option<ID3D11ShaderResourceView>],
+    ) {
         unsafe {
             // Unbind inputs first: a texture may be the target of this pass and the source of the last one.
             ctx.PSSetShaderResources(0, Some(&[None, None]));
@@ -118,7 +132,17 @@ impl Pipeline {
 
     /// Clear `target` and draw `shapes` as one body of glass. `origin` is the surface's top-left in screen pixels.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&self, gpu: &Gpu, target: &ID3D11RenderTargetView, w: u32, h: u32, origin: (i32, i32), plate: Option<&Plate>, shapes: &[Shape], look: &GlassLook) {
+    pub fn draw(
+        &self,
+        gpu: &Gpu,
+        target: &ID3D11RenderTargetView,
+        w: u32,
+        h: u32,
+        origin: (i32, i32),
+        plate: Option<&Plate>,
+        shapes: &[Shape],
+        look: &GlassLook,
+    ) {
         let shapes = &shapes[..shapes.len().min(MAX_SHAPES)];
         if shapes.is_empty() || look.opacity <= 0.0 {
             unsafe { gpu.ctx.ClearRenderTargetView(target, &[0.0; 4]) };
@@ -136,7 +160,8 @@ impl Pipeline {
             props: [[0.0; 4]; MAX_SHAPES],
         };
         if let Some(p) = plate {
-            cb.uv_map = [(origin.0 - p.region.l) as f32, (origin.1 - p.region.t) as f32, 1.0 / p.region.w() as f32, 1.0 / p.region.h() as f32];
+            cb.uv_map =
+                [(origin.0 - p.region.l) as f32, (origin.1 - p.region.t) as f32, 1.0 / p.region.w() as f32, 1.0 / p.region.h() as f32];
         }
         for (i, s) in shapes.iter().enumerate() {
             let r = s.rect;

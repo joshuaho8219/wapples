@@ -14,7 +14,11 @@ pub enum Kind {
     Act(Box<Cmd>),
     Sub(Vec<Item>),
     /// A submenu that lives in another program and is read when opened.
-    Native { hwnd: isize, menu: isize, index: u32 },
+    Native {
+        hwnd: isize,
+        menu: isize,
+        index: u32,
+    },
     Separator,
     /// Small, dim, not selectable.
     Header,
@@ -165,7 +169,12 @@ impl Menu {
         }
         let r = l.item_rect(item);
         let k = l.win.scale;
-        let anchor = irect(l.win.rect.l + ((l.panel.x + 2.0) * k) as i32, l.win.rect.t + ((r.y - PAD) * k) as i32, l.win.rect.l + ((l.panel.right() - 2.0) * k) as i32, l.win.rect.t + ((r.bottom()) * k) as i32);
+        let anchor = irect(
+            l.win.rect.l + ((l.panel.x + 2.0) * k) as i32,
+            l.win.rect.t + ((r.y - PAD) * k) as i32,
+            l.win.rect.l + ((l.panel.right() - 2.0) * k) as i32,
+            l.win.rect.t + ((r.bottom()) * k) as i32,
+        );
         let m = cx.monitor_at(anchor.l, anchor.t);
         self.levels[level].child = Some(item);
         self.levels[level].dirty = true;
@@ -381,7 +390,12 @@ impl Level {
     fn draw(&mut self, cx: &mut Ctx) {
         let t = self.open.value;
         // Grow out of whatever was clicked.
-        let seed = rect(self.from.0.clamp(self.panel.x + 20.0, self.panel.right() - 20.0) - 20.0, self.from.1 - if self.from.1 > self.panel.cy() { 24.0 } else { 0.0 }, 40.0, 24.0);
+        let seed = rect(
+            self.from.0.clamp(self.panel.x + 20.0, self.panel.right() - 20.0) - 20.0,
+            self.from.1 - if self.from.1 > self.panel.cy() { 24.0 } else { 0.0 },
+            40.0,
+            24.0,
+        );
         let shape = seed.lerp(&self.panel, t);
         cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(shape, lerp(12.0, 14.0, t))], |l| {
             l.opacity = clamp01(t * 3.0);
@@ -424,7 +438,12 @@ impl Level {
             if matches!(it.kind, Kind::Sub(_) | Kind::Native { .. }) {
                 c.symbol_w(Sym::Right, rect(r.right() - 20.0, r.cy() - 6.0, 12.0, 12.0), col.fade(0.7), 1.3);
             } else if !it.key.is_empty() {
-                c.text(&it.key, rect(r.x + lead, r.y, r.w - lead - 12.0, r.h), TEXT.right(), if lit { col.fade(0.85) } else { col.fade(0.5) });
+                c.text(
+                    &it.key,
+                    rect(r.x + lead, r.y, r.w - lead - 12.0, r.h),
+                    TEXT.right(),
+                    if lit { col.fade(0.85) } else { col.fade(0.5) },
+                );
             }
         }
         let _ = c.end();

@@ -11,8 +11,8 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::Com::*;
 use windows::Win32::System::Com::StructuredStorage::*;
+use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -65,7 +65,8 @@ pub fn installed_apps() -> Vec<InstalledApp> {
                 }
                 // The folder also lists documentation and web links.
                 let e = a.exe.to_lowercase();
-                let junk = [".url", ".html", ".htm", ".chm", ".txt", ".pdf", ".rtf", ".md"].iter().any(|x| e.ends_with(x)) || a.id.starts_with("http");
+                let junk = [".url", ".html", ".htm", ".chm", ".txt", ".pdf", ".rtf", ".md"].iter().any(|x| e.ends_with(x))
+                    || a.id.starts_with("http");
                 if !a.name.is_empty() && !junk {
                     out.push(a);
                 }
@@ -132,7 +133,13 @@ pub fn thumbnail(path: &str, size: i32) -> Option<Pixels> {
 
 unsafe fn file_icon(path: &str) -> Option<Pixels> {
     let mut fi = SHFILEINFOW::default();
-    let n = SHGetFileInfoW(&HSTRING::from(path), FILE_FLAGS_AND_ATTRIBUTES(0), Some(&mut fi), std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
+    let n = SHGetFileInfoW(
+        &HSTRING::from(path),
+        FILE_FLAGS_AND_ATTRIBUTES(0),
+        Some(&mut fi),
+        std::mem::size_of::<SHFILEINFOW>() as u32,
+        SHGFI_ICON | SHGFI_LARGEICON,
+    );
     if n == 0 || fi.hIcon.is_invalid() {
         return None;
     }
@@ -237,7 +244,8 @@ pub fn taskbar_pins() -> Vec<Pin> {
             let s = read_shortcut(&lnk).unwrap_or_default();
             let when = e.metadata().and_then(|m| m.created()).unwrap_or(std::time::UNIX_EPOCH);
             // Point at the program, not the pin: Windows deletes the pin's shortcut when it is unpinned.
-            let (path, args) = if s.target.is_empty() || !Path::new(&s.target).exists() { (lnk, String::new()) } else { (s.target, s.args) };
+            let (path, args) =
+                if s.target.is_empty() || !Path::new(&s.target).exists() { (lnk, String::new()) } else { (s.target, s.args) };
             (when, Pin { name: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path, args, aumid: s.aumid })
         })
         .collect();

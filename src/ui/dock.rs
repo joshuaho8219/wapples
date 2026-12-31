@@ -289,7 +289,12 @@ impl Dock {
     }
 
     fn params(&self, cx: &Ctx) -> Params {
-        Params { size: self.icon(), gap: GAP, peak: if cx.cfg.dock.magnify { cx.cfg.dock.magnification } else { 1.0 }, amount: self.mag.value.clamp(0.0, 1.0) }
+        Params {
+            size: self.icon(),
+            gap: GAP,
+            peak: if cx.cfg.dock.magnify { cx.cfg.dock.magnification } else { 1.0 },
+            amount: self.mag.value.clamp(0.0, 1.0),
+        }
     }
 
     fn wanted_size(&self, cx: &Ctx, m: &Monitor) -> (f32, f32) {
@@ -353,7 +358,15 @@ impl Dock {
                 s.rect = rect;
                 use windows::Win32::UI::WindowsAndMessaging::*;
                 unsafe {
-                    let _ = SetWindowPos(s.hwnd, None, rect.l, rect.t, rect.w(), rect.h(), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOREDRAW);
+                    let _ = SetWindowPos(
+                        s.hwnd,
+                        None,
+                        rect.l,
+                        rect.t,
+                        rect.w(),
+                        rect.h(),
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOREDRAW,
+                    );
                 }
             }
         }
@@ -475,7 +488,12 @@ impl Dock {
     fn slot_screen(&self, w: &Window, s: &Slot) -> IRect {
         let k = w.scale;
         let b = w.size().1 - FLOAT - PAD_BOTTOM;
-        irect(w.rect.l + (s.x * k) as i32, w.rect.t + ((b - s.size) * k) as i32, w.rect.l + ((s.x + s.size) * k) as i32, w.rect.t + (b * k) as i32)
+        irect(
+            w.rect.l + (s.x * k) as i32,
+            w.rect.t + ((b - s.size) * k) as i32,
+            w.rect.l + ((s.x + s.size) * k) as i32,
+            w.rect.t + (b * k) as i32,
+        )
     }
 
     pub fn bounce(&mut self, cx: &Ctx, key: &str, times: u32) {
@@ -489,7 +507,10 @@ impl Dock {
     }
 
     fn at(&self, x: f32) -> Option<usize> {
-        self.slots.iter().zip(&self.entries).position(|(s, e)| x >= s.x - GAP * 0.5 && x < s.x + s.size + GAP * 0.5 && e.what != What::Separator && !e.leaving)
+        self.slots
+            .iter()
+            .zip(&self.entries)
+            .position(|(s, e)| x >= s.x - GAP * 0.5 && x < s.x + s.size + GAP * 0.5 && e.what != What::Separator && !e.leaving)
     }
 
     pub fn event(&mut self, cx: &mut Ctx, h: isize, ev: &Ev) {
@@ -709,14 +730,22 @@ impl Dock {
         cx.cmd(Cmd::ClosePreviews);
         let mut v = vec![];
         let hit = self.at(p.0);
-        let mut anchor = irect(w.rect.l + (p.0 * w.scale) as i32, w.rect.t + ((w.size().1 - FLOAT - self.bar_h()) * w.scale) as i32, w.rect.l + (p.0 * w.scale) as i32 + 1, w.rect.b);
+        let mut anchor = irect(
+            w.rect.l + (p.0 * w.scale) as i32,
+            w.rect.t + ((w.size().1 - FLOAT - self.bar_h()) * w.scale) as i32,
+            w.rect.l + (p.0 * w.scale) as i32 + 1,
+            w.rect.b,
+        );
         match hit.map(|i| &self.entries[i]) {
             Some(e) if e.what == What::App => {
                 anchor = self.slot_screen(w, &self.slots[hit.unwrap()]);
                 let key = e.key.clone();
                 let wins = cx.desk.of(&key);
                 for x in wins.iter().take(12) {
-                    v.push(Item::new(if x.title.is_empty() { "Untitled".into() } else { x.title.clone() }, Cmd::Activate(x.hwnd)).checked(x.hwnd == cx.desk.active));
+                    v.push(
+                        Item::new(if x.title.is_empty() { "Untitled".into() } else { x.title.clone() }, Cmd::Activate(x.hwnd))
+                            .checked(x.hwnd == cx.desk.active),
+                    );
                 }
                 if !v.is_empty() {
                     v.push(Item::separator());
@@ -727,7 +756,11 @@ impl Dock {
                     v.push(Item::new("Show in File Explorer", Cmd::Reveal(a.path.clone())));
                 }
                 v.push(Item::separator());
-                v.push(if e.pinned { Item::new("Remove from Dock", Cmd::Unpin(key.clone())) } else { Item::new("Keep in Dock", Cmd::Pin(key.clone())) });
+                v.push(if e.pinned {
+                    Item::new("Remove from Dock", Cmd::Unpin(key.clone()))
+                } else {
+                    Item::new("Keep in Dock", Cmd::Pin(key.clone()))
+                });
                 if e.windows > 0 {
                     v.push(Item::separator());
                     v.push(Item::new("Hide", Cmd::HideApp(key.clone())));
@@ -786,7 +819,8 @@ impl Dock {
         } else {
             self.entries[d.index].pinned = true;
         }
-        let pins: Vec<Pin> = self.entries.iter().filter(|e| e.what == What::App && e.pinned && !e.leaving).filter_map(|e| cx.apps.pin_for(&e.key)).collect();
+        let pins: Vec<Pin> =
+            self.entries.iter().filter(|e| e.what == What::App && e.pinned && !e.leaving).filter_map(|e| cx.apps.pin_for(&e.key)).collect();
         cx.cfg.dock.pins = Some(pins);
         cx.save_soon();
         self.sync(cx);
@@ -953,7 +987,11 @@ impl Dock {
             if e.what == What::App && e.windows > 0 && lifted.is_none() {
                 let active = cx.desk.active_win().is_some_and(|w| w.key == e.key);
                 let w = if active { 14.0 } else { 4.0 };
-                c.fill_round(rect(s.x + s.size * 0.5 - w * 0.5, bar.bottom() - 6.5, w, 3.5), 1.75, ink.alpha(if active { 0.92 } else { 0.55 }));
+                c.fill_round(
+                    rect(s.x + s.size * 0.5 - w * 0.5, bar.bottom() - 6.5, w, 3.5),
+                    1.75,
+                    ink.alpha(if active { 0.92 } else { 0.55 }),
+                );
             }
         }
         if let Some(r) = label {
@@ -986,7 +1024,13 @@ impl Dock {
         };
         let col = match style {
             // Matches the single tone other clear icons take on.
-            IconStyle::Clear => if cx.dark { Color::WHITE } else { hex(0x292c34) },
+            IconStyle::Clear => {
+                if cx.dark {
+                    Color::WHITE
+                } else {
+                    hex(0x292c34)
+                }
+            }
             IconStyle::Tiles | IconStyle::Original if e.what == What::Trash => hex(0x4a5160),
             _ => Color::WHITE,
         };

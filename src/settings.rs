@@ -82,7 +82,8 @@ pub enum WebEngine {
 }
 
 impl WebEngine {
-    pub const ALL: [(WebEngine, &'static str); 3] = [(WebEngine::Bing, "Bing"), (WebEngine::Google, "Google"), (WebEngine::DuckDuckGo, "DuckDuckGo")];
+    pub const ALL: [(WebEngine, &'static str); 3] =
+        [(WebEngine::Bing, "Bing"), (WebEngine::Google, "Google"), (WebEngine::DuckDuckGo, "DuckDuckGo")];
 
     pub fn url(self, q: &str) -> String {
         let q = crate::logic::text::url_encode(q);
@@ -217,7 +218,16 @@ pub struct Bar {
 
 impl Default for Bar {
     fn default() -> Self {
-        Bar { enabled: true, background: false, app_menus: true, tray_icons: true, battery_percent: false, seconds: false, date: true, all_monitors: true }
+        Bar {
+            enabled: true,
+            background: false,
+            app_menus: true,
+            tray_icons: true,
+            battery_percent: false,
+            seconds: false,
+            date: true,
+            all_monitors: true,
+        }
     }
 }
 

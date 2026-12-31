@@ -76,14 +76,19 @@ fn source(m: &Monitor) -> Source {
             return s;
         }
         let c = windows::Win32::Graphics::Gdi::GetSysColor(windows::Win32::Graphics::Gdi::COLOR_BACKGROUND);
-        Source { path: Some(current_wallpaper()).filter(|p| !p.is_empty()).map(PathBuf::from).filter(|p| p.exists()), fit: Fit::Cover, color: [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255] }
+        Source {
+            path: Some(current_wallpaper()).filter(|p| !p.is_empty()).map(PathBuf::from).filter(|p| p.exists()),
+            fit: Fit::Cover,
+            color: [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255],
+        }
     }
 }
 
 pub fn current_wallpaper() -> String {
     let mut b = [0u16; 1024];
     unsafe {
-        let _ = SystemParametersInfoW(SPI_GETDESKWALLPAPER, b.len() as u32, Some(b.as_mut_ptr() as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        let _ =
+            SystemParametersInfoW(SPI_GETDESKWALLPAPER, b.len() as u32, Some(b.as_mut_ptr() as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
     }
     from_wide(&b)
 }
@@ -111,7 +116,11 @@ pub fn load(job: &WallJob) -> Result<WallResult> {
     let src = source(&job.monitor);
     let m = job.monitor.rect;
     // A spanned image is laid out across every display at once.
-    let frame = if src.fit == Fit::Span { monitors().iter().fold(m, |a, x| irect(a.l.min(x.rect.l), a.t.min(x.rect.t), a.r.max(x.rect.r), a.b.max(x.rect.b))) } else { m };
+    let frame = if src.fit == Fit::Span {
+        monitors().iter().fold(m, |a, x| irect(a.l.min(x.rect.l), a.t.min(x.rect.t), a.r.max(x.rect.r), a.b.max(x.rect.b)))
+    } else {
+        m
+    };
     let loaded = src.path.as_ref().and_then(|p| {
         let wic = image::wic_factory().ok()?;
         let (iw, ih) = image::image_size(&wic, p).ok()?;

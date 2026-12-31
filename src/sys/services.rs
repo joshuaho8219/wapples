@@ -242,7 +242,11 @@ pub struct FileHit {
 /// Search by name in the Windows index. When the index is off, look through the usual folders
 /// for a moment instead.
 pub fn find_files(query: &str) -> Vec<FileHit> {
-    let words: Vec<String> = query.split_whitespace().map(|w| w.chars().filter(|c| !matches!(c, '"' | '\'' | '*' | '%' | ';')).collect::<String>()).filter(|w| !w.is_empty()).collect();
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(|w| w.chars().filter(|c| !matches!(c, '"' | '\'' | '*' | '%' | ';')).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect();
     if words.is_empty() {
         return vec![];
     }
@@ -275,7 +279,8 @@ fn scan(words: &[String]) -> Vec<FileHit> {
     let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) else { return vec![] };
     let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
     let end = std::time::Instant::now() + std::time::Duration::from_millis(350);
-    let mut queue: std::collections::VecDeque<(std::path::PathBuf, u8)> = ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"].iter().map(|d| (home.join(d), 0)).collect();
+    let mut queue: std::collections::VecDeque<(std::path::PathBuf, u8)> =
+        ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"].iter().map(|d| (home.join(d), 0)).collect();
     let mut out = vec![];
     while let Some((dir, depth)) = queue.pop_front() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
