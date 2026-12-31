@@ -11,5 +11,5 @@ jobs:
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - shell: pwsh
+      - shell: powershell
         run: ./tests/windows/probe.ps1

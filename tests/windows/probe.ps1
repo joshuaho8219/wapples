@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Continue"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.ComponentModel.Primitives, System.Drawing.Primitives, System.Windows.Forms.Primitives @"
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @"
 using System; using System.Runtime.InteropServices; using System.Text; using System.Windows.Forms;
 public struct RECT { public int L, T, R, B; public override string ToString() { return L+","+T+","+R+","+B; } }
 [StructLayout(LayoutKind.Sequential)] public struct ABD { public int cb; public IntPtr hWnd; public uint cbk; public uint edge; public RECT rc; public IntPtr lp; }
