@@ -65,6 +65,15 @@ public static class U {
     return n;
   }
   public static bool Shown(string name) { return Surfaces(name) > 0; }
+  // Whether every surface called b has one called a in front of it, in the same place.
+  public static bool InFront(string a, string b) {
+    var seen = new System.Collections.Generic.List<string>(); IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", null)) != IntPtr.Zero) {
+      string t = Text(h), at = Bounds("", h);
+      if (t == a) seen.Add(at); else if (t == b && IsWindowVisible(h) && !seen.Contains(at)) return false;
+    }
+    return true;
+  }
   public static IntPtr Surface(string name) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "WapplesSurface", name); }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   // Edges of one of our surfaces, or of a given window.

@@ -67,7 +67,8 @@ $w2 = $now.WorkingArea; "maximised: $([U]::Frame($nh)) in $w2"
 Check "displays: maximising there leaves room for the bar" ([U]::Frame($nh) -eq "$($w2.X),$($w2.Y),$($w2.Right),$($w2.Bottom)")
 Shot-All "51-maximised"; [U]::ShowWindow($nh, 9) | Out-Null; Start-Sleep 1
 & $Exe --overview | Out-Null; Start-Sleep 2; Shot-All "52-overview"
-Check "displays: Overview covers each" ([U]::Surfaces("Overview") -eq $n); Key 0x1B; Start-Sleep 1
+Check "displays: Overview covers each" ([U]::Surfaces("Overview") -eq $n)
+Check "displays: with the pictures in front" ([U]::InFront("Overview Windows", "Overview")); Key 0x1B; Start-Sleep 1
 Check "displays: and closes" ([U]::Surfaces("Overview") -eq 0)
 [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 0.5; & $Exe --search | Out-Null; Start-Sleep 1.2; Shot-All "53-search"; Key 0x1B; Start-Sleep 0.2; Key 0x1B; Start-Sleep 0.5
 Click ($s0.X + 60) ($s0.Y + 20); Start-Sleep 1.2; Shot-All "54-menu"; Key 0x1B; Start-Sleep 0.5

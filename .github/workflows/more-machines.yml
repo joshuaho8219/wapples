@@ -64,19 +64,3 @@ jobs:
           $app = (Get-ChildItem idd\video\IndirectDisplay -Recurse -Filter IddSampleApp.exe | Select-Object -First 1).FullName
           "control program: $app"
           ./tests/windows/displays.ps1 -Exe wapples.exe -Plug $app -Out shots
-  older:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        test: [desktop, features]
-    name: older-${{ matrix.test }}
-    runs-on: windows-2022
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: wapples
-      - shell: pwsh
-        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots

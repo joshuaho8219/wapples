@@ -136,6 +136,12 @@ impl Overview {
                     _ => {}
                 }
             }
+            // Taking focus brings a backdrop to the front, over its own pictures.
+            Ev::Active(true) => {
+                if let Some(g) = &s.glass {
+                    g.raise();
+                }
+            }
             // Focus passing between our own sheets, one per display, is not leaving.
             Ev::Active(false) if self.open.value > 0.6 && !self.owns(id(unsafe { GetForegroundWindow() })) => self.close(cx, None),
             Ev::Close => self.close(cx, None),
