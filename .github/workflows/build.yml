@@ -1,0 +1,42 @@
+name: build
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["src/**", "assets/**", "tests/**", "Cargo.*", "build.rs", ".github/workflows/build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: win-${{ hashFiles('Cargo.lock') }}
+      - name: Unit tests
+        run: cargo test --lib
+      - name: Build
+        run: cargo build --release
+      - name: Run on the desktop
+        shell: pwsh
+        run: ./tests/windows/desktop.ps1 -Exe target/release/wapples.exe -Out shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wapples-windows
+          path: |
+            target/release/wapples.exe
+            shots
