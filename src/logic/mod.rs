@@ -1,5 +1,6 @@
 //! Platform-independent logic. Everything here is unit-tested on any host.
 
+pub mod appid;
 pub mod beadart;
 pub mod cal;
 pub mod calc;
@@ -8,6 +9,7 @@ pub mod fuzzy;
 pub mod grid;
 pub mod pixels;
 pub mod svgpath;
+pub mod taskbutton;
 pub mod text;
 pub mod tile;
 pub mod traywire;

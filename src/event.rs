@@ -4,6 +4,7 @@
 //! thread-local queue, and the main loop handles them afterwards. A call such as `SetWindowPos`
 //! that re-enters a window procedure therefore can never find state half-updated.
 
+use crate::logic::taskbutton::Change;
 use crate::logic::traywire::NotifyMessage;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -55,6 +56,11 @@ pub enum Ev {
         code: u32,
     },
     Tray(NotifyMessage),
+    /// A program changed something about a window's taskbar button.
+    Button {
+        hwnd: isize,
+        change: Change,
+    },
     TaskbarCreated,
     DisplayChange,
     SettingChange(String),

@@ -91,7 +91,7 @@ pub struct MenuRequest {
     pub owner: u32,
 }
 
-const ROW: f32 = 26.0;
+pub const ROW: f32 = 26.0;
 const PAD: f32 = 6.0;
 const EDGE: f32 = 34.0;
 const TEXT: Style = Style::new(13.0).medium();

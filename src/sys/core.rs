@@ -64,6 +64,10 @@ pub fn create() -> Result<HWND> {
     }
 }
 
+pub fn running() -> bool {
+    unsafe { FindWindowW(CLASS, None) }.is_ok()
+}
+
 /// Post a command to a running instance. Returns false if there is none.
 pub fn command(code: u32) -> bool {
     unsafe {

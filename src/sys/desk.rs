@@ -3,7 +3,7 @@
 use super::apps::Apps;
 use super::win::*;
 use super::work::Workers;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use windows::core::BOOL;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -24,6 +24,8 @@ pub struct Desk {
     /// The window being used, or 0 when the desktop itself has focus.
     pub active: isize,
     known: HashMap<isize, (u32, String)>,
+    /// Windows whose program asked for them not to have a taskbar button.
+    unlisted: HashSet<isize>,
 }
 
 impl Desk {
@@ -39,6 +41,8 @@ impl Desk {
         unsafe {
             let _ = EnumWindows(Some(cb), LPARAM(&mut hs as *mut _ as isize));
         }
+        self.unlisted.retain(|h| unsafe { IsWindow(Some(hw(*h))).as_bool() });
+        hs.retain(|h| !self.unlisted.contains(h));
         let me = std::process::id();
         let mut wins = Vec::with_capacity(hs.len());
         for h in hs {
@@ -60,6 +64,15 @@ impl Desk {
         let changed = wins != self.wins;
         self.wins = wins;
         changed
+    }
+
+    /// A program added or removed a window's taskbar button itself.
+    pub fn list(&mut self, h: isize, on: bool) {
+        if on {
+            self.unlisted.remove(&h);
+        } else {
+            self.unlisted.insert(h);
+        }
     }
 
     /// Update the active window. Our own no-focus panels never count as switching away.
@@ -86,6 +99,11 @@ impl Desk {
 
     pub fn of(&self, key: &str) -> Vec<&Win> {
         self.wins.iter().filter(|w| w.key == key).collect()
+    }
+
+    /// Handles of an app's windows, front to back.
+    pub fn handles(&self, key: &str) -> Vec<isize> {
+        self.wins.iter().filter(|w| w.key == key).map(|w| w.hwnd).collect()
     }
 
     pub fn find(&self, h: isize) -> Option<&Win> {

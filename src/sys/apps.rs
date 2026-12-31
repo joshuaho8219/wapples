@@ -160,6 +160,21 @@ impl Apps {
         key
     }
 
+    /// Every identity Windows may know this app by, the most telling first.
+    pub fn identities(&self, key: &str) -> Vec<String> {
+        let Some(a) = self.map.get(key) else { return vec![] };
+        let declared = if a.window != 0 { super::shell::window_aumid(hw(a.window)) } else { None };
+        let listed = self.by_exe.get(&a.path.to_lowercase()).map(|&i| self.installed[i].id.clone());
+        let made_up = (!a.path.is_empty()).then(|| crate::logic::appid::from_path(&a.path, |v| std::env::var(v).ok()));
+        let mut v: Vec<String> = vec![];
+        for id in [declared, Some(a.aumid.clone()), listed, made_up, Some(a.path.clone())].into_iter().flatten() {
+            if !id.is_empty() && !v.iter().any(|x| x.eq_ignore_ascii_case(&id)) {
+                v.push(id);
+            }
+        }
+        v
+    }
+
     pub fn pin_for(&self, key: &str) -> Option<Pin> {
         self.map.get(key).map(|a| Pin { name: a.name.clone(), path: a.path.clone(), args: a.args.clone(), aumid: a.aumid.clone() })
     }

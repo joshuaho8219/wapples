@@ -142,6 +142,9 @@ impl TrayHost {
             let _ =
                 CreateWindowExW(WINDOW_EX_STYLE(0), w!("TrayNotifyWnd"), None, WS_CHILD, 0, 0, 0, 0, Some(hwnd), None, Some(inst), None);
             let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
+            if let Err(e) = super::taskband::attach(hwnd, core) {
+                crate::log!("badges and progress are unavailable: {e}");
+            }
             HOST.store(id(hwnd), Relaxed);
             let h = TrayHost { hwnd, icons: vec![] };
             h.stay_first();
@@ -239,6 +242,8 @@ impl Drop for TrayHost {
             let _ = UnregisterClassW(w!("Shell_TrayWnd"), inst);
             let _ = UnregisterClassW(w!("TrayNotifyWnd"), inst);
         }
+        // Programs go back to telling Explorer about their buttons.
+        super::taskband::announce();
     }
 }
 

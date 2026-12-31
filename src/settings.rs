@@ -273,8 +273,25 @@ impl Default for Shortcuts {
 pub struct Wallpaper {
     /// Name of the built-in wallpaper in use, or empty when the user's own is showing.
     pub theme: String,
-    /// The user's wallpaper from before Wapples changed it, restored on quit.
+    /// The user's desktop from before Wapples changed it, restored on quit.
+    pub own: Option<OwnWallpaper>,
+    /// The same, as the first release stored it: only a path.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
+}
+
+/// A desktop background in enough detail to put it back.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct OwnWallpaper {
+    /// Device path of each display and the picture on it; no picture means a plain colour.
+    pub displays: Vec<(String, String)>,
+    /// Fill, fit, stretch and so on, as a `DESKTOP_WALLPAPER_POSITION`.
+    pub fit: i32,
+    /// Folder or pictures of a slide show, when one was running.
+    pub slides: Vec<String>,
+    pub slide_options: i32,
+    pub slide_ms: u32,
 }
 
 /// Windows state that must be put back on exit. Persisted so a crash cannot lose it.

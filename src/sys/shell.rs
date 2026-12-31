@@ -27,13 +27,13 @@ pub struct InstalledApp {
     pub exe: String,
 }
 
-unsafe fn take(p: PWSTR) -> String {
+pub(super) unsafe fn take(p: PWSTR) -> String {
     let s = p.to_string().unwrap_or_default();
     CoTaskMemFree(Some(p.0 as _));
     s
 }
 
-fn prop_string(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<String> {
+pub(super) fn prop_string(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<String> {
     unsafe {
         let v = store.GetValue(key).ok()?;
         let s = PropVariantToStringAlloc(&v).ok()?;
@@ -264,12 +264,18 @@ pub fn window_aumid(h: HWND) -> Option<String> {
 /// Open anything the shell understands: programs, documents, folders, URLs, `shell:` names.
 /// Runs on its own thread because the shell may show prompts or wait on the target.
 pub fn open(target: &str, args: Option<&str>, verb: Option<&str>) {
+    open_in(target, args, verb, None);
+}
+
+/// The same, starting in a given folder rather than the one the target is in.
+pub fn open_in(target: &str, args: Option<&str>, verb: Option<&str>, dir: Option<&str>) {
     let (t, a, v) = (target.to_string(), args.map(str::to_string), verb.map(str::to_string));
+    let dir = dir.filter(|d| Path::new(d).is_dir()).map(HSTRING::from);
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let (t, a, v) = (HSTRING::from(t), a.map(HSTRING::from), v.map(HSTRING::from));
-        let dir = Path::new(&t.to_string_lossy()).parent().filter(|d| d.is_dir()).map(HSTRING::from);
+        let dir = dir.or_else(|| Path::new(&t.to_string_lossy()).parent().filter(|d| d.is_dir()).map(HSTRING::from));
         let mut e = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_LOG_USAGE,

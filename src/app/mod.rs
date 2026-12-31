@@ -72,11 +72,15 @@ pub struct App {
     hooks: EventHooks,
     quit: bool,
     relaunch: bool,
+    /// The guardian process is running. One lasts as long as we do.
+    guarded: bool,
     /// "TaskbarCreated" broadcasts to ignore because we sent them.
     own_announce: f64,
     locked: bool,
     /// When a panel was last dismissed by a press, so the same press does not reopen it.
     closed_by_click: f64,
+    /// When a built-in wallpaper was last asked for. It takes a moment to appear.
+    wall_set: f64,
     settings_file: std::path::PathBuf,
 }
 
@@ -98,6 +102,7 @@ impl App {
             monitors: monitors(),
             apps: Default::default(),
             desk: Default::default(),
+            buttons: Default::default(),
             status: Default::default(),
             back: Default::default(),
             tray: None,
@@ -136,9 +141,11 @@ impl App {
             hooks: EventHooks::new(core),
             quit: false,
             relaunch: false,
+            guarded: false,
             own_announce: -10.0,
             locked: false,
             closed_by_click: -1.0,
+            wall_set: -10.0,
             settings_file: settings_path(),
         };
         app.read_theme();
@@ -182,7 +189,10 @@ impl App {
             self.cx.cfg.restore.owner = std::process::id();
             // Record how to undo this before doing it.
             self.save();
-            taskbar::spawn_guardian();
+            if !self.guarded {
+                taskbar::spawn_guardian();
+                self.guarded = true;
+            }
             taskbar::hide();
             self.hooks.watch_taskbar();
         }
@@ -197,13 +207,15 @@ impl App {
     }
 
     fn start_tray(&mut self) {
-        let want = self.cx.cfg.hide_taskbar && self.cx.cfg.bar.enabled && self.cx.cfg.bar.tray_icons;
+        // The bar shows tray icons, and the dock what programs put on their taskbar buttons.
+        let want = self.cx.cfg.hide_taskbar && (self.cx.cfg.bar.enabled || self.cx.cfg.dock.enabled);
         if want && self.cx.tray.is_none() {
             match TrayHost::new(self.cx.core) {
                 Ok(t) => {
                     self.cx.tray = Some(t);
                     self.own_announce = now();
                     TrayHost::announce();
+                    taskband::announce();
                 }
                 Err(e) => crate::log!("tray host: {e}"),
             }
@@ -222,7 +234,7 @@ impl App {
         self.unregister_keys();
         self.stop_live();
         self.beads.clear();
-        self.restore_wallpaper();
+        wall::restore(&self.cx.cfg.wallpaper);
         self.bars.clear();
         self.dock.close(&mut self.cx);
         self.cx.tray = None;
@@ -396,13 +408,14 @@ impl App {
     /// Render a built-in wallpaper for the main display and set it, remembering the user's own.
     fn use_wallpaper(&mut self, id: &str) {
         let Some(t) = wallpaper::theme(id) else { return };
-        let dir = cache_dir().join("wallpapers");
-        let current = wall::current_wallpaper();
-        if !current.is_empty() && !std::path::Path::new(&current).starts_with(&dir) {
-            self.cx.cfg.wallpaper.previous = Some(current);
+        if !wall::is_built_in() {
+            self.cx.cfg.wallpaper.own = Some(wall::remember());
         }
         self.cx.cfg.wallpaper.theme = id.to_string();
-        self.cx.save_soon();
+        self.wall_set = self.cx.now;
+        // Saved now, not soon: from here on this is the only record of what was there.
+        self.save();
+        let dir = wall::built_in_dir();
         let m = self.cx.primary();
         let (w, h) = (m.rect.w() as u32, m.rect.h() as u32);
         let path = dir.join(format!("{id}-{}-{w}x{h}.png", if self.cx.dark { "dark" } else { "light" }));
@@ -425,15 +438,20 @@ impl App {
                     return;
                 }
             }
-            wall::set_wallpaper(&path);
+            wall::show_built_in(&path);
         });
     }
 
-    /// Put the user's own wallpaper back, unless they have since picked another themselves.
-    fn restore_wallpaper(&mut self) {
-        let ours = std::path::Path::new(&wall::current_wallpaper()).starts_with(cache_dir().join("wallpapers"));
-        if let Some(p) = self.cx.cfg.wallpaper.previous.clone().filter(|_| ours) {
-            wall::set_wallpaper(std::path::Path::new(&p));
+    /// The desktop background changed. If the user picked something else in Windows, let it stand.
+    fn wallpaper_changed(&mut self) {
+        let w = &mut self.cx.cfg.wallpaper;
+        if !w.theme.is_empty() && self.cx.now - self.wall_set > 4.0 && !wall::is_built_in() {
+            *w = Default::default();
+            self.applied.wallpaper = Default::default();
+            self.cx.save_soon();
+            if let Some(p) = &mut self.prefs {
+                p.refresh(&self.cx);
+            }
         }
     }
 
@@ -518,8 +536,9 @@ impl App {
     }
 
     fn refresh_windows(&mut self) {
-        let Ctx { desk, apps, work, .. } = &mut self.cx;
+        let Ctx { desk, apps, work, buttons, .. } = &mut self.cx;
         let changed = desk.refresh(apps, work);
+        buttons.retain(|h| unsafe { IsWindow(Some(hw(h))).as_bool() });
         let fg = unsafe { id(GetForegroundWindow()) };
         let active = desk.set_active(fg);
         if active {

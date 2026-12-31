@@ -7,14 +7,17 @@ use crate::geom::*;
 use crate::gfx::surface::Dib;
 use crate::gfx::*;
 use crate::logic::docklayout::{layout, max_growth, Params, Slot};
+use crate::logic::taskbutton::State;
 use crate::logic::tile;
 use crate::settings::{IconStyle, Pin};
 use crate::sys::appbar::{AppBar, Edge};
 use crate::sys::apps::{LIBRARY, SETTINGS, TRASH};
-use crate::sys::win::{hw, Monitor};
-use crate::ui::menu::{Item, MenuRequest, Place};
+use crate::sys::jumplist::Section;
+use crate::sys::win::{hw, id, Monitor};
+use crate::ui::menu::{Item, MenuRequest, Place, ROW};
 use crate::ui::window::{Kind, Window};
 use std::collections::HashMap;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 
 pub const TAG: u32 = 1;
@@ -29,6 +32,8 @@ const LABEL_H: f32 = 28.0;
 /// Icons that can be added before the window has to be rebuilt wider.
 const SPARE: usize = 6;
 const LABEL: Style = Style::new(12.5).medium().center();
+/// Time for a frame without the label to reach the screen.
+const CLEAR: f64 = 0.035;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum What {
@@ -86,6 +91,10 @@ pub struct Dock {
     size: f32,
     capacity: usize,
     menu: Option<MenuRequest>,
+    /// The app whose jump list the menu is waiting for, where it goes in the menu, and since when.
+    jump: Option<(String, usize, f64)>,
+    /// Badges ready to draw, by window, with the version each was made from.
+    badges: HashMap<isize, (u32, ID2D1Bitmap1)>,
     dirty: bool,
 }
 
@@ -118,6 +127,8 @@ impl Default for Dock {
             size: 0.0,
             capacity: 0,
             menu: None,
+            jump: None,
+            badges: HashMap::new(),
             dirty: true,
         }
     }
@@ -214,6 +225,14 @@ impl Dock {
 
     pub fn redraw(&mut self) {
         self.dirty = true;
+    }
+
+    /// A program changed its badge or progress.
+    pub fn buttons_changed(&mut self, cx: &mut Ctx) {
+        self.dirty = true;
+        if self.hover.is_some() {
+            self.update_label(cx);
+        }
     }
 
     fn icon(&self) -> f32 {
@@ -674,9 +693,11 @@ impl Dock {
         match self.hover {
             Some(i) => {
                 let e = &self.entries[i];
-                self.label_text = match e.what {
-                    What::Trash if cx.status.trash_items > 0 => format!("Recycle Bin  ·  {}", cx.status.trash_items),
-                    _ => cx.apps.name(&e.key),
+                let name = cx.apps.name(&e.key);
+                self.label_text = match (e.what, cx.buttons.progress(&cx.desk.handles(&e.key))) {
+                    (What::Trash, _) if cx.status.trash_items > 0 => format!("{name}  ·  {}", cx.status.trash_items),
+                    (_, Some((s, v))) if s != State::Busy => format!("{name}  ·  {:.0}%", v * 100.0),
+                    _ => name,
                 };
                 let w = canvas::text_width(&cx.gpu, &self.label_text, LABEL).min(260.0) + 26.0;
                 let x = self.slots[i].x + self.slots[i].size * 0.5;
@@ -715,9 +736,39 @@ impl Dock {
     }
 
     pub fn timer_menu(&mut self, cx: &mut Ctx) {
+        self.jump = None;
         if let Some(m) = self.menu.take() {
             cx.cmd(Cmd::Menu(m));
         }
+    }
+
+    /// An app's own tasks and recent files have been read: add them to the menu about to open.
+    pub fn jump_list(&mut self, cx: &mut Ctx, key: &str, mut sections: Vec<Section>) {
+        if std::env::var_os("WAPPLES_VERBOSE").is_some() {
+            let v: Vec<String> = sections
+                .iter()
+                .map(|s| format!("{}: {}", s.title, s.entries.iter().map(|e| e.title.as_str()).collect::<Vec<_>>().join(", ")))
+                .collect();
+            crate::log!("jump list of {key}: {}", v.join("; "));
+        }
+        let (Some(m), Some((_, at, since))) = (&mut self.menu, self.jump.take_if(|j| j.0 == key)) else { return };
+        // On a small display, shorten the longest list until the menu fits without scrolling.
+        let rows = self.monitor.as_ref().map_or(40.0, |m| (m.rect.h() as f32 / m.scale - self.size - 90.0) / ROW) as usize;
+        let room = rows.saturating_sub(m.items.len() + sections.len() * 2);
+        while sections.iter().map(|s| s.entries.len()).sum::<usize>() > room {
+            match sections.iter_mut().max_by_key(|s| s.entries.len()).filter(|s| s.entries.len() > 1) {
+                Some(s) => s.entries.pop(),
+                None => break,
+            };
+        }
+        let mut v = vec![];
+        for s in sections {
+            v.push(Item::header(s.title));
+            v.extend(s.entries.into_iter().map(|e| Item::new(e.title.clone(), Cmd::Jump(key.to_string(), e))));
+            v.push(Item::separator());
+        }
+        m.items.splice(at..at, v);
+        cx.after(Tick::DockLabel, (since + CLEAR - cx.now).max(0.0));
     }
 
     pub fn timer_hide(&mut self, cx: &Ctx) {
@@ -758,6 +809,7 @@ impl Dock {
         let Some(w) = &self.win else { return };
         cx.cmd(Cmd::ClosePreviews);
         let mut v = vec![];
+        let mut jump = None;
         let hit = self.at(p.0);
         let mut anchor = irect(
             w.rect.l + (p.0 * w.scale) as i32,
@@ -779,6 +831,7 @@ impl Dock {
                 if !v.is_empty() {
                     v.push(Item::separator());
                 }
+                jump = Some((key.clone(), v.len(), cx.now));
                 v.push(Item::new(if e.windows > 0 { "New Window" } else { "Open" }, Cmd::NewWindow(key.clone())));
                 if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty() && !a.aumid.contains('!')) {
                     v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", a.path), vec![])));
@@ -818,7 +871,12 @@ impl Dock {
         self.label.snap(0.0);
         self.dirty = true;
         self.menu = Some(MenuRequest { items: v, anchor, place: Place::Above, owner: TAG });
-        cx.after(Tick::DockLabel, 0.035);
+        if let Some((key, ..)) = &jump {
+            crate::sys::jumplist::request(key.clone(), cx.apps.identities(key), cx.work.tx.clone(), id(cx.core));
+        }
+        // Usually ready within a few hundredths of a second; the menu does not wait long for it.
+        cx.after(Tick::DockLabel, if jump.is_some() { 0.30 } else { CLEAR });
+        self.jump = jump;
     }
 
     // ---- Rearranging ----
@@ -986,6 +1044,8 @@ impl Dock {
         let base = bar.bottom() - PAD_BOTTOM;
         let style = cx.cfg.dock.icons;
         let dragging = self.drag.as_ref().filter(|d| d.live);
+        let mut badges = std::mem::take(&mut self.badges);
+        badges.retain(|h, _| cx.desk.find(*h).is_some());
         for (i, (e, s)) in self.entries.iter().zip(&self.slots).enumerate() {
             if e.what == What::Separator {
                 let h = self.icon() * 0.72;
@@ -1009,6 +1069,9 @@ impl Dock {
                 r = r.snap(k);
             }
             self.draw_entry(cx, &c, e, r, op, &sizes, style, ink);
+            if e.what == What::App && e.windows > 0 {
+                draw_button_extras(cx, &c, &cx.desk.handles(&e.key), r, op, &mut badges);
+            }
             if self.press == Some(i) || self.drop_on == Some(i) {
                 c.fill_round(r, r.w * tile::RADIUS, if self.drop_on == Some(i) { cx.accent.alpha(0.38) } else { Color::BLACK.alpha(0.24) });
             }
@@ -1034,6 +1097,7 @@ impl Dock {
             }
         }
         let _ = surface.present(&gpu);
+        self.badges = badges;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1070,6 +1134,36 @@ impl Dock {
             c.fill_round(rect(r.x + s * 0.49, r.y + s * 0.17, s * 0.15, s * 0.20), s * 0.02, col.alpha(0.62 * op));
         }
         c.symbol_w(sym, r.inset(r.w * 0.20, r.w * 0.20), col.alpha(op), 0.95);
+    }
+}
+
+/// The badge and progress bar a program has put on its taskbar button.
+fn draw_button_extras(cx: &Ctx, c: &Canvas, wins: &[isize], r: Rect, op: f32, cache: &mut HashMap<isize, (u32, ID2D1Bitmap1)>) {
+    if let Some((state, v)) = cx.buttons.progress(wins) {
+        let track = rect(r.x + r.w * 0.12, r.bottom() - r.h * 0.25, r.w * 0.76, (r.h * 0.11).max(4.0));
+        let round = track.h * 0.5;
+        c.fill_round(track.inset(-1.0, -1.0), round + 1.0, Color::WHITE.alpha(0.55 * op));
+        c.fill_round(track, round, hex(0x1c1d22).alpha(0.86 * op));
+        let inner = track.inset(1.0, 1.0);
+        let (from, to) = if state == State::Busy { (0.32, 0.68) } else { (0.0, v) };
+        let w = (inner.w * (to - from)).max(inner.h);
+        let col = match state {
+            State::Failed => hex(0xff5a5f),
+            State::Paused => hex(0xf5b83d),
+            _ => Color::WHITE,
+        };
+        c.fill_round(rect(inner.x + inner.w * from, inner.y, w, inner.h), inner.h * 0.5, col.alpha(op));
+    }
+    if let Some((h, stamp, px)) = cx.buttons.badge(wins) {
+        if cache.get(&h).is_none_or(|b| b.0 != stamp) {
+            if let Ok(b) = image::to_bitmap(px, &cx.gpu) {
+                cache.insert(h, (stamp, b));
+            }
+        }
+        if let Some((_, b)) = cache.get(&h) {
+            let s = (r.w * 0.42).max(14.0);
+            c.bitmap(b, Rect::from_center(r.right() - s * 0.30, r.y + s * 0.30, s, s), op);
+        }
     }
 }
 

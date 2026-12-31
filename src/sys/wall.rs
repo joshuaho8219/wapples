@@ -1,9 +1,11 @@
 //! Reading the desktop wallpaper, so glass can refract it without capturing the screen.
 
+use super::shell::take;
 use super::win::*;
 use crate::geom::{irect, IRect};
 use crate::gfx::image;
 use crate::logic::pixels::Pixels;
+use crate::settings::{cache_dir, OwnWallpaper, Wallpaper};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -55,15 +57,10 @@ fn source(m: &Monitor) -> Source {
             };
             let c = dw.GetBackgroundColor()?.0;
             let color = [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255];
-            let take = |p: PWSTR| {
-                let s = p.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(p.0 as _));
-                s
-            };
             for i in 0..dw.GetMonitorDevicePathCount()? {
                 let idp = dw.GetMonitorDevicePathAt(i)?;
                 let hit = dw.GetMonitorRECT(PCWSTR(idp.0)).is_ok_and(|r| IRect::from(r) == m.rect);
-                let path = if hit { dw.GetWallpaper(PCWSTR(idp.0)).ok().map(take) } else { None };
+                let path = if hit { dw.GetWallpaper(PCWSTR(idp.0)).ok().map(|p| take(p)) } else { None };
                 CoTaskMemFree(Some(idp.0 as _));
                 if hit {
                     let path = path.filter(|p| !p.is_empty()).map(PathBuf::from).filter(|p| p.exists());
@@ -93,9 +90,142 @@ pub fn current_wallpaper() -> String {
     from_wide(&b)
 }
 
-pub fn set_wallpaper(path: &Path) -> bool {
+fn set_wallpaper(path: &Path) -> bool {
     let w = HSTRING::from(path);
     unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(w.as_ptr() as _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE).is_ok() }
+}
+
+// ---- Built-in wallpapers, and putting the user's own back ----
+
+pub fn built_in_dir() -> PathBuf {
+    cache_dir().join("wallpapers")
+}
+
+/// Whether one of the built-in wallpapers is on the desktop.
+pub fn is_built_in() -> bool {
+    let ours = |p: &str| Path::new(p).starts_with(built_in_dir());
+    let from_shell = || unsafe {
+        let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).ok()?;
+        dw.GetWallpaper(None).ok().map(|p| take(p))
+    };
+    // Losing track of the user's picture is the one mistake to avoid, so either source will do.
+    ours(&current_wallpaper()) || from_shell().is_some_and(|p| ours(&p))
+}
+
+pub fn show_built_in(path: &Path) {
+    set_wallpaper(path);
+    // It is made to fill the main display, whatever the user's own picture was set to do.
+    unsafe {
+        if let Ok(dw) = CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL) {
+            if dw.GetPosition().is_ok_and(|p| p != DWPOS_FILL) {
+                let _ = dw.SetPosition(DWPOS_FILL);
+            }
+        }
+    }
+}
+
+/// A path to this picture that stays good once another wallpaper has been set.
+///
+/// After "Set as desktop background", and during a slide show, the path Windows reports is a cache
+/// file of its own, which it overwrites with whatever comes next. Those are copied.
+fn keep(path: &str, n: usize) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let lower = path.to_lowercase();
+    let cached = ["APPDATA", "LOCALAPPDATA"].iter().filter_map(|v| std::env::var(v).ok()).any(|d| lower.starts_with(&d.to_lowercase()));
+    let there = Path::new(path).exists();
+    if there && !cached {
+        return path.into();
+    }
+    let transcoded =
+        || PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
+    let from = if there { path.into() } else { transcoded() };
+    let dir = cache_dir().join("your-wallpaper");
+    let to = dir.join(format!("{n}.jpg"));
+    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(from, &to)) {
+        Ok(_) => to.to_string_lossy().into_owned(),
+        Err(_) => path.into(),
+    }
+}
+
+/// Describe the user's desktop background before it is replaced.
+pub fn remember() -> OwnWallpaper {
+    let detailed = || -> Result<OwnWallpaper> {
+        unsafe {
+            let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
+            let mut o = OwnWallpaper { fit: dw.GetPosition()?.0, ..Default::default() };
+            if dw.GetStatus()?.contains(DSS_SLIDESHOW) {
+                if let Ok(items) = dw.GetSlideshow() {
+                    for i in 0..items.GetCount()? {
+                        o.slides.push(take(items.GetItemAt(i)?.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING)?));
+                    }
+                    let mut options = DESKTOP_SLIDESHOW_OPTIONS::default();
+                    let _ = dw.GetSlideshowOptions(&mut options, &mut o.slide_ms);
+                    o.slide_options = options.0;
+                }
+            }
+            for i in 0..dw.GetMonitorDevicePathCount()? {
+                let device = take(dw.GetMonitorDevicePathAt(i)?);
+                let idp = HSTRING::from(&device);
+                // Displays that were connected once are listed too, without a position.
+                if dw.GetMonitorRECT(&idp).is_ok_and(|r| r.right > r.left) {
+                    let path = dw.GetWallpaper(&idp).map(|p| take(p)).unwrap_or_default();
+                    o.displays.push((device, keep(&path, i as usize)));
+                }
+            }
+            Ok(o)
+        }
+    };
+    detailed().ok().filter(|o| !o.displays.is_empty()).unwrap_or_else(|| OwnWallpaper {
+        displays: vec![(String::new(), keep(&current_wallpaper(), 0))],
+        fit: DWPOS_FILL.0,
+        ..Default::default()
+    })
+}
+
+fn put_back(o: &OwnWallpaper) -> Result<()> {
+    unsafe {
+        let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
+        if dw.GetPosition()?.0 != o.fit {
+            dw.SetPosition(DESKTOP_WALLPAPER_POSITION(o.fit))?;
+        }
+        if !o.slides.is_empty() {
+            let mut ids = vec![];
+            for s in &o.slides {
+                let mut p = std::ptr::null_mut();
+                SHParseDisplayName(&HSTRING::from(s), None, &mut p, 0, None)?;
+                ids.push(p as *const _);
+            }
+            let set = SHCreateShellItemArrayFromIDLists(&ids).and_then(|a| dw.SetSlideshow(&a));
+            ids.iter().for_each(|p| CoTaskMemFree(Some(*p as _)));
+            set?;
+            return dw.SetSlideshowOptions(DESKTOP_SLIDESHOW_OPTIONS(o.slide_options), o.slide_ms);
+        }
+        let same = o.displays.iter().all(|d| d.1 == o.displays[0].1);
+        if !same {
+            for (device, path) in &o.displays {
+                dw.SetWallpaper(&HSTRING::from(device), &HSTRING::from(path))?;
+            }
+            return Ok(());
+        }
+    }
+    Err(E_NOTIMPL.into())
+}
+
+/// Put the user's own wallpaper back, unless they have since picked another themselves.
+pub fn restore(w: &Wallpaper) {
+    if !is_built_in() {
+        return;
+    }
+    if let Some(o) = &w.own {
+        // One picture everywhere, or no way to be more precise.
+        if put_back(o).is_err() {
+            set_wallpaper(Path::new(o.displays.first().map_or("", |d| &d.1)));
+        }
+    } else if let Some(p) = &w.previous {
+        set_wallpaper(Path::new(p));
+    }
 }
 
 /// Where a fitted image lands: its size, and the offset of its top-left inside the monitor.

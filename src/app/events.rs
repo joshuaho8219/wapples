@@ -1,6 +1,7 @@
 //! Reacting to input, system notifications, worker replies and timers.
 
 use super::*;
+use crate::logic::taskbutton::Change;
 
 impl App {
     pub(super) fn replies(&mut self) {
@@ -54,6 +55,7 @@ impl App {
                         self.dock.redraw();
                     }
                 }
+                Reply::JumpList { key, sections } => self.dock.jump_list(cx, &key, sections),
                 Reply::Wallpaper(v) => cx.back.arrived(v),
                 Reply::Brightness(b) => {
                     // Ignore a late read-back while the slider is being dragged.
@@ -168,6 +170,10 @@ impl App {
             Ev::Wake => self.replies(),
             Ev::Shell { code, hwnd } => {
                 const FLASH: u32 = 0x8006;
+                const LANGUAGE: u32 = 8;
+                if code == LANGUAGE {
+                    self.relayout_bars();
+                }
                 if code == FLASH {
                     if let Some(k) = self.cx.desk.find(hwnd).map(|w| w.key.clone()) {
                         self.dock.bounce(&self.cx, &k, 3);
@@ -213,6 +219,14 @@ impl App {
                 if self.cx.tray.as_mut().is_some_and(|t| t.apply(&m)) && !self.cx.timers.pending(Tick::TrayIcons) {
                     // Programs often update their icon in bursts.
                     self.cx.after(Tick::TrayIcons, 0.06);
+                }
+            }
+            Ev::Button { hwnd, change } => {
+                if let Change::Listed(on) = change {
+                    self.cx.desk.list(hwnd, on);
+                    self.cx.after(Tick::WindowsChanged, 0.05);
+                } else if self.cx.buttons.apply(hwnd, change) {
+                    self.dock.buttons_changed(&mut self.cx);
                 }
             }
             Ev::TaskbarCreated => {
@@ -312,6 +326,9 @@ impl App {
         }
         if what == "intl" {
             self.relayout_bars();
+        }
+        if wallpaper {
+            self.wallpaper_changed();
         }
         if wallpaper || what == "ImmersiveColorSet" {
             self.cx.after(Tick::Backdrop, 0.6);

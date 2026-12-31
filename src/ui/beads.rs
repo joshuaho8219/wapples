@@ -44,8 +44,8 @@ pub struct Beads {
     skip: Vec<(isize, u32, bool)>,
     /// Windows that have not shown any buttons yet: attempts so far, and when the last one was.
     tries: std::collections::HashMap<isize, (u8, f64)>,
-    /// Classic windows whose title bar was made translucent.
-    glassy: Vec<isize>,
+    /// Classic windows seen so far, and whether their title bar was made translucent.
+    titles: Vec<(isize, bool)>,
 }
 
 /// The app did not answer in time.
@@ -151,7 +151,11 @@ impl Beads {
     pub fn clear(&mut self) {
         self.list.clear();
         self.skip.clear();
-        for h in self.glassy.drain(..) {
+        self.plain_titles();
+    }
+
+    fn plain_titles(&mut self) {
+        for (h, _) in self.titles.drain(..).filter(|t| t.1) {
             set_backdrop(h, 0);
         }
     }
@@ -235,20 +239,31 @@ impl Beads {
     fn sync_titles(&mut self, cx: &Ctx, wanted: &[isize]) {
         const FIRST_BUILD: u32 = 22621;
         if !cx.cfg.windows.glass_titles || os_build() < FIRST_BUILD {
-            for h in self.glassy.drain(..) {
-                set_backdrop(h, 0);
-            }
+            self.plain_titles();
             return;
         }
-        self.glassy.retain(|h| unsafe { IsWindow(Some(hw(*h))).as_bool() });
+        self.titles.retain(|t| unsafe { IsWindow(Some(hw(t.0))).as_bool() });
         for &h in wanted {
-            if !self.glassy.contains(&h) && has_plain_title(h) {
+            if !self.titles.iter().any(|t| t.0 == h) && has_plain_title(h) {
                 const ACRYLIC: i32 = 3;
-                set_backdrop(h, ACRYLIC);
-                self.glassy.push(h);
+                // An app that chose a material for itself keeps it.
+                let free = backdrop(h) == 0;
+                if free {
+                    set_backdrop(h, ACRYLIC);
+                }
+                self.titles.push((h, free));
             }
         }
     }
+}
+
+/// The material a window asked for: 0 when it left the choice to Windows.
+fn backdrop(h: isize) -> i32 {
+    let mut v = 0;
+    unsafe {
+        let _ = DwmGetWindowAttribute(hw(h), DWMWA_SYSTEMBACKDROP_TYPE, &mut v as *mut _ as _, 4);
+    }
+    v
 }
 
 fn set_backdrop(h: isize, v: i32) {

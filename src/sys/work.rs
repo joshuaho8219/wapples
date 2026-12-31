@@ -1,6 +1,7 @@
 //! Background workers. Two threads sleep on channels until given something to do: one for shell
 //! items (which want a single-threaded apartment) and one for everything else.
 
+use super::jumplist::Section;
 use super::services::*;
 use super::shell::{self, IconSource, InstalledApp};
 use super::wall::{WallJob, WallResult};
@@ -55,6 +56,10 @@ pub enum Reply {
         name: String,
     },
     Trash(i64),
+    JumpList {
+        key: String,
+        sections: Vec<Section>,
+    },
     Preview {
         gen: u32,
         content: PreviewContent,

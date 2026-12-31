@@ -5,9 +5,11 @@ use crate::geom::*;
 use crate::gfx::surface::Dib;
 use crate::gfx::*;
 use crate::logic::pixels::Pixels;
+use crate::logic::taskbutton::Buttons;
 use crate::settings::*;
 use crate::sys::apps::Apps;
 use crate::sys::desk::Desk;
+use crate::sys::jumplist::Entry;
 use crate::sys::services::{Media, Radios};
 use crate::sys::status::{Audio, Battery, Network};
 use crate::sys::tray::TrayHost;
@@ -43,6 +45,8 @@ pub enum Cmd {
     // Files and links
     Open(String),
     OpenWith(String, Vec<String>),
+    /// Something from an app's jump list.
+    Jump(String, Entry),
     Reveal(String),
     WebSearch(String),
     TrashFiles(Vec<String>),
@@ -163,6 +167,7 @@ pub struct Ctx {
     pub monitors: Vec<Monitor>,
     pub apps: Apps,
     pub desk: Desk,
+    pub buttons: Buttons,
     pub status: Status,
     pub back: Backdrops,
     pub tray: Option<TrayHost>,

@@ -2,7 +2,7 @@
 
 use crate::app::ipc;
 use crate::settings::{settings_path, Settings};
-use crate::sys::{core, taskbar};
+use crate::sys::{core, taskbar, wall};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Console::*;
@@ -15,7 +15,7 @@ Wapples - a liquid-glass desktop for Windows
 
   wapples              start (or bring up Settings if already running)
   wapples --quit       stop, and put Windows back as it was
-  wapples --restore    put the taskbar back if something went wrong
+  wapples --restore    put the taskbar and wallpaper back if something went wrong
   wapples --settings   open Settings
   wapples --search     open Search
   wapples --library    open the app Library
@@ -36,10 +36,23 @@ pub fn main() -> i32 {
             return 0;
         }
         "--restore" => {
+            // A running instance undoes everything itself; what follows is for when there is none, or it hangs.
+            if core::command(ipc::QUIT) {
+                for _ in 0..40 {
+                    if !core::running() {
+                        return 0;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
             // Works even if the saved state is gone.
             if !taskbar::restore_if_needed(None) {
                 taskbar::show(None);
             }
+            unsafe {
+                let _ = OleInitialize(None);
+            }
+            wall::restore(&Settings::load(&settings_path()).wallpaper);
             return 0;
         }
         "--help" | "-h" | "/?" => {

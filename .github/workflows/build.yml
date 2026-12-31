@@ -34,20 +34,26 @@ jobs:
           name: wapples
           path: target/x86_64-pc-windows-gnu/release/wapples.exe
 
-  # Runs the very file built above on a real Windows desktop.
-  desktop:
+  # Runs the very file built above on a real Windows desktop: a tour of Wapples itself, and a check
+  # that Windows' own features keep working beside it.
+  windows:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [desktop, features]
+    name: ${{ matrix.test }}
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: wapples
       - shell: pwsh
-        run: ./tests/windows/desktop.ps1 -Exe wapples.exe -Out shots
+        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.test }}
           path: shots

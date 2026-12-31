@@ -141,6 +141,16 @@ impl App {
                     shell::open(&target, Some(&args), None);
                 }
             }
+            Cmd::Jump(key, e) => {
+                // Recent files open with the app they are listed under, if it is a plain program.
+                let plain = cx.apps.get(&key).is_some_and(|a| !a.path.is_empty() && !a.aumid.contains('!'));
+                if e.file && plain {
+                    cx.cmd(Cmd::OpenWith(key, vec![e.target]));
+                } else {
+                    let args = (!e.args.is_empty()).then_some(e.args.as_str());
+                    shell::open_in(&e.target, args, None, (!e.dir.is_empty()).then_some(e.dir.as_str()));
+                }
+            }
             Cmd::Reveal(p) => shell::reveal(&p),
             Cmd::WebSearch(q) => shell::open(&cx.cfg.web_engine.url(&q), None, None),
             Cmd::TrashFiles(v) => {
@@ -218,7 +228,7 @@ impl App {
             }
             Cmd::SetWallpaper(id) => {
                 if id.is_empty() {
-                    self.restore_wallpaper();
+                    wall::restore(&self.cx.cfg.wallpaper);
                     self.cx.cfg.wallpaper = Default::default();
                     self.cx.save_soon();
                 } else {

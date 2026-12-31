@@ -219,7 +219,7 @@ impl Bar {
             let tw = canvas::text_width(&gpu, &k, Style::new(11.0).semi()).ceil() + 22.0;
             right.push((What::Keyboard, k, tw));
         }
-        if let Some(t) = &cx.tray {
+        if let Some(t) = cx.tray.as_ref().filter(|_| cx.cfg.bar.tray_icons) {
             let n = t.visible().count();
             if n > TRAY_SHOWN {
                 right.push((What::TrayMore, String::new(), 24.0));

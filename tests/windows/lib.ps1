@@ -1,0 +1,133 @@
+# Shared by the desktop tests: input, windows, screenshots and results.
+$ErrorActionPreference = "Continue"
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Exe = (Resolve-Path $Exe).Path
+$Out = (Resolve-Path $Out).Path
+Start-Transcript -Path "$Out/transcript.txt" | Out-Null
+
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class U {
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte sc, uint f, IntPtr e);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool r);
+  [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, ref RECT r, uint c);
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] public static extern bool SpiSet(uint a, uint b, IntPtr v, uint c);
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", CharSet=CharSet.Unicode)] public static extern bool SpiText(uint a, uint b, StringBuilder v, uint c);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int cb);
+  [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(uint m, ref ABD d);
+  [StructLayout(LayoutKind.Sequential)] public struct ABD { public int cb; public IntPtr hWnd; public uint cbk; public uint edge; public RECT rc; public IntPtr lp; }
+  public struct RECT { public int L, T, R, B; }
+  static ABD Abd(IntPtr h, uint e, int l, int t, int r, int b) { ABD d = new ABD(); d.cb = Marshal.SizeOf(typeof(ABD)); d.hWnd = h; d.edge = e; d.cbk = 0x8005; d.rc.L = l; d.rc.T = t; d.rc.R = r; d.rc.B = b; return d; }
+  // A strip on the left edge, as another dock or toolbar would ask for.
+  public static string LeftBar(IntPtr h, int w, int sh) { ABD d = Abd(h, 0, 0, 0, w, sh); SHAppBarMessage(0, ref d); d = Abd(h, 0, 0, 0, w, sh); SHAppBarMessage(2, ref d); SHAppBarMessage(3, ref d); return d.rc.L + "," + d.rc.T + "," + d.rc.R + "," + d.rc.B; }
+  public static void Remove(IntPtr h) { ABD d = Abd(h, 0, 0, 0, 0, 0); SHAppBarMessage(1, ref d); }
+  public static string TaskbarPos() { ABD d = Abd(IntPtr.Zero, 9, 0, 0, 0, 0); SHAppBarMessage(5, ref d); return d.edge + ":" + d.rc.L + "," + d.rc.T + "," + d.rc.R + "," + d.rc.B; }
+  [StructLayout(LayoutKind.Sequential)] public struct NII { public int cb; public IntPtr hWnd; public uint id; public Guid g; }
+  [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref NII i, out RECT r);
+  public static int[] TrayAt(IntPtr h, uint id) { NII n = new NII(); n.cb = Marshal.SizeOf(typeof(NII)); n.hWnd = h; n.id = id; RECT r; int hr = Shell_NotifyIconGetRect(ref n, out r); return new[] { hr, (r.L + r.R) / 2, (r.T + r.B) / 2 }; }
+  public static string Frame(IntPtr h) { RECT r; DwmGetWindowAttribute(h, 9, out r, 16); return r.L + "," + r.T + "," + r.R + "," + r.B; }
+  public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+  public static string Text(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+  public static string Owner(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); try { return System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { return "?"; } }
+  public static bool Taskbar() {
+    IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero) if (Owner(h).ToLower() == "explorer") return IsWindowVisible(h);
+    return false;
+  }
+  // One of Wapples' own surfaces, by name.
+  public static bool Shown(string name) {
+    IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", name)) != IntPtr.Zero) if (IsWindowVisible(h)) return true;
+    return false;
+  }
+  public static string Work() { RECT r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r.L + "," + r.T + "," + r.R + "," + r.B; }
+  public static string Wallpaper() { var s = new StringBuilder(600); SpiText(0x73, 600, s, 0); return s.ToString(); }
+}
+"@
+# Real pixels, whatever the display scale is or becomes.
+[U]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "resolution: $_" }
+# Server editions ship with animations off; a desktop PC has them on.
+[U]::SpiSet(0x1043, 0, [IntPtr]1, 3) | Out-Null
+Start-Sleep 1
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$W = $b.Width; $H = $b.Height
+$Log = "$env:LOCALAPPDATA/Wapples/wapples.log"
+$env:WAPPLES_VERBOSE = "1"
+"screen ${W}x${H}  build $([Environment]::OSVersion.Version)  explorer: $((Get-Process explorer -ErrorAction SilentlyContinue).Count)"
+
+function Shot($n) {
+  try {
+    $bmp = New-Object System.Drawing.Bitmap $W, $H
+    $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size); $g.Dispose()
+    $bmp.Save("$Out/$n.png"); $bmp.Dispose()
+  } catch { "shot ${n}: $_" }
+}
+function Pixel($x, $y) {
+  $bmp = New-Object System.Drawing.Bitmap 1, 1; $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size); $g.Dispose(); $c = $bmp.GetPixel(0, 0); $bmp.Dispose(); "$($c.R),$($c.G),$($c.B)"
+}
+function Move-To($x, $y) { [U]::SetCursorPos($x, $y) | Out-Null; [U]::mouse_event(1, 0, 0, 0, [IntPtr]::Zero) }
+function Click($x, $y, [switch]$Right) {
+  Move-To $x $y; Start-Sleep -Milliseconds 80
+  if ($Right) { [U]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [U]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero) }
+  else { [U]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+}
+function Key($vk) { [U]::keybd_event($vk, 0, 0, [IntPtr]::Zero); [U]::keybd_event($vk, 0, 2, [IntPtr]::Zero) }
+# Keys pressed together. Arrow and Windows keys carry the "extended" flag, as on a real keyboard.
+function Chord([int[]]$vks) {
+  $ext = { param($k) if ($k -in 0x25, 0x26, 0x27, 0x28, 0x5B) { 1 } else { 0 } }
+  foreach ($k in $vks) { [U]::keybd_event($k, 0, (& $ext $k), [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
+  [array]::Reverse($vks); foreach ($k in $vks) { [U]::keybd_event($k, 0, 2 + (& $ext $k), [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
+}
+$script:fail = 0
+function Check($what, $ok) { if ($ok) { "PASS  $what" } else { "FAIL  $what"; $script:fail++ } }
+function Last-Log($what) { Get-Content $Log -ErrorAction SilentlyContinue | Select-String $what -SimpleMatch | Select-Object -Last 1 }
+function Slot($name) {
+  $l = Last-Log "dock slots:"
+  if ("$l" -match "(?:slots: |; )$([regex]::Escape($name))=(\d+)") { [int]$Matches[1] } else { Write-Host "slot not found: $name in $l"; 0 }
+}
+function Cell($name) {
+  $l = Last-Log "bar cells:"
+  if ("$l" -match "(?:cells: |; )$([regex]::Escape($name))=(\d+)") { [int]$Matches[1] } else { Write-Host "cell not found: $name in $l"; 0 }
+}
+function Set-Theme($light) {
+  $k = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize"
+  Set-ItemProperty $k AppsUseLightTheme $light; Set-ItemProperty $k SystemUsesLightTheme $light
+  $o = [IntPtr]::Zero; [U]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, "ImmersiveColorSet", 2, 500, [ref]$o) | Out-Null
+}
+function Memory($p) { $p.Refresh(); "private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB; handles $($p.HandleCount)" }
+
+# Print the log and the pictures, so a run can be reviewed without downloading anything.
+function Finish {
+  Copy-Item $Log $Out -ErrorAction SilentlyContinue
+  Copy-Item "$env:APPDATA/Wapples/settings.json" $Out -ErrorAction SilentlyContinue
+  "---- log"; Get-Content "$Out/wapples.log" -ErrorAction SilentlyContinue
+  "$($script:fail) failed"
+  Stop-Transcript | Out-Null
+  $jpg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
+  $q = New-Object System.Drawing.Imaging.EncoderParameters 1
+  $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 72L
+  foreach ($f in Get-ChildItem "$Out/*.png" | Sort-Object Name) {
+    $i = [System.Drawing.Image]::FromFile($f.FullName); $m = New-Object System.IO.MemoryStream
+    $i.Save($m, $jpg, $q); $i.Dispose()
+    $s = [Convert]::ToBase64String($m.ToArray())
+    "@@IMG $($f.BaseName)"
+    for ($o = 0; $o -lt $s.Length; $o += 6000) { "@@ " + $s.Substring($o, [Math]::Min(6000, $s.Length - $o)) }
+  }
+}
