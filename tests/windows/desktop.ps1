@@ -158,6 +158,8 @@ Start-Sleep -Milliseconds 330; Shot "18-wallpaper"; Move-To 900 300; Start-Sleep
 Check "taskbar hidden again" (-not [U]::Taskbar())
 Stop-Process -Id $p.Id -Force; Start-Sleep 3
 Check "taskbar back after a crash" ([U]::Taskbar() -eq $tb0)
+"work area after a crash: $([U]::Work())"
+Check "work area back after a crash" ([U]::Work() -eq $work0)
 Shot "19-after-kill"
 
 $apps | ForEach-Object { try { $_ | Stop-Process -Force } catch {} }

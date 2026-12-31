@@ -284,7 +284,7 @@ impl Control {
                     What::Project => Cmd::Keys(vec![VK_LWIN, VK_P]),
                     What::Energy => Cmd::Open("ms-settings:powersleep".into()),
                     What::Quick => Cmd::Keys(vec![VK_LWIN, VK_A]),
-                    _ => Cmd::Keys(vec![VK_LWIN, VK_N]),
+                    _ => Cmd::Keys(crate::sys::win::notification_keys()),
                 });
                 return true;
             }

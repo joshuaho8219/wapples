@@ -1,8 +1,11 @@
-name: displays
+# Tests that are too slow for every push: several displays, through Microsoft's sample virtual display
+# driver, and the older shell that Windows 10 has. Started by hand from the Actions tab.
+name: more machines
 on:
+  workflow_dispatch:
   push:
     branches: ["claude/**"]
-    paths: [".github/workflows/displays.yml", "tests/windows/displays.ps1"]
+    paths: [".github/workflows/more-machines.yml"]
 permissions:
   contents: read
 jobs:

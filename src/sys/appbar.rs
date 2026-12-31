@@ -24,9 +24,8 @@ pub struct AppBar {
     edge: Edge,
     monitor: IRect,
     thickness: i32,
-    registered: bool,
-    /// The shell has not taken in the latest position.
-    pending: bool,
+    /// Times the strip was claimed again because the shell did not honour it.
+    tries: u8,
     /// Where the shell put the strip: further in when a taskbar or toolbar is at the edge already.
     granted: IRect,
 }
@@ -69,7 +68,7 @@ impl AppBar {
                 Some(crate::ui::window::instance()),
                 None,
             )?;
-            let mut b = AppBar { hwnd, edge, monitor, thickness, registered: false, pending: false, granted: monitor };
+            let mut b = AppBar { hwnd, edge, monitor, thickness, tries: 0, granted: monitor };
             b.register();
             Ok(b)
         }
@@ -77,14 +76,15 @@ impl AppBar {
 
     /// Announce the bar to the shell. Needed again whenever Explorer restarts and forgets it.
     pub fn register(&mut self) {
+        self.tries = 0;
+        self.announce();
+    }
+
+    fn announce(&mut self) {
         let mut d = self.data();
         d.uCallbackMessage = MSG;
-        // It also says no to a bar it knows already, as after a change of display scale.
-        let new = send(ABM_NEW, &mut d) != 0;
-        if !new && !self.registered {
-            crate::log!("the shell did not register the {:?} edge", self.edge);
-        }
-        self.registered |= new;
+        // Also refuses a bar it knows already, so the answer says little; see `check`.
+        send(ABM_NEW, &mut d);
         self.apply();
     }
 
@@ -121,15 +121,14 @@ impl AppBar {
     /// Claim the strip.
     pub fn apply(&mut self) {
         let mut d = self.ask();
-        // Explorer can be too busy to answer, for instance while displays change.
-        self.pending = send(ABM_SETPOS, &mut d) == 0;
-        self.granted = if self.pending { self.wanted() } else { d.rc.into() };
-        if self.pending || std::env::var_os("WAPPLES_VERBOSE").is_some() {
+        let answered = send(ABM_SETPOS, &mut d) != 0;
+        self.granted = if answered { d.rc.into() } else { self.wanted() };
+        if std::env::var_os("WAPPLES_VERBOSE").is_some() {
             crate::log!(
                 "{:?} edge: asked for {:?}, {}",
                 self.edge,
                 self.wanted(),
-                if self.pending { "no answer".into() } else { format!("got {:?}", self.granted) }
+                if answered { format!("got {:?}", self.granted) } else { "no answer".into() }
             );
         }
     }
@@ -142,18 +141,36 @@ impl AppBar {
         }
     }
 
-    /// Ask again if the last request was lost. Returns true if it still is.
-    pub fn retry(&mut self) -> bool {
-        if self.pending {
-            self.register();
+    /// Make sure windows really are kept out of the strip, and claim it again if not: an Explorer that
+    /// is starting up or rearranging displays can lose requests and still answer them. Returns true
+    /// if it is worth looking again.
+    pub fn check(&mut self) -> bool {
+        const ENOUGH: u8 = 6;
+        let (m, g) = (self.monitor, self.granted());
+        let middle = POINT { x: (m.l + m.r) / 2, y: (m.t + m.b) / 2 };
+        let monitor =
+            unsafe { windows::Win32::Graphics::Gdi::MonitorFromPoint(middle, windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST) };
+        let kept = monitor_info(monitor).is_none_or(|i| match self.edge {
+            Edge::Top => i.work.t >= g.b,
+            Edge::Bottom => i.work.b <= g.t,
+        });
+        if kept || self.tries >= ENOUGH {
+            return false;
         }
-        self.pending
+        self.tries += 1;
+        if self.tries == ENOUGH {
+            crate::log!("the shell does not keep the {:?} edge free", self.edge);
+        }
+        send(ABM_REMOVE, &mut self.data());
+        self.announce();
+        true
     }
 
     pub fn update(&mut self, monitor: IRect, thickness: i32) {
         if monitor != self.monitor || thickness != self.thickness {
             self.monitor = monitor;
             self.thickness = thickness;
+            self.tries = 0;
             self.apply();
         }
     }

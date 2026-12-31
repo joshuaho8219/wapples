@@ -450,10 +450,12 @@ impl App {
             }
             Tick::BeadsSync => self.beads.sync(cx),
             Tick::Edges => {
-                let lost = self.bars.iter_mut().fold(self.dock.retry_bar(), |l, b| b.retry() || l);
-                self.settle_edges();
-                if lost && self.shell_tray != 0 {
-                    self.cx.after(Tick::Edges, 2.0);
+                if self.shell_tray != 0 {
+                    let again = self.bars.iter_mut().fold(self.dock.check_bar(), |l, b| b.check_edge() || l);
+                    self.settle_edges();
+                    if again {
+                        self.cx.after(Tick::Edges, 1.5);
+                    }
                 }
             }
             Tick::DisplaySettled => {

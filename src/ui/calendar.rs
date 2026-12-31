@@ -10,7 +10,6 @@ use crate::sys::clock;
 use crate::ui::menu::on_accent;
 use crate::ui::window::{grab, Kind, Window};
 use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 const W: f32 = 292.0;
 const H: f32 = 386.0;
@@ -125,7 +124,7 @@ impl Calendar {
                         (self.year, self.month) = (st.wYear as i32, st.wMonth as u32);
                     }
                     Some(Hit::Alerts) => {
-                        cx.cmd(Cmd::Keys(vec![VK_LWIN, VK_N]));
+                        cx.cmd(Cmd::Keys(crate::sys::win::notification_keys()));
                         return true;
                     }
                     Some(Hit::Settings) => {

@@ -280,6 +280,11 @@ pub fn send_timeout(h: HWND, msg: u32, wp: usize, lp: isize, ms: u32) -> Option<
     (ok.0 != 0).then_some(r)
 }
 
+/// The shortcut that opens notifications: a panel of its own on Windows 11, the action centre before.
+pub fn notification_keys() -> Vec<VIRTUAL_KEY> {
+    vec![VK_LWIN, if os_build() >= 22000 { VK_N } else { VK_A }]
+}
+
 pub fn os_build() -> u32 {
     static B: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *B.get_or_init(|| {

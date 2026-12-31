@@ -154,9 +154,9 @@ impl Dock {
         }
     }
 
-    /// Returns true while the shell has not taken in where the dock is.
-    pub fn retry_bar(&mut self) -> bool {
-        self.bar.as_mut().is_some_and(AppBar::retry)
+    /// See to it that windows stay out from under the dock. Returns true if it is worth looking again.
+    pub fn check_bar(&mut self) -> bool {
+        self.bar.as_mut().is_some_and(AppBar::check)
     }
 
     pub fn reconsider_bar(&mut self) {

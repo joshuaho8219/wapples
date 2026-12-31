@@ -130,9 +130,9 @@ impl Bar {
         }
     }
 
-    /// Returns true while the shell has not taken in where the bar is.
-    pub fn retry(&mut self) -> bool {
-        self.edge.as_mut().is_some_and(AppBar::retry)
+    /// See to it that windows stay out from under the bar. Returns true if it is worth looking again.
+    pub fn check_edge(&mut self) -> bool {
+        self.edge.as_mut().is_some_and(AppBar::check)
     }
 
     /// Move to where the shell put the bar, below anything that was at the top already.
@@ -655,6 +655,9 @@ impl Bar {
                     Item::separator(),
                     Item::new("Overview", Cmd::Overview).key(cx.cfg.shortcuts.overview.label().replace(" + ", "+")),
                 ];
+                if crate::sys::win::os_build() < 22000 {
+                    v.retain(|i| i.label != "Snap Layouts");
+                }
                 let wins = cx.desk.of(&key);
                 if any && !wins.is_empty() {
                     v.push(Item::separator());
