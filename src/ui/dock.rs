@@ -154,6 +154,11 @@ impl Dock {
         }
     }
 
+    /// Returns true while the shell has not taken in where the dock is.
+    pub fn retry_bar(&mut self) -> bool {
+        self.bar.as_mut().is_some_and(AppBar::retry)
+    }
+
     pub fn reapply_bar(&mut self) {
         if let Some(b) = &mut self.bar {
             b.apply();
@@ -230,7 +235,8 @@ impl Dock {
     /// A program changed its badge or progress.
     pub fn buttons_changed(&mut self, cx: &mut Ctx) {
         self.dirty = true;
-        if self.hover.is_some() {
+        // Not while a menu is about to open in the label's place.
+        if self.hover.is_some() && self.label.target > 0.5 {
             self.update_label(cx);
         }
     }
@@ -263,9 +269,19 @@ impl Dock {
         self.sync(cx);
         self.capacity = self.entries.len() + SPARE;
         let k = m.scale;
+        // Reserve the strip the dock covers, unless it hides itself.
+        let thick = ((self.bar_h() + FLOAT * 2.0) * k).round() as i32;
+        if cx.cfg.dock.autohide {
+            self.bar = None;
+        } else if let Some(b) = &mut self.bar {
+            b.update(m.rect, thick);
+        } else {
+            self.bar = AppBar::new(Edge::Bottom, m.rect, thick).map_err(|e| crate::log!("dock app bar: {e}")).ok();
+        }
+        let floor = self.floor();
         let (w, h) = self.wanted_size(cx, &m);
         let (pw, ph) = ((w * k).round() as i32, (h * k).round() as i32);
-        let r = irect(m.rect.l + (m.rect.w() - pw) / 2, m.rect.b - ph, m.rect.l + (m.rect.w() - pw) / 2 + pw, m.rect.b);
+        let r = irect(m.rect.l + (m.rect.w() - pw) / 2, floor - ph, m.rect.l + (m.rect.w() - pw) / 2 + pw, floor);
         let fresh = self.win.is_none();
         if let Some(win) = &mut self.win {
             if let Err(e) = win.move_to(&cx.gpu, r, k) {
@@ -286,15 +302,6 @@ impl Dock {
         }
         self.plate = None;
         self.dirty = true;
-        // Reserve the strip the dock covers, unless it hides itself.
-        let thick = ((self.bar_h() + FLOAT * 2.0) * k).round() as i32;
-        if cx.cfg.dock.autohide {
-            self.bar = None;
-        } else if let Some(b) = &mut self.bar {
-            b.update(m.rect, thick);
-        } else {
-            self.bar = AppBar::new(Edge::Bottom, m.rect, thick).map_err(|e| crate::log!("dock app bar: {e}")).ok();
-        }
         self.hide.to(if cx.cfg.dock.autohide { 1.0 } else { 0.0 });
         if fresh {
             self.hide.snap(1.0);
@@ -307,6 +314,17 @@ impl Dock {
         if !self.suspended {
             self.show();
         }
+    }
+
+    /// What the dock stands on: the edge of the screen, or a taskbar that is there already.
+    fn floor(&self) -> i32 {
+        let edge = self.monitor.as_ref().map_or(0, |m| m.rect.b);
+        self.bar.as_ref().map_or(edge, |b| b.granted().b)
+    }
+
+    /// The shell has since given the dock a different place.
+    pub fn misplaced(&self) -> bool {
+        self.win.as_ref().is_some_and(|w| w.rect.b != self.floor())
     }
 
     pub fn raise(&self) {
@@ -383,17 +401,17 @@ impl Dock {
 
     /// The input window covers the bar, plus the room magnified icons take up while they are up.
     fn place_sensor(&mut self) {
-        let (Some(w), Some(m)) = (&self.win, &self.monitor) else { return };
+        let Some(w) = &self.win else { return };
         let k = w.scale;
         let hidden = self.hide.target > 0.5;
         let (l, r) = self.rest_span();
         let rect = if hidden {
-            irect(w.rect.l, m.rect.b - (3.0 * k).ceil() as i32, w.rect.r, m.rect.b)
+            irect(w.rect.l, w.rect.b - (3.0 * k).ceil() as i32, w.rect.r, w.rect.b)
         } else {
             let grow = if self.expanded { (self.span.0 - l).abs().max((self.span.1 - r).abs()) + 24.0 } else { 0.0 };
             let up = if self.expanded { self.icon() * 0.75 } else { 0.0 };
             let top = w.size().1 - FLOAT - self.bar_h() - up;
-            irect(w.rect.l + ((l - grow) * k) as i32, w.rect.t + (top * k) as i32, w.rect.l + ((r + grow) * k) as i32, m.rect.b)
+            irect(w.rect.l + ((l - grow) * k) as i32, w.rect.t + (top * k) as i32, w.rect.l + ((r + grow) * k) as i32, w.rect.b)
         };
         if let Some(s) = &mut self.sensor {
             if s.rect != rect {

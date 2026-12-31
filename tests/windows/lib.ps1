@@ -61,6 +61,19 @@ public static class U {
     return n;
   }
   public static bool Shown(string name) { return Surfaces(name) > 0; }
+  public static IntPtr Surface(string name) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "WapplesSurface", name); }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  // Edges of one of our surfaces, or of a given window.
+  public static string Bounds(string name) { return Bounds(name, Surface(name)); }
+  public static string Bounds(string name, IntPtr h) { RECT r; GetWindowRect(h, out r); return r.L + "," + r.T + "," + r.R + "," + r.B; }
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+  // Every window on screen, to see what an action brings up.
+  public static string[] Windows() {
+    var v = new System.Collections.Generic.List<string>();
+    EnumWindows((h, l) => { RECT r; DwmGetWindowAttribute(h, 9, out r, 16); if (IsWindowVisible(h) && r.R > r.L && r.B > r.T) v.Add(Owner(h) + "/" + Class(h) + "/" + (r.R - r.L) + "x" + (r.B - r.T)); return true; }, IntPtr.Zero);
+    return v.ToArray();
+  }
   public static string Work() { RECT r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r.L + "," + r.T + "," + r.R + "," + r.B; }
   public static string Wallpaper() { var s = new StringBuilder(600); SpiText(0x73, 600, s, 0); return s.ToString(); }
 }

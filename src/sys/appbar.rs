@@ -24,6 +24,10 @@ pub struct AppBar {
     edge: Edge,
     monitor: IRect,
     thickness: i32,
+    /// The shell has not taken in the latest position.
+    pending: bool,
+    /// Where the shell put the strip: further in when a taskbar or toolbar is at the edge already.
+    granted: IRect,
 }
 
 pub fn register(core: HWND) {
@@ -64,7 +68,7 @@ impl AppBar {
                 Some(crate::ui::window::instance()),
                 None,
             )?;
-            let mut b = AppBar { hwnd, edge, monitor, thickness };
+            let mut b = AppBar { hwnd, edge, monitor, thickness, pending: false, granted: monitor };
             b.register();
             Ok(b)
         }
@@ -107,7 +111,25 @@ impl AppBar {
             Edge::Top => d.rc.bottom = d.rc.top + self.thickness,
             Edge::Bottom => d.rc.top = d.rc.bottom - self.thickness,
         }
-        send(ABM_SETPOS, &mut d);
+        // Explorer can be too busy to answer, for instance while displays change.
+        self.pending = send(ABM_SETPOS, &mut d) == 0;
+        self.granted = if self.pending { self.wanted() } else { d.rc.into() };
+        if self.pending || std::env::var_os("WAPPLES_VERBOSE").is_some() {
+            crate::log!(
+                "{:?} edge: asked for {:?}, {}",
+                self.edge,
+                self.wanted(),
+                if self.pending { "no answer".into() } else { format!("got {:?}", self.granted) }
+            );
+        }
+    }
+
+    /// Ask again if the last request was lost. Returns true if it still is.
+    pub fn retry(&mut self) -> bool {
+        if self.pending {
+            self.register();
+        }
+        self.pending
     }
 
     pub fn update(&mut self, monitor: IRect, thickness: i32) {
@@ -122,8 +144,16 @@ impl AppBar {
         self.hwnd.0 as usize as u32
     }
 
-    pub fn monitor(&self) -> IRect {
-        self.monitor
+    /// The strip's place, unless the shell's answer makes no sense: nobody has a taskbar a fifth of
+    /// the screen high, and a dock in mid-air would be worse than one behind something.
+    pub fn granted(&self) -> IRect {
+        let (g, w) = (self.granted, self.wanted());
+        let off = (g.t - w.t).abs().max((g.b - w.b).abs());
+        if off * 5 > self.monitor.h() {
+            w
+        } else {
+            g
+        }
     }
 }
 

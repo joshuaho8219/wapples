@@ -43,6 +43,7 @@ jobs:
           Pop-Location
           $tools = Get-ChildItem idd\packages -Recurse -Include stampinf.exe, inf2cat.exe, signtool.exe, infverif.exe, makecert.exe | Where-Object FullName -NotMatch "arm" | ForEach-Object DirectoryName | Sort-Object -Unique
           $tools; $env:PATH = ($tools -join ";") + ";" + $env:PATH
+          $env:_CL_ = "/WX-"
           $msb = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\amd64\MSBuild.exe | Select-Object -First 1
           & $msb idd\video\IndirectDisplay\IddSampleDriver.sln /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:RunCodeAnalysis=false /p:EnablePREfast=false /p:SkipPackageVerification=true /m /v:minimal
           Get-ChildItem idd\video\IndirectDisplay -Recurse -Include *.dll, *.inf, *.cat, *.cer, *.exe | ForEach-Object FullName
@@ -60,3 +61,19 @@ jobs:
           $app = (Get-ChildItem idd\video\IndirectDisplay -Recurse -Filter IddSampleApp.exe | Select-Object -First 1).FullName
           "control program: $app"
           ./tests/windows/displays.ps1 -Exe wapples.exe -Plug $app -Out shots
+  older:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [desktop, features]
+    name: older-${{ matrix.test }}
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots

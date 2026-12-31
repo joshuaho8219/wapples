@@ -211,6 +211,7 @@ impl App {
                     for b in self.bars.iter_mut().filter(|b| b.appbar_code() == Some(which)) {
                         b.reapply();
                     }
+                    self.settle_edges();
                 } else if code == FULLSCREEN {
                     self.check_fullscreen();
                 }
@@ -424,6 +425,12 @@ impl App {
                 if self.shell_tray != id(tray) {
                     crate::log!("taking over from a new taskbar");
                     self.shell_tray = id(tray);
+                    // The new Explorer starts without anybody's icons, and does not always ask for them.
+                    if cx.tray.is_some() {
+                        self.own_announce = cx.now;
+                        TrayHost::announce();
+                        taskband::announce();
+                    }
                 }
                 if cx.cfg.hide_taskbar {
                     if cx.cfg.restore.taskbar_state.is_none() {
@@ -440,14 +447,23 @@ impl App {
                 }
                 self.dock.register_bar();
                 self.bars.iter_mut().for_each(Bar::register);
+                self.cx.after(Tick::Edges, 1.0);
                 self.refresh_windows();
             }
             Tick::BeadsSync => self.beads.sync(cx),
+            Tick::Edges => {
+                let lost = self.bars.iter_mut().fold(self.dock.retry_bar(), |l, b| b.retry() || l);
+                self.settle_edges();
+                if lost && self.shell_tray != 0 {
+                    self.cx.after(Tick::Edges, 2.0);
+                }
+            }
             Tick::DisplaySettled => {
                 cx.monitors = monitors();
                 if !cx.monitors.is_empty() {
                     self.setup_all();
                     self.setup_corners();
+                    self.cx.after(Tick::Edges, 1.0);
                     self.cx.reload_backdrops();
                     let t = self.cx.cfg.wallpaper.theme.clone();
                     self.use_wallpaper(&t);

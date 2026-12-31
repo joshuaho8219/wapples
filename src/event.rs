@@ -112,6 +112,7 @@ pub enum Tick {
     Overlap,
     BeadsSync,
     TaskbarRecheck,
+    Edges,
     SubmenuOpen,
     SaveSettings,
     SearchFiles,

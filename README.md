@@ -45,6 +45,7 @@ Everything Windows does still works: the Windows key, Snap Layouts, Task View, n
 - Glass is refracted from the wallpaper. The screen is captured only while a window is actually underneath the dock, and only that strip of it.
 - Live thumbnails are drawn by the Windows compositor, not by this program.
 - It steps aside completely when something is full screen.
+- Without a graphics card, as in most virtual machines, panels appear at once instead of animating.
 
 Measured on Windows 11 24H2 (Server 2025, software graphics) by the test in this repository: 0 to 16 ms of processor time over 10 idle seconds, 22 to 29 MB of private memory after starting, and 40 to 44 MB after opening every panel. The program is a single file under 2 MB.
 

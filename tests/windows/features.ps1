@@ -114,6 +114,15 @@ Check "wallpaper: a slide show comes back" ((& $same ([Desktop]::Describe())) -e
 Remove-Item "$env:APPDATA/Wapples/settings.json" -ErrorAction SilentlyContinue
 $np = Start-App "notepad.exe"; Start-Sleep 2; $np.Refresh(); $nh = $np.MainWindowHandle
 [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
+# What hovering over the maximise button brings up. Asked first without Wapples, as the thing to compare with
+Set-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/Advanced" EnableSnapAssistFlyout 1
+function Snap-Flyout($file) {
+  [U]::SetForegroundWindow($nh) | Out-Null; Move-To 960 700; Start-Sleep 1; $was = [U]::Windows()
+  $f = [U]::Frame($nh).Split(","); foreach ($dx in 75, 72, 70, 69) { Move-To ([int]$f[2] - $dx) ([int]$f[1] + 15); Start-Sleep -Milliseconds 60 }
+  Start-Sleep 2; Shot $file; $new = [U]::Windows() | Where-Object { $_ -notin $was -and $_ -like "explorer/*" }
+  Move-To 960 900; Start-Sleep 1; $new -join ", "
+}
+$plain = Snap-Flyout "21a-snap-without"; "snap layouts without Wapples: $plain"
 $p = Start-Wapples
 function Login { (Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run" -ErrorAction SilentlyContinue).Wapples }
 Click 1293 723; Start-Sleep 1; "open at login: $(Login)"
@@ -135,9 +144,8 @@ Panel "Win+Tab opens Task View" @(0x5B, 0x09) "22-task-view" "XamlExplorerHostIs
 Panel "Win+A opens quick settings" @(0x5B, 0x41) "23-quick-settings" "ShellExperienceHost|ShellHost|ControlCenter"
 Panel "Win+N opens notifications" @(0x5B, 0x4E) "24-notifications" "ShellExperienceHost|ShellHost"
 
-[U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
-$f = [U]::Frame($nh).Split(","); Move-To ([int]$f[2] - 71) ([int]$f[1] + 15); Start-Sleep 0.2; Move-To ([int]$f[2] - 69) ([int]$f[1] + 16); Start-Sleep 2
-Shot "25-snap-hover"; Move-To 960 900; Start-Sleep 1
+$with = Snap-Flyout "25-snap-hover"; "snap layouts with Wapples: $with"
+Check "Windows: Snap Layouts open from the maximise bead" ([bool]$with -eq [bool]$plain)
 Chord 0x5B, 0x25; Start-Sleep 1.5; "after Win+Left: $([U]::Frame($nh))"; Shot "26-win-left"
 Check "Windows: Win+Left snaps between the bar and the dock" ([U]::Frame($nh) -eq "0,30,$($W / 2),$($H - 81)")
 Key 0x1B; Start-Sleep 0.5; [U]::ShowWindow($nh, 9) | Out-Null; [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
@@ -184,6 +192,7 @@ if ($el) {
 }
 $titles = (Get-Process notepad -ErrorAction SilentlyContinue).MainWindowTitle -join "; "; "notepads: $titles"
 Check "dock: a dropped file opens in the app" ($titles -like "*two words here*")
+Get-Process notepad -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -like "*two words here*" | Stop-Process
 
 # ---- Taskbar buttons: badge, progress and jump list
 Start-App "powershell.exe" "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\taskbar-app.ps1`"" | Out-Null; Start-Sleep 8
@@ -193,7 +202,8 @@ Check "dock: programs' progress arrives" ($null -ne (Get-Content $Log | Select-S
 Check "dock: programs' badges arrive" ($null -ne (Get-Content $Log | Select-String "taskbar button: 79 \w+ [1-9a-f]"))
 Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force
 $l = Last-Log "dock slots:"; "$l"
-Click (Slot "Windows PowerShell 5.1") ($H - 40) -Right; Start-Sleep 1.2; Shot "32-jump-list"; "$(Last-Log 'jump list of')"
+$shellName = if ("$l" -like "*Windows PowerShell 5.1*") { "Windows PowerShell 5.1" } else { "Windows PowerShell" }
+Click (Slot $shellName) ($H - 40) -Right; Start-Sleep 1.2; Shot "32-jump-list"; "$(Last-Log 'jump list of')"
 Check "dock: jump lists are read" ("$(Last-Log 'jump list of')" -match "Recent Projects: Shared Notes; Tasks: Show Character Map")
 # Down past the window and the project to the task
 foreach ($i in 1..3) { Key 0x28; Start-Sleep -Milliseconds 80 }; Key 0x0D; Start-Sleep 3
@@ -219,8 +229,7 @@ Shot "36-language"; Old-PowerShell 'Set-WinUserLanguageList (New-WinUserLanguage
 
 # ---- Display scaling, changed while running
 [U]::SpiSet(0x9F, 2, [IntPtr]::Zero, 1) | Out-Null; Start-Sleep 5
-$dock = [U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "WapplesSurface", "Dock")
-"at 150%: dpi $([U]::GetDpiForWindow($dock)), work area $([U]::Work())"
+"at 150%: dpi $([U]::GetDpiForWindow([U]::Surface('Dock'))), work area $([U]::Work())"
 Check "150%: edges follow" ([U]::Work() -eq "0,45,$W,$($H - 122)")
 [U]::MoveWindow($nh, 300, 160, 1200, 700, $true) | Out-Null; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 2; Shot "40-scaled"
 $f = [U]::Frame($nh).Split(","); "notepad: $([U]::Frame($nh)), dpi $([U]::GetDpiForWindow($nh))"
@@ -238,6 +247,7 @@ Check "back at 100%: edges follow" ([U]::Work() -eq "0,30,$W,$($H - 81)")
 Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Milliseconds 70 }; Key 0x0D; Start-Sleep 3
 "with the taskbar: visible $([U]::Taskbar()), work area $([U]::Work())"; Shot "45-with-taskbar"
 Check "the Windows taskbar can be shown alongside" ([U]::Taskbar())
+Check "and the dock stands on top of it" ([int]([U]::Bounds("Dock").Split(",")[3]) -eq [int]([U]::Bounds("", [U]::Tray()).Split(",")[1]))
 Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Milliseconds 70 }; Key 0x0D; Start-Sleep 3
 Check "and hidden again" ((-not [U]::Taskbar()) -and [U]::Work() -eq "0,30,$W,$($H - 81)")
 

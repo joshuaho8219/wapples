@@ -163,6 +163,7 @@ impl App {
         app.cx.work.send(Job::TrashInfo);
         app.applied = app.cx.cfg.clone();
         app.setup_all();
+        app.cx.after(Tick::Edges, 1.0);
         app.setup_corners();
         app.register_keys();
         app.beads.sync(&mut app.cx);
@@ -212,6 +213,17 @@ impl App {
         if st.is_some() {
             taskbar::show(st);
             self.save();
+        }
+    }
+
+    /// Go where the shell has made room, which can be beside a taskbar or another program's bar.
+    fn settle_edges(&mut self) {
+        if self.dock.misplaced() {
+            self.stop_live();
+            self.dock.setup(&mut self.cx);
+        }
+        for b in &mut self.bars {
+            b.settle(&mut self.cx);
         }
     }
 
@@ -429,8 +441,12 @@ impl App {
     /// Render a built-in wallpaper for the main display and set it, remembering the user's own.
     fn use_wallpaper(&mut self, id: &str) {
         let Some(t) = wallpaper::theme(id) else { return };
-        if !wall::is_built_in() {
-            self.cx.cfg.wallpaper.own = Some(wall::remember());
+        let own = &mut self.cx.cfg.wallpaper.own;
+        if match wall::is_built_in() {
+            Some(ours) => !ours,
+            None => own.is_none(),
+        } {
+            *own = Some(wall::remember());
         }
         self.cx.cfg.wallpaper.theme = id.to_string();
         self.wall_set = self.cx.now;
@@ -466,7 +482,7 @@ impl App {
     /// The desktop background changed. If the user picked something else in Windows, let it stand.
     fn wallpaper_changed(&mut self) {
         let w = &mut self.cx.cfg.wallpaper;
-        if !w.theme.is_empty() && self.cx.now - self.wall_set > 4.0 && !wall::is_built_in() {
+        if !w.theme.is_empty() && self.cx.now - self.wall_set > 4.0 && wall::is_built_in() == Some(false) {
             *w = Default::default();
             self.applied.wallpaper = Default::default();
             self.cx.save_soon();

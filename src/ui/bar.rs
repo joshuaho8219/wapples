@@ -102,6 +102,7 @@ impl Bar {
             suspended: false,
             dirty: true,
         };
+        b.settle(cx);
         b.relayout(cx);
         b.win.show();
         Some(b)
@@ -126,6 +127,26 @@ impl Bar {
     pub fn register(&mut self) {
         if let Some(e) = &mut self.edge {
             e.register();
+        }
+    }
+
+    /// Returns true while the shell has not taken in where the bar is.
+    pub fn retry(&mut self) -> bool {
+        self.edge.as_mut().is_some_and(AppBar::retry)
+    }
+
+    /// Move to where the shell put the bar, below anything that was at the top already.
+    pub fn settle(&mut self, cx: &mut Ctx) {
+        let top = self.edge.as_ref().map_or(self.monitor.rect.t, |e| e.granted().t);
+        let r = self.win.rect;
+        if r.t != top {
+            let r = irect(r.l, top, r.r, top + r.h());
+            if let Err(e) = self.win.move_to(&cx.gpu, r, self.win.scale) {
+                crate::log!("menu bar move: {e}");
+            }
+            cx.want_backdrop(self.tag, self.monitor.handle, glass::plate_region(r, (24.0 * self.win.scale) as i32, self.monitor.rect));
+            self.relayout(cx);
+            self.stamp = u32::MAX;
         }
     }
 

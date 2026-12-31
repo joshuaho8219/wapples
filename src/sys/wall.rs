@@ -101,15 +101,32 @@ pub fn built_in_dir() -> PathBuf {
     cache_dir().join("wallpapers")
 }
 
-/// Whether one of the built-in wallpapers is on the desktop.
-pub fn is_built_in() -> bool {
+/// Explorer answers most questions about the desktop background. If it hangs, so would the asker;
+/// this gives up after a while instead.
+fn limited<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let _ = tx.send(f());
+        unsafe { CoUninitialize() };
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(3)).ok()
+}
+
+/// Whether one of the built-in wallpapers is on the desktop, if that can be told.
+pub fn is_built_in() -> Option<bool> {
     let ours = |p: &str| Path::new(p).starts_with(built_in_dir());
-    let from_shell = || unsafe {
+    if ours(&current_wallpaper()) {
+        return Some(true);
+    }
+    // Losing track of the user's own picture is the one mistake to avoid, so ask twice.
+    let from_shell = limited(|| unsafe {
         let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).ok()?;
         dw.GetWallpaper(None).ok().map(|p| take(p))
-    };
-    // Losing track of the user's picture is the one mistake to avoid, so either source will do.
-    ours(&current_wallpaper()) || from_shell().is_some_and(|p| ours(&p))
+    });
+    from_shell.map(|p| p.is_some_and(|p| ours(&p)))
 }
 
 pub fn show_built_in(path: &Path) {
@@ -151,37 +168,38 @@ fn keep(path: &str, n: usize) -> String {
 
 /// Describe the user's desktop background before it is replaced.
 pub fn remember() -> OwnWallpaper {
-    let detailed = || -> Result<OwnWallpaper> {
-        unsafe {
-            let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
-            let mut o = OwnWallpaper { fit: dw.GetPosition()?.0, ..Default::default() };
-            if dw.GetStatus()?.contains(DSS_SLIDESHOW) {
-                if let Ok(items) = dw.GetSlideshow() {
-                    for i in 0..items.GetCount()? {
-                        o.slides.push(take(items.GetItemAt(i)?.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING)?));
-                    }
-                    let mut options = DESKTOP_SLIDESHOW_OPTIONS::default();
-                    let _ = dw.GetSlideshowOptions(&mut options, &mut o.slide_ms);
-                    o.slide_options = options.0;
-                }
-            }
-            for i in 0..dw.GetMonitorDevicePathCount()? {
-                let device = take(dw.GetMonitorDevicePathAt(i)?);
-                let idp = HSTRING::from(&device);
-                // Displays that were connected once are listed too, without a position.
-                if dw.GetMonitorRECT(&idp).is_ok_and(|r| r.right > r.left) {
-                    let path = dw.GetWallpaper(&idp).map(|p| take(p)).unwrap_or_default();
-                    o.displays.push((device, keep(&path, i as usize)));
-                }
-            }
-            Ok(o)
-        }
-    };
-    detailed().ok().filter(|o| !o.displays.is_empty()).unwrap_or_else(|| OwnWallpaper {
+    limited(|| describe().ok()).flatten().filter(|o| !o.displays.is_empty()).unwrap_or_else(|| OwnWallpaper {
         displays: vec![(String::new(), keep(&current_wallpaper(), 0))],
         fit: DWPOS_FILL.0,
         ..Default::default()
     })
+}
+
+fn describe() -> Result<OwnWallpaper> {
+    unsafe {
+        let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
+        let mut o = OwnWallpaper { fit: dw.GetPosition()?.0, ..Default::default() };
+        if dw.GetStatus()?.contains(DSS_SLIDESHOW) {
+            if let Ok(items) = dw.GetSlideshow() {
+                for i in 0..items.GetCount()? {
+                    o.slides.push(take(items.GetItemAt(i)?.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING)?));
+                }
+                let mut options = DESKTOP_SLIDESHOW_OPTIONS::default();
+                let _ = dw.GetSlideshowOptions(&mut options, &mut o.slide_ms);
+                o.slide_options = options.0;
+            }
+        }
+        for i in 0..dw.GetMonitorDevicePathCount()? {
+            let device = take(dw.GetMonitorDevicePathAt(i)?);
+            let idp = HSTRING::from(&device);
+            // Displays that were connected once are listed too, without a position.
+            if dw.GetMonitorRECT(&idp).is_ok_and(|r| r.right > r.left) {
+                let path = dw.GetWallpaper(&idp).map(|p| take(p)).unwrap_or_default();
+                o.displays.push((device, keep(&path, i as usize)));
+            }
+        }
+        Ok(o)
+    }
 }
 
 fn put_back(o: &OwnWallpaper) -> Result<()> {
@@ -215,13 +233,14 @@ fn put_back(o: &OwnWallpaper) -> Result<()> {
 
 /// Put the user's own wallpaper back, unless they have since picked another themselves.
 pub fn restore(w: &Wallpaper) {
-    if !is_built_in() {
+    if is_built_in() == Some(false) {
         return;
     }
-    if let Some(o) = &w.own {
+    if let Some(o) = w.own.clone() {
+        let first = o.displays.first().map_or(String::new(), |d| d.1.clone());
         // One picture everywhere, or no way to be more precise.
-        if put_back(o).is_err() {
-            set_wallpaper(Path::new(o.displays.first().map_or("", |d| &d.1)));
+        if limited(move || put_back(&o).is_ok()) != Some(true) {
+            set_wallpaper(Path::new(&first));
         }
     } else if let Some(p) = &w.previous {
         set_wallpaper(Path::new(p));
