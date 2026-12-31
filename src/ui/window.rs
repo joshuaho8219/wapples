@@ -107,6 +107,31 @@ impl Window {
         }
     }
 
+    /// A click-through window with no surface of its own, for the compositor to draw thumbnails in.
+    /// `None` where there is no compositor to do so.
+    pub fn bare(gpu: &Gpu, title: &str, rect: IRect, scale: f32) -> Option<Window> {
+        gpu.dcomp.as_ref()?;
+        unsafe {
+            let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP;
+            let hwnd = CreateWindowExW(ex, CLASS, &HSTRING::from(title), WS_POPUP, rect.l, rect.t, rect.w(), rect.h(), None, None, Some(instance()), Some(Kind::Overlay as u8 as usize as *const _)).ok()?;
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            let off = 1i32;
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
+            Some(Window { hwnd, kind: Kind::Overlay, rect, scale, surface: None, visible: false })
+        }
+    }
+
+    /// A tiny click-through window painted from a bitmap; it costs no GPU resources.
+    pub fn layered(title: &str) -> Option<Window> {
+        unsafe {
+            let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+            let hwnd = CreateWindowExW(ex, CLASS, &HSTRING::from(title), WS_POPUP, 0, 0, 1, 1, None, None, Some(instance()), Some(Kind::Overlay as u8 as usize as *const _)).ok()?;
+            let off = 1i32;
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
+            Some(Window { hwnd, kind: Kind::Overlay, rect: IRect::default(), scale: 1.0, surface: None, visible: false })
+        }
+    }
+
     pub fn id(&self) -> isize {
         id(self.hwnd)
     }
@@ -294,6 +319,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
             }
             return LRESULT(0);
+        }
+        WM_MOVE if is(Kind::App) => {
+            let r = window_rect(h);
+            // Minimising reports a position far off screen.
+            if !IsIconic(h).as_bool() {
+                push(hid, Ev::Moved(r.l, r.t));
+            }
         }
         WM_ACTIVATE => push(hid, Ev::Active(wp.0 & 0xffff != 0)),
         WM_DPICHANGED => {

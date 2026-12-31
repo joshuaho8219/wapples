@@ -77,6 +77,10 @@ pub enum Cmd {
     SetWallpaper(String),
     /// Settings were edited; apply and save them.
     Apply,
+    /// Store a choice made from a popup in Settings.
+    Edit(fn(&mut Settings, usize), usize),
+    ResetSettings,
+    CloseSettings,
     Quit,
 }
 

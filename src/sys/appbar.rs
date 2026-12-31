@@ -49,8 +49,11 @@ impl AppBar {
             let mut b = AppBar { hwnd, edge, monitor, thickness };
             let mut d = b.data();
             d.uCallbackMessage = MSG;
-            SHAppBarMessage(ABM_NEW, &mut d);
+            let ok = SHAppBarMessage(ABM_NEW, &mut d);
             b.apply();
+            if ok == 0 {
+                crate::log!("the shell refused to reserve the {edge:?} edge");
+            }
             Ok(b)
         }
     }
@@ -78,7 +81,12 @@ impl AppBar {
                 Edge::Top => d.rc.bottom = d.rc.top + self.thickness,
                 Edge::Bottom => d.rc.top = d.rc.bottom - self.thickness,
             }
-            SHAppBarMessage(ABM_SETPOS, &mut d);
+            let ok = SHAppBarMessage(ABM_SETPOS, &mut d);
+            if std::env::var_os("WAPPLES_VERBOSE").is_some() {
+                let mut w = RECT::default();
+                let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut w as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+                crate::log!("{:?} edge: set {ok}, strip {:?}, work area {:?}", self.edge, IRect::from(d.rc), IRect::from(w));
+            }
         }
     }
 

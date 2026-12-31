@@ -1,5 +1,6 @@
 //! Platform-independent logic. Everything here is unit-tested on any host.
 
+pub mod beadart;
 pub mod cal;
 pub mod calc;
 pub mod docklayout;

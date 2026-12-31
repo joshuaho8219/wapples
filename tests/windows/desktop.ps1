@@ -68,11 +68,13 @@ foreach ($i in 0..($apps.Count - 1)) {
 }
 Shot "00-before"
 
+# The first-run welcome is covered by its own screenshot; the rest of the tour starts from a set-up desktop.
 $env:WAPPLES_VERBOSE = "1"
 $p = Start-Process $Exe -PassThru
 Start-Sleep 7
 Check "still running after start" (-not $p.HasExited)
 Shot "01-desktop"
+Key 0x1B; Start-Sleep -Milliseconds 600
 Check "taskbar hidden" (-not [U]::Taskbar())
 "work area now: $([U]::Work())"
 Check "edges reserved" ([U]::Work() -ne "0,0,$W,$H")
@@ -94,9 +96,25 @@ $r = $apps[0]; $r.Refresh(); [U]::SetForegroundWindow($r.MainWindowHandle) | Out
 Click 150 14; Start-Sleep 1; Shot "04-app-menu"; Key 0x1B; Start-Sleep -Milliseconds 300
 Click 24 14; Start-Sleep 1; Shot "05-system-menu"; Key 0x1B; Start-Sleep -Milliseconds 300
 
-foreach ($n in @(@("control", 1.6), @("search", 1.6), @("library", 2.5), @("overview", 1.6), @("settings", 2.0))) {
-  & $Exe "--$($n[0])" | Out-Null; Start-Sleep $n[1]; Shot "06-$($n[0])"; Key 0x1B; Start-Sleep -Milliseconds 600
-}
+& $Exe --control | Out-Null; Start-Sleep 1.6; Shot "06-control"; Key 0x1B; Start-Sleep -Milliseconds 500
+& $Exe --search | Out-Null; Start-Sleep 1; Shot "07-search-empty"
+[System.Windows.Forms.SendKeys]::SendWait("reg"); Start-Sleep 1.5; Shot "08-search-results"
+Key 0x1B; Start-Sleep -Milliseconds 200; Key 0x1B; Start-Sleep -Milliseconds 500
+& $Exe --library | Out-Null; Start-Sleep 3; Shot "09-library"; Key 0x1B; Start-Sleep -Milliseconds 500
+& $Exe --overview | Out-Null; Start-Sleep 1.6; Shot "10-overview"; Key 0x1B; Start-Sleep -Milliseconds 700
+& $Exe --settings | Out-Null; Start-Sleep 1.5; Shot "11-settings"; Key 0x1B; Start-Sleep -Milliseconds 500
+
+# Hover a running app for live previews
+Move-To $cx ($H - 40); Start-Sleep -Milliseconds 200
+Get-Content "$env:LOCALAPPDATA/Wapples/wapples.log" -ErrorAction SilentlyContinue | Select-String "slot" | Select-Object -Last 1
+foreach ($dx in 90, 110, 124, 130) { Move-To ($cx + $dx) ($H - 40); Start-Sleep -Milliseconds 70 }
+Start-Sleep 1.6; Shot "12-previews"; Move-To ([int]($W / 2)) 400; Start-Sleep 1
+
+# Peek at a file selected in File Explorer
+$t = Join-Path $env:TEMP "peek-test"; New-Item -ItemType Directory -Force $t | Out-Null
+"Peek test`r`n`r`nThis file is selected in File Explorer, and Space shows what is inside." | Set-Content "$t/notes.txt"
+Start-Process explorer.exe "/select,`"$t\notes.txt`""; Start-Sleep 4
+Key 0x20; Start-Sleep 1.5; Shot "13-peek"; Key 0x1B; Start-Sleep -Milliseconds 500
 $p.Refresh(); Check "still running after a tour" (-not $p.HasExited)
 if (-not $p.HasExited) { "after tour: private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB" }
 
@@ -106,14 +124,14 @@ Check "exits when asked" $p.HasExited
 Check "taskbar back after quit" ([U]::Taskbar() -eq $tb0)
 "work area after quit: $([U]::Work())"
 Check "work area back after quit" ([U]::Work() -eq $work0)
-Shot "07-after-quit"
+Shot "14-after-quit"
 
 # Forced kill: only the guardian can put things right
 $p = Start-Process $Exe -PassThru; Start-Sleep 5
 Check "taskbar hidden again" (-not [U]::Taskbar())
 Stop-Process -Id $p.Id -Force; Start-Sleep 3
 Check "taskbar back after a crash" ([U]::Taskbar() -eq $tb0)
-Shot "08-after-kill"
+Shot "15-after-kill"
 
 Copy-Item "$env:LOCALAPPDATA/Wapples/wapples.log" $Out -ErrorAction SilentlyContinue
 Copy-Item "$env:APPDATA/Wapples/settings.json" $Out -ErrorAction SilentlyContinue
@@ -121,4 +139,16 @@ $apps | ForEach-Object { try { $_ | Stop-Process -Force } catch {} }
 "---- log"; Get-Content "$Out/wapples.log" -ErrorAction SilentlyContinue
 "$($script:fail) failed"
 Stop-Transcript | Out-Null
+
+# Screenshots also go into the log, so a run can be reviewed without downloading anything.
+$jpg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq "image/jpeg"
+$q = New-Object System.Drawing.Imaging.EncoderParameters 1
+$q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 72L
+foreach ($f in Get-ChildItem "$Out/*.png" | Sort-Object Name) {
+  $i = [System.Drawing.Image]::FromFile($f.FullName); $m = New-Object System.IO.MemoryStream
+  $i.Save($m, $jpg, $q); $i.Dispose()
+  $s = [Convert]::ToBase64String($m.ToArray())
+  "@@IMG $($f.BaseName)"
+  for ($o = 0; $o -lt $s.Length; $o += 6000) { "@@ " + $s.Substring($o, [Math]::Min(6000, $s.Length - $o)) }
+}
 exit $script:fail

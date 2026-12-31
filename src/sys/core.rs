@@ -143,11 +143,15 @@ pub struct EventHooks {
     /// Position changes of the active window's thread only. A global hook would wake us for
     /// every mouse movement on the system.
     follow: Option<(u32, HWINEVENTHOOK)>,
+    /// Focus and selection inside File Explorer, while it is the active window.
+    files: Option<HWINEVENTHOOK>,
     shell: Option<HWINEVENTHOOK>,
 }
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
-    if obj == OBJID_WINDOW.0 && child == 0 && !h.is_invalid() {
+    // Focus and selection are reported for items inside a window; everything else for the window itself.
+    let inner = matches!(event, EVENT_OBJECT_FOCUS | EVENT_OBJECT_SELECTION);
+    if (inner || obj == OBJID_WINDOW.0 && child == 0) && !h.is_invalid() {
         push(CORE.load(std::sync::atomic::Ordering::Relaxed), Ev::WinEvent { event, hwnd: id(h) });
     }
 }
@@ -160,7 +164,7 @@ impl EventHooks {
     pub fn new(core: HWND) -> EventHooks {
         CORE.store(id(core), std::sync::atomic::Ordering::Relaxed);
         let fixed = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)];
-        EventHooks { fixed: fixed.iter().map(|&(a, b)| hook(a, b, 0, 0)).collect(), follow: None, shell: None }
+        EventHooks { fixed: fixed.iter().map(|&(a, b)| hook(a, b, 0, 0)).collect(), follow: None, files: None, shell: None }
     }
 
     pub fn follow(&mut self, h: HWND) {
@@ -171,11 +175,14 @@ impl EventHooks {
         self.unfollow();
         if tid != 0 {
             self.follow = Some((tid, hook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, 0, tid)));
+            if crate::sys::explorer::is_explorer(h) {
+                self.files = Some(hook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION, 0, tid));
+            }
         }
     }
 
     fn unfollow(&mut self) {
-        if let Some((_, k)) = self.follow.take() {
+        for k in self.follow.take().map(|f| f.1).into_iter().chain(self.files.take()) {
             unsafe {
                 let _ = UnhookWinEvent(k);
             }

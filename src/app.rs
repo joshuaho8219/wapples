@@ -3,7 +3,7 @@
 use crate::ctx::*;
 use crate::event::{self, Ev, Tick, Timers};
 use crate::geom::*;
-use crate::gfx::Gpu;
+use crate::gfx::{image, wallpaper, Gpu};
 use crate::settings::*;
 use crate::sys::core::EventHooks;
 use crate::sys::tray::TrayHost;
@@ -11,10 +11,18 @@ use crate::sys::win::*;
 use crate::sys::work::{Job, Reply, Workers};
 use crate::sys::*;
 use crate::ui::bar::Bar;
+use crate::ui::beads::Beads;
 use crate::ui::calendar::Calendar;
 use crate::ui::control::Control;
 use crate::ui::dock::Dock;
+use crate::ui::library::Library;
 use crate::ui::menu::Menu;
+use crate::ui::overview::Overview;
+use crate::ui::peek::Peek;
+use crate::ui::prefs::Prefs;
+use crate::ui::previews::Previews;
+use crate::ui::search::Search;
+use crate::ui::window::{Kind, Window};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -32,6 +40,9 @@ pub mod ipc {
     pub const CONTROL: u32 = 6;
 }
 
+const KEY_BASE: i32 = 100;
+const KEY_SPACE: i32 = 120;
+
 pub struct App {
     cx: Ctx,
     dock: Dock,
@@ -39,6 +50,19 @@ pub struct App {
     menu: Menu,
     control: Option<Control>,
     calendar: Option<Calendar>,
+    search: Option<Search>,
+    library: Option<Library>,
+    overview: Option<Overview>,
+    previews: Option<Previews>,
+    peek: Option<Peek>,
+    /// File being loaded for Peek, and the request number expected back.
+    peeking: Option<(String, u32)>,
+    prefs: Option<Prefs>,
+    beads: Beads,
+    corners: Vec<(Window, CornerAction)>,
+    /// Settings as last applied, to work out what an edit actually changed.
+    applied: Settings,
+    space_key: bool,
     hooks: EventHooks,
     quit: bool,
     /// "TaskbarCreated" broadcasts to ignore because we sent them.
@@ -82,7 +106,7 @@ impl App {
         cx.status.volume = cx.status.audio.as_ref().and_then(|a| a.get());
         cx.status.network = status::network();
         status::watch_network(cx.work.tx.clone(), id(core));
-        let mut app = App { cx, dock: Dock::default(), bars: vec![], menu: Menu::default(), control: None, calendar: None, hooks: EventHooks::new(core), quit: false, own_announce: -10.0, locked: false, closed_by_click: -1.0, settings_file: settings_path() };
+        let mut app = App { cx, dock: Dock::default(), bars: vec![], menu: Menu::default(), control: None, calendar: None, search: None, library: None, overview: None, previews: None, peek: None, peeking: None, prefs: None, beads: Beads::default(), corners: vec![], applied: Settings::default(), space_key: false, hooks: EventHooks::new(core), quit: false, own_announce: -10.0, locked: false, closed_by_click: -1.0, settings_file: settings_path() };
         app.read_theme();
         app.take_over();
         app.start_tray();
@@ -91,8 +115,22 @@ impl App {
             app.cx.work.send(Job::ImportPins);
         }
         app.cx.work.send(Job::TrashInfo);
+        app.applied = app.cx.cfg.clone();
         app.setup_all();
+        app.setup_corners();
+        app.register_keys();
+        app.beads.sync(&mut app.cx);
         app.cx.after(Tick::IndexApps, 1.5);
+        app.cx.after(Tick::Trim, 6.0);
+        if !app.cx.cfg.wallpaper.theme.is_empty() {
+            let t = app.cx.cfg.wallpaper.theme.clone();
+            app.use_wallpaper(&t);
+        }
+        if !app.cx.cfg.welcomed {
+            app.cx.cfg.welcomed = true;
+            app.cx.save_soon();
+            app.cx.cmd(Cmd::Settings("Welcome"));
+        }
         Ok(app)
     }
 
@@ -135,6 +173,14 @@ impl App {
 
     fn shutdown(&mut self) {
         self.close_panels();
+        self.search = None;
+        self.library = None;
+        self.overview = None;
+        self.prefs = None;
+        self.corners.clear();
+        self.unregister_keys();
+        self.beads.clear();
+        self.restore_wallpaper();
         self.bars.clear();
         self.dock.close(&mut self.cx);
         self.cx.tray = None;
@@ -211,6 +257,190 @@ impl App {
         self.menu.close(&mut self.cx);
         self.control = None;
         self.calendar = None;
+        self.previews = None;
+        self.peek = None;
+        self.peeking = None;
+    }
+
+    // ---- Shortcuts and hot corners ----
+
+    fn register_keys(&mut self) {
+        self.unregister_keys();
+        let s = &self.cx.cfg.shortcuts;
+        for (i, k) in [s.search, s.overview, s.library, s.control_center, s.next_window].into_iter().enumerate() {
+            if !k.is_off() {
+                let r = unsafe { RegisterHotKey(Some(self.cx.core), KEY_BASE + i as i32, HOT_KEY_MODIFIERS(k.mods) | MOD_NOREPEAT, k.key) };
+                if r.is_err() {
+                    crate::log!("shortcut {} is taken by another program", k.label());
+                }
+            }
+        }
+    }
+
+    fn unregister_keys(&mut self) {
+        for i in 0..5 {
+            unsafe {
+                let _ = UnregisterHotKey(Some(self.cx.core), KEY_BASE + i);
+            }
+        }
+        self.claim_space(false);
+    }
+
+    /// Space previews a file, but only while Explorer's file list has the keyboard.
+    fn claim_space(&mut self, on: bool) {
+        if on != self.space_key {
+            unsafe {
+                if on {
+                    if RegisterHotKey(Some(self.cx.core), KEY_SPACE, MOD_NOREPEAT, VK_SPACE.0 as u32).is_err() {
+                        return;
+                    }
+                } else {
+                    let _ = UnregisterHotKey(Some(self.cx.core), KEY_SPACE);
+                }
+            }
+            self.space_key = on;
+        }
+    }
+
+    fn check_space(&mut self) {
+        let on = self.cx.cfg.peek && explorer::files_have_focus(unsafe { GetForegroundWindow() });
+        self.claim_space(on);
+    }
+
+    fn setup_corners(&mut self) {
+        self.corners.clear();
+        let m = self.cx.primary();
+        for (i, a) in self.cx.cfg.corners.into_iter().enumerate() {
+            if a == CornerAction::None {
+                continue;
+            }
+            let n = 3;
+            let x = if i % 2 == 0 { m.rect.l } else { m.rect.r - n };
+            let y = if i < 2 { m.rect.t } else { m.rect.b - n };
+            if let Ok(mut w) = Window::new(&self.cx.gpu, Kind::Sensor, "Corner", irect(x, y, x + n, y + n), 1.0) {
+                w.show();
+                w.raise();
+                self.corners.push((w, a));
+            }
+        }
+    }
+
+    fn corner_action(&mut self, a: CornerAction) {
+        let anchor = self.bars.first().map_or(IRect::default(), Bar::anchor_control);
+        match a {
+            CornerAction::None => {}
+            CornerAction::Overview => self.cx.cmd(Cmd::Overview),
+            CornerAction::Library => self.cx.cmd(Cmd::Library),
+            CornerAction::Search => self.cx.cmd(Cmd::Search),
+            CornerAction::ControlCenter => self.cx.cmd(Cmd::Control(anchor)),
+            CornerAction::ShowDesktop => self.cx.cmd(Cmd::ShowDesktop),
+            CornerAction::Lock => self.cx.cmd(Cmd::Lock),
+            CornerAction::DisplaySleep => self.cx.cmd(Cmd::DisplaySleep),
+        }
+    }
+
+    // ---- Wallpaper ----
+
+    /// Render a built-in wallpaper for the main display and set it, remembering the user's own.
+    fn use_wallpaper(&mut self, id: &str) {
+        let Some(t) = wallpaper::theme(id) else { return };
+        let dir = cache_dir().join("wallpapers");
+        let current = wall::current_wallpaper();
+        if !current.is_empty() && !std::path::Path::new(&current).starts_with(&dir) {
+            self.cx.cfg.wallpaper.previous = Some(current);
+        }
+        self.cx.cfg.wallpaper.theme = id.to_string();
+        self.cx.save_soon();
+        let m = self.cx.primary();
+        let (w, h) = (m.rect.w() as u32, m.rect.h() as u32);
+        let path = dir.join(format!("{id}-{}-{w}x{h}.png", if self.cx.dark { "dark" } else { "light" }));
+        let px = if path.exists() { None } else { wallpaper::render(&self.cx.gpu, t, self.cx.dark, w, h).and_then(|x| x.read(&self.cx.gpu)).ok() };
+        std::thread::spawn(move || {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            if let Some(px) = px {
+                let _ = std::fs::create_dir_all(&dir);
+                // Write beside it first, so a half-written picture is never mistaken for a finished one.
+                let tmp = path.with_extension("part");
+                let ok = image::wic_factory().and_then(|wic| image::save_png(&wic, &tmp, w, h, &px));
+                if ok.is_err() || std::fs::rename(&tmp, &path).is_err() {
+                    crate::log!("could not write wallpaper: {ok:?}");
+                    return;
+                }
+            }
+            wall::set_wallpaper(&path);
+        });
+    }
+
+    /// Put the user's own wallpaper back, unless they have since picked another themselves.
+    fn restore_wallpaper(&mut self) {
+        let ours = std::path::Path::new(&wall::current_wallpaper()).starts_with(cache_dir().join("wallpapers"));
+        if let Some(p) = self.cx.cfg.wallpaper.previous.clone().filter(|_| ours) {
+            wall::set_wallpaper(std::path::Path::new(&p));
+        }
+    }
+
+    // ---- Peek ----
+
+    fn start_peek(&mut self) {
+        let fg = unsafe { GetForegroundWindow() };
+        let Some(path) = explorer::selected(fg) else { return };
+        if self.peek.as_ref().is_some_and(|p| p.path == path) || self.peeking.as_ref().is_some_and(|p| p.0 == path) {
+            return;
+        }
+        let gen = self.peeking.as_ref().map_or(1, |p| p.1 + 1);
+        let (w, h) = Peek::limit(&self.cx);
+        self.peeking = Some((path.clone(), gen));
+        self.cx.work.send(Job::Preview { gen, path, w, h });
+    }
+
+    // ---- Applying settings ----
+
+    /// Compare with what is in effect and rebuild only what an edit touched.
+    fn apply_settings(&mut self) {
+        let (new, old) = (self.cx.cfg.clone(), std::mem::replace(&mut self.applied, self.cx.cfg.clone()));
+        if new == old {
+            return;
+        }
+        self.cx.save_soon();
+        self.cx.gpu.set_font(new.font);
+        let was_dark = self.cx.dark;
+        let theme = self.read_theme();
+        if new.dock.icons != old.dock.icons || self.cx.dark != was_dark {
+            self.cx.apps.drop_icons();
+        }
+        if new.hide_taskbar != old.hide_taskbar {
+            if new.hide_taskbar {
+                self.take_over();
+            } else {
+                self.hand_back();
+            }
+        }
+        self.start_tray();
+        if new.bar != old.bar || new.font != old.font {
+            self.setup_bars();
+        }
+        if new.dock != old.dock {
+            self.dock.setup(&mut self.cx);
+        }
+        if theme || new.glass != old.glass || new.font != old.font || new.accent != old.accent {
+            self.theme_changed();
+        }
+        if new.shortcuts != old.shortcuts {
+            self.register_keys();
+        }
+        if new.corners != old.corners {
+            self.setup_corners();
+        }
+        if new.windows != old.windows {
+            self.beads.sync(&mut self.cx);
+        }
+        self.check_space();
+        self.applied = self.cx.cfg.clone();
+        if let Some(p) = &mut self.prefs {
+            p.refresh(&self.cx);
+        }
     }
 
     /// Any click on the dock or bar dismisses what is open, as it would anywhere else.
@@ -235,14 +465,20 @@ impl App {
         let fg = unsafe { id(GetForegroundWindow()) };
         let active = desk.set_active(fg);
         if active {
-            self.hooks.follow(hw(self.cx.desk.active));
+            // On the desktop there is no active window, but its icons can still be peeked at.
+            self.hooks.follow(hw(if self.cx.desk.active != 0 { self.cx.desk.active } else { fg }));
         }
         if changed || active {
             self.dock.sync(&mut self.cx);
             self.dock.redraw();
             self.relayout_bars();
+            self.beads.sync(&mut self.cx);
         }
         self.check_fullscreen();
+        self.check_space();
+        if self.peek.is_some() && !explorer::is_explorer(unsafe { GetForegroundWindow() }) {
+            self.peek = None;
+        }
     }
 
     /// Step aside while a game, video or presentation covers the whole screen.
@@ -265,6 +501,12 @@ impl App {
                 Reply::Apps(v) => {
                     cx.apps.set_installed(v);
                     self.dock.sync(cx);
+                    if let Some(l) = &mut self.library {
+                        l.filter(cx);
+                    }
+                    if let Some(x) = &mut self.search {
+                        x.rank(cx);
+                    }
                     self.relayout_bars();
                 }
                 Reply::Pins(mut v) => {
@@ -281,6 +523,15 @@ impl App {
                     let gpu = cx.gpu.clone();
                     cx.apps.loaded(&gpu, &key, &tiles);
                     self.dock.redraw();
+                    if let Some(x) = &mut self.search {
+                        x.redraw();
+                    }
+                    if let Some(x) = &mut self.library {
+                        x.redraw();
+                    }
+                    if let Some(x) = &mut self.overview {
+                        x.redraw();
+                    }
                 }
                 Reply::Name { key, name } => {
                     cx.apps.set_name(&key, name);
@@ -328,7 +579,19 @@ impl App {
                     cx.status.network = status::network();
                     self.status_changed();
                 }
-                Reply::Preview { .. } | Reply::Files { .. } | Reply::LiveFrame => {}
+                Reply::Files { gen, hits } => {
+                    if let Some(x) = &mut self.search {
+                        x.got_files(cx, gen, hits);
+                    }
+                }
+                Reply::Preview { gen, content } => {
+                    if self.peeking.as_ref().is_some_and(|p| p.1 == gen) {
+                        let path = self.peeking.as_ref().unwrap().0.clone();
+                        let first = self.peek.take().is_none();
+                        self.peek = Peek::new(cx, path, content, first);
+                    }
+                }
+                Reply::LiveFrame => {}
             }
         }
     }
@@ -350,8 +613,35 @@ impl App {
                 if self.control.as_mut().unwrap().event(&mut self.cx, &ev) {
                     self.control = None;
                 }
-            } else if self.calendar.as_ref().is_some_and(|c| c.owns(h)) && self.calendar.as_mut().unwrap().event(&mut self.cx, &ev) {
-                self.calendar = None;
+            } else if self.calendar.as_ref().is_some_and(|c| c.owns(h)) {
+                if self.calendar.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.calendar = None;
+                }
+            } else if self.previews.as_ref().is_some_and(|c| c.owns(h)) {
+                if self.previews.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.previews = None;
+                }
+            } else if self.peek.as_ref().is_some_and(|c| c.owns(h)) {
+                if self.peek.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.peek = None;
+                    self.peeking = None;
+                }
+            } else if let Some(s) = self.search.as_mut().filter(|s| s.owns(h)) {
+                s.event(&mut self.cx, &ev);
+            } else if let Some(l) = self.library.as_mut().filter(|l| l.owns(h)) {
+                // Opening a context menu over the Library is not leaving it.
+                if !(matches!(ev, Ev::Active(false)) && self.menu.is_open()) {
+                    l.event(&mut self.cx, &ev);
+                }
+            } else if let Some(o) = self.overview.as_mut().filter(|o| o.owns(h)) {
+                o.event(&mut self.cx, h, &ev);
+            } else if self.prefs.as_ref().is_some_and(|p| p.owns(h)) {
+                if self.prefs.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.prefs = None;
+                    self.cx.after(Tick::Trim, 1.0);
+                }
+            } else if matches!(ev, Ev::Move(..)) && self.corners.iter().any(|c| c.0.id() == h) && !self.cx.timers.pending(Tick::HotCorner) {
+                self.cx.after(Tick::HotCorner, 0.14);
             }
             return;
         }
@@ -369,6 +659,23 @@ impl App {
                 }
             }
             Ev::WinEvent { event, hwnd } => self.win_event(event, hwnd),
+            Ev::Hotkey(KEY_SPACE) => {
+                if self.peek.take().is_some() {
+                    self.peeking = None;
+                } else {
+                    self.start_peek();
+                }
+            }
+            Ev::Hotkey(i) => {
+                let control = self.bars.first().map(Bar::anchor_control);
+                match i - KEY_BASE {
+                    0 => self.cx.cmd(Cmd::Search),
+                    1 => self.cx.cmd(Cmd::Overview),
+                    2 => self.cx.cmd(Cmd::Library),
+                    3 => self.cx.cmds.extend(control.map(Cmd::Control)),
+                    _ => self.cx.cmd(Cmd::NextWindow),
+                }
+            }
             Ev::AppBar { which, code, on } => {
                 const POSCHANGED: u32 = 1;
                 const FULLSCREEN: u32 = 2;
@@ -408,7 +715,15 @@ impl App {
                 self.cx.after(Tick::Clock, 0.0);
             }
             Ev::SessionLock(on) => self.locked = on,
-            Ev::OutsideClick(..) => self.close_panels(),
+            Ev::OutsideClick(..) => {
+                // Clicking another file in Explorer moves the preview along instead of closing it.
+                let fg = unsafe { GetForegroundWindow() };
+                if self.peek.is_some() && !self.menu.is_open() && explorer::is_explorer(fg) {
+                    self.cx.after(Tick::Peek, 0.12);
+                } else {
+                    self.close_panels();
+                }
+            }
             Ev::GrabbedKey(vk) => {
                 if self.menu.is_open() {
                     self.menu.key(&mut self.cx, vk);
@@ -447,7 +762,14 @@ impl App {
             EVENT_SYSTEM_FOREGROUND => {
                 self.cx.after(Tick::WindowsChanged, 0.0);
             }
+            EVENT_OBJECT_FOCUS | EVENT_OBJECT_SELECTION => {
+                self.check_space();
+                if self.peek.is_some() {
+                    self.cx.after(Tick::Peek, 0.08);
+                }
+            }
             EVENT_OBJECT_LOCATIONCHANGE if hwnd == self.cx.desk.active => {
+                self.beads.follow(&self.cx, hwnd);
                 if !self.cx.timers.pending(Tick::Overlap) {
                     self.cx.after(Tick::Overlap, 0.15);
                 }
@@ -465,6 +787,9 @@ impl App {
         let wallpaper = what == format!("#{}", SPI_SETDESKWALLPAPER.0) || what.eq_ignore_ascii_case("Policy") || what.contains("Wallpaper");
         if matches!(what, "ImmersiveColorSet" | "Accent" | "WindowsThemeElement") && self.read_theme() {
             self.theme_changed();
+            // Built-in wallpapers have a version for each mode.
+            let t = self.cx.cfg.wallpaper.theme.clone();
+            self.use_wallpaper(&t);
         }
         if what == "intl" {
             self.relayout_bars();
@@ -479,6 +804,10 @@ impl App {
         for b in &mut self.bars {
             b.theme_changed();
         }
+        if let Some(p) = &mut self.prefs {
+            p.theme_changed();
+        }
+        self.beads.sync(&mut self.cx);
         self.status_changed();
     }
 
@@ -515,11 +844,44 @@ impl App {
             Tick::DockLabel => self.dock.timer_menu(cx),
             Tick::DockHide => self.dock.timer_hide(cx),
             Tick::PreviewOpen => self.dock.timer_preview(cx),
+            Tick::PreviewClose => self.previews = None,
+            Tick::Peek => {
+                if self.peek.is_some() {
+                    self.start_peek();
+                }
+            }
+            Tick::Apply => self.apply_settings(),
+            Tick::CaretBlink => {
+                if let Some(x) = &mut self.search {
+                    x.blink(cx);
+                } else if let Some(x) = &mut self.library {
+                    x.blink(cx);
+                }
+            }
+            Tick::SearchFiles => {
+                if let Some(x) = &self.search {
+                    x.ask_files(cx);
+                }
+            }
+            Tick::HotCorner => {
+                let (x, y) = cursor();
+                if let Some(a) = self.corners.iter().find(|c| c.0.rect.contains(x, y)).map(|c| c.1) {
+                    self.corner_action(a);
+                }
+            }
+            Tick::Trim => {
+                if self.idle() {
+                    self.cx.gpu.trim();
+                }
+            }
             Tick::SubmenuOpen => self.menu.timer(cx),
             Tick::SaveSettings => self.save(),
             Tick::IndexApps => cx.work.send(Job::IndexApps),
             Tick::Backdrop => cx.reload_backdrops(),
-            Tick::Overlap => self.check_fullscreen(),
+            Tick::Overlap => {
+                self.check_fullscreen();
+                self.beads.sync(&mut self.cx);
+            }
             Tick::TaskbarRecheck => {
                 if cx.cfg.hide_taskbar {
                     taskbar::hide();
@@ -534,7 +896,10 @@ impl App {
                 cx.monitors = monitors();
                 if !cx.monitors.is_empty() {
                     self.setup_all();
+                    self.setup_corners();
                     self.cx.reload_backdrops();
+                    let t = self.cx.cfg.wallpaper.theme.clone();
+                    self.use_wallpaper(&t);
                 }
             }
             _ => {}
@@ -684,7 +1049,80 @@ impl App {
             Cmd::Menu(rq) => {
                 self.control = None;
                 self.calendar = None;
+                self.previews = None;
                 self.menu.open(cx, rq);
+            }
+            Cmd::Search => {
+                let open = self.search.is_some();
+                self.close_panels();
+                self.library = None;
+                self.search = if open { None } else { Search::new(&mut self.cx) };
+            }
+            Cmd::Library => {
+                let open = self.library.is_some();
+                self.close_panels();
+                self.search = None;
+                if open {
+                    self.close_library();
+                } else {
+                    self.library = Library::new(&mut self.cx);
+                }
+            }
+            Cmd::Overview => {
+                self.close_panels();
+                self.search = None;
+                self.library = None;
+                if self.overview.is_none() {
+                    self.overview = Overview::new(&mut self.cx);
+                    // The dock and menu bar stay usable on top of it.
+                    self.dock.raise();
+                    self.bars.iter().for_each(|b| b.window().raise());
+                }
+            }
+            Cmd::Previews(k, a) => {
+                if self.previews.as_ref().is_none_or(|p| p.key != k) && !self.menu.is_open() {
+                    self.dock.hide_label();
+                    self.previews = None;
+                    self.previews = Previews::new(cx, &k, a);
+                }
+            }
+            Cmd::ClosePreviews => self.previews = None,
+            Cmd::Settings(page) => {
+                self.close_panels();
+                match &mut self.prefs {
+                    Some(p) => {
+                        p.goto(&self.cx, page);
+                        p.front();
+                    }
+                    None => self.prefs = Prefs::new(&mut self.cx, page),
+                }
+            }
+            Cmd::About => cx.cmd(Cmd::Settings("General")),
+            Cmd::CloseSettings => self.prefs = None,
+            Cmd::Edit(f, i) => {
+                f(&mut cx.cfg, i);
+                cx.cmd(Cmd::Apply);
+            }
+            Cmd::ResetSettings => {
+                let keep = std::mem::take(&mut cx.cfg);
+                cx.cfg.welcomed = true;
+                cx.cfg.dock.pins = keep.dock.pins;
+                cx.cfg.restore = keep.restore;
+                cx.cfg.wallpaper = keep.wallpaper;
+                cx.cmd(Cmd::Apply);
+            }
+            Cmd::SetWallpaper(id) => {
+                if id.is_empty() {
+                    self.restore_wallpaper();
+                    self.cx.cfg.wallpaper = Default::default();
+                    self.cx.save_soon();
+                } else {
+                    self.use_wallpaper(&id);
+                }
+                self.applied = self.cx.cfg.clone();
+                if let Some(p) = &mut self.prefs {
+                    p.refresh(&self.cx);
+                }
             }
             Cmd::CloseMenu => self.menu.close(cx),
             Cmd::Control(a) => {
@@ -741,16 +1179,16 @@ impl App {
                     self.take_over();
                 }
                 self.start_tray();
+                self.applied = self.cx.cfg.clone();
                 self.save();
             }
+            // Sliders send many of these; one pass every few frames is plenty.
             Cmd::Apply => {
-                self.read_theme();
-                self.cx.gpu.set_font(self.cx.cfg.font);
-                self.setup_all();
-                self.cx.save_soon();
+                if !cx.timers.pending(Tick::Apply) {
+                    cx.after(Tick::Apply, 0.045);
+                }
             }
             Cmd::Quit => self.quit = true,
-            _ => {}
         }
     }
 
@@ -770,7 +1208,50 @@ impl App {
         if let Some(c) = &mut self.calendar {
             busy |= c.frame(cx, dt);
         }
+        if let Some(c) = &mut self.previews {
+            busy |= c.frame(cx, dt);
+        }
+        if let Some(c) = &mut self.peek {
+            busy |= c.frame(cx, dt);
+        }
+        if let Some(c) = &mut self.search {
+            busy |= c.frame(cx, dt);
+            if c.closing {
+                self.search = None;
+                cx.timers.cancel(Tick::CaretBlink);
+                cx.after(Tick::Trim, 1.0);
+            }
+        }
+        if let Some(c) = &mut self.overview {
+            busy |= c.frame(cx, dt);
+            if c.finished() {
+                self.overview = None;
+                cx.after(Tick::Trim, 1.0);
+            }
+        }
+        if let Some(p) = &mut self.prefs {
+            p.frame(cx);
+        }
+        if let Some(c) = &mut self.library {
+            busy |= c.frame(cx, dt);
+            if c.closing {
+                self.close_library();
+            }
+        }
         busy
+    }
+
+    fn close_library(&mut self) {
+        if let Some(l) = self.library.take() {
+            // Hundreds of icons are only worth holding while they are on show.
+            self.cx.apps.evict(l.icon_px());
+            self.cx.timers.cancel(Tick::CaretBlink);
+            self.cx.after(Tick::Trim, 1.0);
+        }
+    }
+
+    fn idle(&self) -> bool {
+        self.search.is_none() && self.library.is_none() && self.overview.is_none() && self.prefs.is_none() && !self.menu.is_open()
     }
 
     pub fn run(mut self) {

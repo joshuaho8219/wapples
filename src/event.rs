@@ -28,6 +28,8 @@ pub enum Ev {
     Char(char),
     Active(bool),
     Dpi(u32),
+    /// The window was dragged to a new screen position.
+    Moved(i32, i32),
     Close,
     Paint,
     /// Files dragged from another program.
@@ -104,6 +106,8 @@ pub enum Tick {
     HotCorner,
     TrayIcons,
     BarTip,
+    Apply,
+    Peek,
 }
 
 #[derive(Default)]

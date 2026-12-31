@@ -2,10 +2,12 @@
 
 pub mod appbar;
 pub mod apps;
+pub mod autostart;
 pub mod clock;
 pub mod core;
 pub mod desk;
 pub mod drop;
+pub mod explorer;
 pub mod menus;
 pub mod power;
 pub mod preview;

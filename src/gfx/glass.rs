@@ -136,7 +136,7 @@ impl Pipeline {
             props: [[0.0; 4]; MAX_SHAPES],
         };
         if let Some(p) = plate {
-            cb.uv_map = [(origin.0 - p.region.l) as f32, (origin.1 - p.region.t) as f32, 1.0 / p.sharp.w as f32, 1.0 / p.sharp.h as f32];
+            cb.uv_map = [(origin.0 - p.region.l) as f32, (origin.1 - p.region.t) as f32, 1.0 / p.region.w() as f32, 1.0 / p.region.h() as f32];
         }
         for (i, s) in shapes.iter().enumerate() {
             let r = s.rect;
@@ -227,7 +227,11 @@ pub struct Plate {
 impl Plate {
     /// `blur` is the approximate blur radius in pixels.
     pub fn new(gpu: &Gpu, region: IRect, blur: f32) -> Result<Plate> {
-        let (w, h) = (region.w().max(1) as u32, region.h().max(1) as u32);
+        Plate::scaled(gpu, region, region.w().max(1) as u32, region.h().max(1) as u32, blur)
+    }
+
+    /// A plate holding a `w` x `h` image stretched over `region`. `blur` is in image pixels.
+    pub fn scaled(gpu: &Gpu, region: IRect, w: u32, h: u32, blur: f32) -> Result<Plate> {
         let levels = ((blur / 3.0).max(2.0).log2().round() as u32).clamp(1, 5);
         let sharp = Tex::new(&gpu.d3d, w, h)?;
         let at = |l: u32| Tex::new(&gpu.d3d, (w >> l).max(2), (h >> l).max(2));

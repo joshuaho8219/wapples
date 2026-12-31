@@ -219,6 +219,13 @@ impl Dock {
         }
     }
 
+    pub fn raise(&self) {
+        if let (Some(w), Some(s)) = (&self.win, &self.sensor) {
+            w.raise();
+            s.place_under(w.hwnd);
+        }
+    }
+
     fn show(&mut self) {
         if let (Some(w), Some(s)) = (&mut self.win, &mut self.sensor) {
             s.show();
