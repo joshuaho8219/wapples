@@ -74,11 +74,15 @@ public static class Desktop {
 Set-ItemProperty "HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon" AutoRestartShell 0
 function Start-Shell {
   Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
-  foreach ($try in 1..5) {
+  foreach ($try in 1..6) {
     # The last resort is an ordinary shell, so the rest can still be tested.
-    $id = if ($try -lt 5) { [User]::Start("$env:SystemRoot\explorer.exe") } else { (Start-Process explorer.exe -PassThru).Id }
-    foreach ($i in 1..12) { Start-Sleep 1; if ([U]::Tray() -ne [IntPtr]::Zero) { "shell up on try $try after $i s, rights $([User]::Level((Get-Process explorer)[0].Id))"; Start-Sleep 4; return } }
-    "try ${try}: no shell; explorer processes: $((Get-Process explorer -ErrorAction SilentlyContinue).Id -join ', ') (started $id)"
+    $id = if ($try -lt 6) { [User]::Start("$env:SystemRoot\explorer.exe") } else { (Start-Process explorer.exe -PassThru).Id }
+    $e = Get-Process -Id $id -ErrorAction SilentlyContinue
+    foreach ($i in 1..12) { Start-Sleep 1; if ([U]::Tray() -ne [IntPtr]::Zero) { break } }
+    # The first one started this way tends to come up and leave again.
+    Start-Sleep 6
+    if ([U]::Tray() -ne [IntPtr]::Zero) { "shell up on try $try, rights $([User]::Level((Get-Process explorer)[0].Id))"; return }
+    "try ${try}: the shell did not stay; exited $($e.HasExited) with $($e.ExitCode)"
   }
 }
 Start-Shell
@@ -202,7 +206,7 @@ Check "dock: programs' progress arrives" ($null -ne (Get-Content $Log | Select-S
 Check "dock: programs' badges arrive" ($null -ne (Get-Content $Log | Select-String "taskbar button: 79 \w+ [1-9a-f]"))
 Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force
 $l = Last-Log "dock slots:"; "$l"
-Click (Slot "Windows PowerShell") ($H - 40) -Right; Start-Sleep 1.2; Shot "32-jump-list"; "$(Last-Log 'jump list of')"
+Click (Slot "Windows PowerShell 5.1") ($H - 40) -Right; Start-Sleep 1.2; Shot "32-jump-list"; "$(Last-Log 'jump list of')"
 Check "dock: jump lists are read" ("$(Last-Log 'jump list of')" -match "Recent Projects: Shared Notes; Tasks: Show Character Map")
 # Down past the window and the project to the task
 foreach ($i in 1..3) { Key 0x28; Start-Sleep -Milliseconds 80 }; Key 0x0D; Start-Sleep 3

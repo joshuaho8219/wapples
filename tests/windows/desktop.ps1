@@ -17,6 +17,8 @@ Shot "00-before"
 
 # The first-run welcome is covered by its own screenshot; the rest of the tour starts from a set-up desktop.
 $env:WAPPLES_LIVE_PNG = "$Out/15c-live-dock.png"
+# Animation is off by default without a graphics card, but it is part of what this tests.
+$env:WAPPLES_MOTION = "1"
 $p = Start-Process $Exe -PassThru
 Start-Sleep 7
 Check "still running after start" (-not $p.HasExited)

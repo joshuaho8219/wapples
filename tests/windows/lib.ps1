@@ -52,12 +52,13 @@ public static class U {
     return IntPtr.Zero;
   }
   public static bool Taskbar() { IntPtr h = Tray(); return h != IntPtr.Zero && IsWindowVisible(h); }
-  // One of Wapples' own surfaces, by name.
-  public static bool Shown(string name) {
-    IntPtr h = IntPtr.Zero;
-    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", name)) != IntPtr.Zero) if (IsWindowVisible(h)) return true;
-    return false;
+  // How many of Wapples' own surfaces with this name are on screen.
+  public static int Surfaces(string name) {
+    int n = 0; IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", name)) != IntPtr.Zero) if (IsWindowVisible(h)) n++;
+    return n;
   }
+  public static bool Shown(string name) { return Surfaces(name) > 0; }
   public static string Work() { RECT r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r.L + "," + r.T + "," + r.R + "," + r.B; }
   public static string Wallpaper() { var s = new StringBuilder(600); SpiText(0x73, 600, s, 0); return s.ToString(); }
 }

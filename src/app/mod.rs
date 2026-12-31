@@ -263,7 +263,9 @@ impl App {
             Appearance::Dark => true,
         };
         let accent = c.cfg.accent.or_else(status::system_accent).map_or(hex(0x3b82f6), hex);
-        let calm = c.cfg.glass.reduce_motion || status::wants_less_motion();
+        // Without a graphics card, each frame of an animation is work for the processor.
+        let slow = c.gpu.software && std::env::var_os("WAPPLES_MOTION").is_none();
+        let calm = c.cfg.glass.reduce_motion || status::wants_less_motion() || slow;
         let changed = (dark, accent, calm) != (c.dark, c.accent, c.calm);
         if dark != c.dark {
             c.apps.drop_icons();

@@ -62,6 +62,8 @@ impl Gpu {
             let _ = dxgi.SetMaximumFrameLatency(1);
             let adapter = dxgi.GetAdapter()?;
             let desc = adapter.GetDesc()?;
+            // "Microsoft Basic Render Driver" is offered as hardware, but it runs on the processor too.
+            let software = software || (desc.VendorId, desc.DeviceId) == (0x1414, 0x8c);
             let name_len = desc.Description.iter().position(|c| *c == 0).unwrap_or(desc.Description.len());
             let factory: IDXGIFactory2 = adapter.GetParent()?;
 

@@ -20,6 +20,8 @@ pub const TAG: u32 = 100;
 const TEXT: Style = Style::new(13.0).medium().center();
 const BOLD: Style = Style::new(13.0).semi().center();
 const CLOCK: Style = Style::new(13.0).medium().center().tabular();
+/// Width of the item that holds menus there was no room for.
+const MORE: f32 = 26.0;
 /// Tray icons beyond this many fold behind a chevron.
 const TRAY_SHOWN: usize = 5;
 
@@ -34,6 +36,7 @@ enum What {
     Go,
     Window,
     Help,
+    More,
     TrayMore,
     Tray(usize),
     Keyboard,
@@ -61,6 +64,8 @@ pub struct Bar {
     /// Text colours for the left and right halves, which may sit over different parts of the wallpaper.
     ink: (Color, Color),
     cells: Vec<Cell>,
+    /// Menus that did not fit, and are listed under one at the end instead.
+    folded: Vec<(What, String)>,
     hover: Option<usize>,
     lit: Option<What>,
     tray_open: bool,
@@ -88,6 +93,7 @@ impl Bar {
             stamp: u32::MAX,
             ink: (Color::WHITE, Color::WHITE),
             cells: vec![],
+            folded: vec![],
             hover: None,
             lit: None,
             tray_open: false,
@@ -156,7 +162,7 @@ impl Bar {
         let mut cells = vec![];
         let mut x = 6.0;
         let mut put = |x: &mut f32, what: What, text: String, st: Style, pad: f32, fixed: f32| {
-            let tw = if fixed > 0.0 { fixed } else { canvas::text_width(&gpu, &text, st).ceil() + pad * 2.0 };
+            let tw = if fixed > 0.0 { fixed } else { canvas::text_width(&gpu, &text, st).ceil().min(240.0) + pad * 2.0 };
             cells.push(Cell { what, rect: rect(*x, 0.0, tw, HEIGHT), text });
             *x += tw;
         };
@@ -194,7 +200,7 @@ impl Bar {
                 put(&mut x, What::Help, "Help".into(), TEXT, 10.0, 0.0);
             }
         }
-        let left_end = x;
+        let mut left_end = x;
 
         // Right side, from the edge inwards.
         let mut right: Vec<(What, String, f32)> = vec![];
@@ -230,11 +236,23 @@ impl Bar {
                 }
             }
         }
+        // On a narrow display the app's menus win over tray icons, but not over the clock and status.
+        let optional = |w: What| matches!(w, What::Tray(_) | What::TrayMore | What::Keyboard);
+        let room = w - 14.0 - right.iter().filter(|r| !optional(r.0)).map(|r| r.2).sum::<f32>();
+        self.folded.clear();
+        if left_end > room {
+            while cells.len() > 2 && cells[cells.len() - 1].rect.right() > room - MORE {
+                let c = cells.pop().unwrap();
+                self.folded.insert(0, (c.what, c.text));
+            }
+            let x = cells[cells.len() - 1].rect.right();
+            cells.push(Cell { what: What::More, rect: rect(x, 0.0, MORE, HEIGHT), text: "»".into() });
+            left_end = x + MORE;
+        }
         let mut x = w - 6.0;
         for (what, text, cw) in right {
             x -= cw;
-            // On a narrow display the app's menus win over tray icons.
-            if x < left_end + 8.0 && matches!(what, What::Tray(_) | What::TrayMore | What::Keyboard) {
+            if x < left_end + 8.0 && optional(what) {
                 break;
             }
             cells.push(Cell { what, rect: rect(x, 0.0, cw, HEIGHT), text });
@@ -357,6 +375,7 @@ impl Bar {
                 | What::Go
                 | What::Window
                 | What::Help
+                | What::More
                 | What::Battery
                 | What::Network
         )
@@ -521,6 +540,15 @@ impl Bar {
                 v
             }
             What::Native(i) => menus::read(hwnd, menus::bar(hwnd), i),
+            What::More => {
+                let sub = |(w, t): &(What, String)| match *w {
+                    What::Native(index) => {
+                        Item { kind: MenuKind::Native { hwnd, menu: menus::bar(hwnd), index }, ..Item::sub(t, vec![Item::separator()]) }
+                    }
+                    w => Item::sub(t, self.menu_for(cx, w)),
+                };
+                self.folded.iter().map(sub).collect()
+            }
             What::File => {
                 let explorer = !any || key.ends_with(r"\explorer.exe");
                 let mut v = if explorer {

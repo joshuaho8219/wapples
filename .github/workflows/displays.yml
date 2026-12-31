@@ -1,0 +1,73 @@
+name: displays
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/displays.yml", "tests/windows/displays.ps1"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cross-${{ hashFiles('Cargo.lock') }}
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mingw-w64
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: cargo build --release --target x86_64-pc-windows-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wapples
+          path: target/x86_64-pc-windows-gnu/release/wapples.exe
+  displays:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - name: Build Microsoft's sample virtual display driver
+        shell: pwsh
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/microsoft/Windows-driver-samples idd
+          git -C idd sparse-checkout set video/IndirectDisplay
+          $msb = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          & $msb idd\video\IndirectDisplay\IddSampleDriver.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+          Get-ChildItem idd\video\IndirectDisplay -Recurse -Include *.dll, *.inf, *.cat, *.cer, *.exe | ForEach-Object FullName
+      - name: Install it
+        shell: pwsh
+        run: |
+          $dir = (Get-ChildItem idd\video\IndirectDisplay -Recurse -Filter IddSampleDriver.inf | Where-Object { Test-Path (Join-Path $_.DirectoryName "*.cat") } | Select-Object -First 1).DirectoryName
+          "package: $dir"; Get-ChildItem $dir
+          $cat = (Get-ChildItem $dir -Filter *.cat | Select-Object -First 1).FullName
+          $cert = (Get-AuthenticodeSignature $cat).SignerCertificate
+          foreach ($st in "Root", "TrustedPublisher") { $s = [Security.Cryptography.X509Certificates.X509Store]::new($st, "LocalMachine"); $s.Open("ReadWrite"); $s.Add($cert); $s.Close() }
+          pnputil /add-driver "$dir\IddSampleDriver.inf" /install
+      - shell: pwsh
+        run: |
+          $app = (Get-ChildItem idd\video\IndirectDisplay -Recurse -Filter IddSampleApp.exe | Select-Object -First 1).FullName
+          "control program: $app"
+          ./tests/windows/displays.ps1 -Exe wapples.exe -Plug $app -Out shots
+  older:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [desktop, features]
+    name: older-${{ matrix.test }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots

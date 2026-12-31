@@ -16,7 +16,7 @@ The layout follows the way a Mac works. The artwork is original: the logo, icons
 
 The program is not code-signed, so Windows SmartScreen will warn you the first time.
 
-If something ever goes wrong, a tiny helper process puts the taskbar back when Wapples ends for any reason. You can also run:
+If something ever goes wrong, a tiny helper process puts the taskbar back when Wapples ends for any reason. This puts back the wallpaper as well:
 
 ```
 wapples --restore
@@ -26,7 +26,7 @@ wapples --restore
 
 | | |
 |---|---|
-| **Dock** | Pinned and running apps with magnification, live window previews, drag to rearrange, drop files on an app to open them. Imports your taskbar pins. |
+| **Dock** | Pinned and running apps with magnification, live window previews, badges and progress bars. Right-click for an app's jump list: its tasks and recent files. Drag to rearrange, drop files on an app to open them. Imports your taskbar pins. |
 | **Menu bar** | The active app's real menus where it has them, useful general ones where it does not. Tray icons, network, volume, battery, clock. |
 | **Search** (`Alt+Space`) | Apps, open windows, files, Windows settings, actions, sums and unit conversions. |
 | **Overview** (`Ctrl+Alt+Up`) | Every open window at once, live. |
@@ -53,7 +53,9 @@ Measured on Windows 11 24H2 (Server 2025, software graphics) by the test in this
 - Only the desktop and window frames change. Buttons, scroll bars and dialogs inside other apps keep their own look, and window corners stay the size Windows makes them.
 - Apps that draw their own window buttons without telling Windows keep theirs. So do apps running as administrator, unless Wapples is too.
 - `Alt+Space` normally opens a window's system menu. Wapples uses it for Search; you can pick another shortcut in Settings.
-- The dock appears on the main display only.
+- The dock appears on the main display only. Every display gets a menu bar.
+- Badges come from apps that put one on their Windows taskbar button. Store apps that badge through Windows' notification service do not show theirs.
+- Choosing a built-in wallpaper switches off Windows Spotlight, if that was picking yours. Quitting brings back its last picture; Spotlight itself has to be turned on again in Windows Settings.
 - While a window is under the dock, the dock is left out of screenshots and recordings, because the glass would otherwise capture itself. Turn off **Refract moving windows** in Settings to avoid that.
 - The interface is English only and has no screen-reader support yet.
 
