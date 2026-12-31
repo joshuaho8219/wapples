@@ -239,6 +239,14 @@ impl Bar {
             }
             cells.push(Cell { what, rect: rect(x, 0.0, cw, HEIGHT), text });
         }
+        if self.tag == TAG && std::env::var_os("WAPPLES_VERBOSE").is_some() {
+            let v: Vec<String> = cells
+                .iter()
+                .filter(|c| !c.text.is_empty())
+                .map(|c| format!("{}={}", c.text, (c.rect.cx() * self.win.scale) as i32))
+                .collect();
+            crate::log!("bar cells: {}", v.join("; "));
+        }
         self.cells = cells;
         self.hover = None;
         self.dirty = true;

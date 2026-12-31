@@ -32,6 +32,11 @@ public static class U {
   public static string LeftBar(IntPtr h, int w, int sh) { ABD d = Abd(h, 0, 0, 0, w, sh); SHAppBarMessage(0, ref d); d = Abd(h, 0, 0, 0, w, sh); SHAppBarMessage(2, ref d); SHAppBarMessage(3, ref d); return d.rc.L + "," + d.rc.T + "," + d.rc.R + "," + d.rc.B; }
   public static void Remove(IntPtr h) { ABD d = Abd(h, 0, 0, 0, 0, 0); SHAppBarMessage(1, ref d); }
   public static string TaskbarPos() { ABD d = Abd(IntPtr.Zero, 9, 0, 0, 0, 0); SHAppBarMessage(5, ref d); return d.edge + ":" + d.rc.L + "," + d.rc.T + "," + d.rc.R + "," + d.rc.B; }
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [StructLayout(LayoutKind.Sequential)] public struct NII { public int cb; public IntPtr hWnd; public uint id; public Guid g; }
+  [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref NII i, out RECT r);
+  public static int[] TrayAt(IntPtr h, uint id) { NII n = new NII(); n.cb = Marshal.SizeOf(typeof(NII)); n.hWnd = h; n.id = id; RECT r; int hr = Shell_NotifyIconGetRect(ref n, out r); return new[] { hr, (r.L + r.R) / 2, (r.T + r.B) / 2 }; }
   public static string Frame(IntPtr h) { RECT r; DwmGetWindowAttribute(h, 9, out r, 16); return r.L + "," + r.T + "," + r.R + "," + r.B; }
   public static bool Taskbar() {
     IntPtr h = IntPtr.Zero;
@@ -108,6 +113,54 @@ $p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 10; $p.Refresh(); $c1 = $
 "idle: $([math]::Round(($c1 - $c0).TotalMilliseconds, 1)) ms CPU in 10 s; private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB; threads $($p.Threads.Count); handles $($p.HandleCount)"
 Check "idle CPU under 0.5% of a core" (($c1 - $c0).TotalMilliseconds -lt 50)
 
+# ---- Does it behave? Outcomes, not pixels.
+function Slot($name) {
+  $l = Get-Content "$env:LOCALAPPDATA/Wapples/wapples.log" | Select-String "dock slots:" | Select-Object -Last 1
+  if ("$l" -match "(?:slots: |; )$([regex]::Escape($name))=(\d+)") { [int]$Matches[1] } else { "slot not found: $name in $l"; 0 }
+}
+$np = $apps[2]; $np.Refresh(); $nh = $np.MainWindowHandle; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
+Click (Slot "Notepad") ($H - 40); Start-Sleep 1
+Check "dock: clicking the active app minimises it" ([U]::IsIconic($nh))
+Move-To 960 500; Start-Sleep 1; Click (Slot "Notepad") ($H - 40); Start-Sleep 1
+Check "dock: clicking again brings it back" ((-not [U]::IsIconic($nh)) -and [U]::GetForegroundWindow() -eq $nh)
+Move-To 960 500; Start-Sleep 1
+
+# The amber bead is a picture; the click must reach the real button under it (centred 115.5 px from the edge)
+$f = [U]::Frame($nh).Split(","); Click ([int]$f[2] - 115) ([int]$f[1] + 15); Start-Sleep 1
+Check "beads: a click reaches the real minimise button" ([U]::IsIconic($nh))
+[U]::ShowWindow($nh, 9) | Out-Null; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
+
+# Window menu > Left Half, by keyboard: open the menu with the mouse, then walk down to it
+$bar = Get-Content "$env:LOCALAPPDATA/Wapples/wapples.log" | Select-String "bar cells:" | Select-Object -Last 1
+if ("$bar" -match "Window=(\d+)") { Click ([int]$Matches[1]) 14; Start-Sleep 1; foreach ($i in 1..5) { Key 0x28; Start-Sleep -Milliseconds 60 }; Key 0x0D; Start-Sleep 1 }
+"after Left Half: $([U]::Frame($nh))"
+Check "menu bar: Window > Left Half" ([U]::Frame($nh) -eq "0,30,$($W / 2),$($H - 81)")
+[U]::MoveWindow($nh, 680, 300, 900, 560, $true) | Out-Null
+
+# A command from the app's own menu, run through ours: Character Map has none, Registry Editor has File > Exit
+$rg = Start-Process regedit.exe "/m" -PassThru; Start-Sleep 2; $rg.Refresh(); [U]::SetForegroundWindow($rg.MainWindowHandle) | Out-Null; Start-Sleep 1
+$bar = Get-Content "$env:LOCALAPPDATA/Wapples/wapples.log" | Select-String "bar cells:" | Select-Object -Last 1
+if ("$bar" -match "File=(\d+)") { Click ([int]$Matches[1]) 14; Start-Sleep 1; Shot "02a-native-menu"; Key 0x26; Start-Sleep -Milliseconds 100; Key 0x0D; Start-Sleep 2 }
+$rg.Refresh(); Check "menu bar: the app's own File > Exit works" $rg.HasExited
+
+# Search launches what it finds
+Get-Process winver -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+& $Exe --search | Out-Null; Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait("character map"); Start-Sleep 1; Key 0x0D; Start-Sleep 3
+Check "search: Enter launches an app" ($null -ne (Get-Process charmap -ErrorAction SilentlyContinue))
+
+# A tray icon from another program: found, and clickable
+$ni = New-Object System.Windows.Forms.NotifyIcon; $ni.Icon = [System.Drawing.SystemIcons]::Information; $ni.Text = "Tray test"
+$script:clicks = 0; $ni.add_MouseClick({ $script:clicks++ }); $ni.Visible = $true
+foreach ($i in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+$bf = [System.Reflection.BindingFlags]"NonPublic,Instance"; $fw = $ni.GetType().GetFields($bf) | Where-Object Name -match "^_?window$"; $fi = $ni.GetType().GetFields($bf) | Where-Object Name -match "^_?id$"
+$at = [U]::TrayAt($fw.GetValue($ni).Handle, [uint32]$fi.GetValue($ni)); "tray icon at $($at -join ',')"
+Check "tray: programs can find their icon" ($at[0] -eq 0 -and $at[2] -lt 30)
+if ($at[0] -eq 0) { Click $at[1] $at[2] }
+foreach ($i in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+Check "tray: a click reaches the program" ($script:clicks -gt 0)
+$ni.Dispose(); Move-To 960 500; Start-Sleep 1
+
 # Dock hover and its menu
 $cx = [int]($W / 2)
 foreach ($x in ($cx - 90), ($cx - 60), ($cx - 40), ($cx - 28)) { Move-To $x ($H - 40); Start-Sleep -Milliseconds 60 }
@@ -135,9 +188,10 @@ Start-Sleep 1.6; Shot "12-previews"; Move-To ([int]($W / 2)) 400; Start-Sleep 1
 
 # Peek at a file selected in File Explorer
 $t = "$env:USERPROFILE\Documents\peek-test"; New-Item -ItemType Directory -Force $t | Out-Null
+"Second file" | Set-Content "$t/second.txt"
 "Peek test`r`n`r`nThis file is selected in File Explorer, and Space shows what is inside." | Set-Content "$t/notes.txt"
 Start-Process explorer.exe "/select,`"$t\notes.txt`""; Start-Sleep 4
-Key 0x20; Start-Sleep 1.5; Shot "13-peek"; Key 0x1B; Start-Sleep -Milliseconds 500
+Key 0x20; Start-Sleep 1.5; Shot "13-peek"; Key 0x28; Start-Sleep 1.2; Shot "13b-peek-next"; Key 0x1B; Start-Sleep -Milliseconds 500
 $p.Refresh(); Check "still running after a tour" (-not $p.HasExited)
 if (-not $p.HasExited) { "after tour: private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB" }
 

@@ -482,6 +482,12 @@ impl Dock {
                 }
             }
         }
+        if std::env::var_os("WAPPLES_VERBOSE").is_some() {
+            // Lets the desktop test find icons without guessing at the layout.
+            let at = |s: &Slot| (self.slot_screen(w, s).l + self.slot_screen(w, s).r) / 2;
+            let v: Vec<String> = self.entries.iter().zip(&self.slots).map(|(e, s)| format!("{}={}", cx.apps.name(&e.key), at(s))).collect();
+            crate::log!("dock slots: {}", v.join("; "));
+        }
         crate::sys::core::set_min_rects(m);
     }
 
