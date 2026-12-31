@@ -105,14 +105,12 @@ impl App {
                     }
                 }
                 Reply::LiveFailed => {
-                    crate::log!("live glass lost its change notifications");
                     self.live = None;
                     self.live_failed = true;
                 }
                 Reply::LiveFrame => {
-                    self.dock.live_frame(cx);
                     if let Some(l) = &self.live {
-                        l.consumed();
+                        l.take(|px| self.dock.live_frame(cx, px));
                     }
                 }
             }
@@ -206,10 +204,10 @@ impl App {
                 const FULLSCREEN: u32 = 2;
                 if code == POSCHANGED {
                     if self.dock.appbar_code() == Some(which) {
-                        self.dock.reapply_bar();
+                        self.dock.reconsider_bar();
                     }
                     for b in self.bars.iter_mut().filter(|b| b.appbar_code() == Some(which)) {
-                        b.reapply();
+                        b.reconsider();
                     }
                     self.settle_edges();
                 } else if code == FULLSCREEN {
@@ -408,7 +406,7 @@ impl App {
             Tick::LiveStop => self.stop_live(),
             Tick::Overlap => {
                 self.check_fullscreen();
-                self.update_live();
+                self.update_live(true);
                 self.beads.sync(&mut self.cx);
             }
             Tick::TaskbarRecheck => {

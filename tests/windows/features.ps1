@@ -139,17 +139,18 @@ function Panel($name, [int[]]$keys, $file, $expect) {
   Check "Windows: $name" ($f -match $expect)
   Key 0x1B; Start-Sleep 1
 }
-Panel "the Windows key opens Start" @(0x5B) "21-start" "StartMenu|SearchHost|ShellHost"
+Panel "the Windows key opens Start" @(0x5B) "21-start" "StartMenu|SearchHost|SearchApp|ShellHost"
 Panel "Win+Tab opens Task View" @(0x5B, 0x09) "22-task-view" "XamlExplorerHostIslandWindow|MultitaskingView|Task View"
 Panel "Win+A opens quick settings" @(0x5B, 0x41) "23-quick-settings" "ShellExperienceHost|ShellHost|ControlCenter"
-Panel "Win+N opens notifications" @(0x5B, 0x4E) "24-notifications" "ShellExperienceHost|ShellHost"
+$eleven = [Environment]::OSVersion.Version.Build -ge 22000
+if ($eleven) { Panel "Win+N opens notifications" @(0x5B, 0x4E) "24-notifications" "ShellExperienceHost|ShellHost" }
 
 $with = Snap-Flyout "25-snap-hover"; "snap layouts with Wapples: $with"
 Check "Windows: Snap Layouts open from the maximise bead" ([bool]$with -eq [bool]$plain)
 Chord 0x5B, 0x25; Start-Sleep 1.5; "after Win+Left: $([U]::Frame($nh))"; Shot "26-win-left"
 Check "Windows: Win+Left snaps between the bar and the dock" ([U]::Frame($nh) -eq "0,30,$($W / 2),$($H - 81)")
 Key 0x1B; Start-Sleep 0.5; [U]::ShowWindow($nh, 9) | Out-Null; [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
-$cm = Start-App "charmap.exe"; Start-Sleep 2
+[U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 0.5; $cm = Start-App "charmap.exe"; Start-Sleep 2; [U]::SetForegroundWindow($cm.MainWindowHandle) | Out-Null; Start-Sleep 0.5
 [U]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); Key 0x09; Start-Sleep 1.2; Shot "27-alt-tab"; [U]::keybd_event(0x12, 0, 2, [IntPtr]::Zero); Start-Sleep 1
 "after Alt+Tab: $(Front)"; Check "Windows: Alt+Tab switches" ([U]::GetForegroundWindow() -eq $nh)
 Chord 0x5B, 0x44; Start-Sleep 1.5; $d = Front; "after Win+D: $d"; Check "Windows: Win+D shows the desktop" ($d -match "WorkerW|Progman"); Shot "28-desktop"

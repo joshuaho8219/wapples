@@ -24,6 +24,7 @@ pub struct AppBar {
     edge: Edge,
     monitor: IRect,
     thickness: i32,
+    registered: bool,
     /// The shell has not taken in the latest position.
     pending: bool,
     /// Where the shell put the strip: further in when a taskbar or toolbar is at the edge already.
@@ -68,7 +69,7 @@ impl AppBar {
                 Some(crate::ui::window::instance()),
                 None,
             )?;
-            let mut b = AppBar { hwnd, edge, monitor, thickness, pending: false, granted: monitor };
+            let mut b = AppBar { hwnd, edge, monitor, thickness, registered: false, pending: false, granted: monitor };
             b.register();
             Ok(b)
         }
@@ -78,9 +79,12 @@ impl AppBar {
     pub fn register(&mut self) {
         let mut d = self.data();
         d.uCallbackMessage = MSG;
-        if send(ABM_NEW, &mut d) == 0 {
+        // It also says no to a bar it knows already, as after a change of display scale.
+        let new = send(ABM_NEW, &mut d) != 0;
+        if !new && !self.registered {
             crate::log!("the shell did not register the {:?} edge", self.edge);
         }
+        self.registered |= new;
         self.apply();
     }
 
@@ -102,8 +106,8 @@ impl AppBar {
         r
     }
 
-    /// Claim the strip. The shell may move it if another bar is already on this edge.
-    pub fn apply(&mut self) {
+    /// Where the shell would put the strip now: further in if another bar is on this edge already.
+    fn ask(&self) -> APPBARDATA {
         let mut d = self.data();
         d.rc = self.wanted().into();
         send(ABM_QUERYPOS, &mut d);
@@ -111,6 +115,12 @@ impl AppBar {
             Edge::Top => d.rc.bottom = d.rc.top + self.thickness,
             Edge::Bottom => d.rc.top = d.rc.bottom - self.thickness,
         }
+        d
+    }
+
+    /// Claim the strip.
+    pub fn apply(&mut self) {
+        let mut d = self.ask();
         // Explorer can be too busy to answer, for instance while displays change.
         self.pending = send(ABM_SETPOS, &mut d) == 0;
         self.granted = if self.pending { self.wanted() } else { d.rc.into() };
@@ -121,6 +131,14 @@ impl AppBar {
                 self.wanted(),
                 if self.pending { "no answer".into() } else { format!("got {:?}", self.granted) }
             );
+        }
+    }
+
+    /// Something else at the edges moved. Claim the strip again only if it now belongs elsewhere:
+    /// each claim is announced to every other bar, and two that always answered would never stop.
+    pub fn reconsider(&mut self) {
+        if IRect::from(self.ask().rc) != self.granted {
+            self.apply();
         }
     }
 

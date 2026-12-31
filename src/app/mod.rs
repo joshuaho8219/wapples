@@ -535,7 +535,7 @@ impl App {
         if new.dock != old.dock || new.glass.live != old.glass.live {
             self.stop_live();
             self.dock.setup(&mut self.cx);
-            self.update_live();
+            self.update_live(false);
         }
         if theme || new.glass != old.glass || new.font != old.font || new.accent != old.accent {
             self.theme_changed();
@@ -595,7 +595,7 @@ impl App {
         // Coming to the front lifts a window above its own beads even when nothing else changed.
         self.beads.sync(&mut self.cx);
         self.check_fullscreen();
-        self.update_live();
+        self.update_live(false);
         self.check_space();
         if self.peek.is_some() && !explorer::is_explorer(unsafe { GetForegroundWindow() }) {
             self.peek = None;
@@ -620,7 +620,8 @@ impl App {
     }
 
     /// Show what is really behind the dock, but only while a window is actually under it.
-    fn update_live(&mut self) {
+    /// `moved` when a window has just come to rest after moving.
+    fn update_live(&mut self, moved: bool) {
         const EXCLUDE_FROM_CAPTURE_BUILD: u32 = 19041;
         let want = self.cx.cfg.glass.live == LiveGlass::Auto
             && !self.cx.status.battery.saver
@@ -634,27 +635,20 @@ impl App {
         }
         self.cx.timers.cancel(Tick::LiveStop);
         if self.dock.is_live() {
-            // Without change notifications, look again whenever a window has moved.
-            if self.live.is_none() {
+            // Without change notifications this is the only way to see a move at all; with them it
+            // settles any doubt about the last one.
+            if moved || self.live.is_none() {
                 self.dock.look_beneath(&self.cx);
             }
             return;
         }
-        let (tx, core) = (self.cx.work.tx.clone(), id(self.cx.core));
-        let Some((plate, device)) = self.dock.go_live(&self.cx) else { return };
+        let Some((region, device)) = self.dock.go_live(&self.cx) else { return };
         if !self.live_failed {
-            match Live::start(&self.cx.gpu, &device, plate, tx, core) {
-                Ok(l) => self.live = Some(l),
-                Err(e) => {
-                    crate::log!("no change notifications here, so live glass updates after each move instead: {e}");
-                    self.live_failed = true;
-                }
-            }
+            self.live = Live::start(device, region, self.cx.work.tx.clone(), id(self.cx.core));
         }
     }
 
     fn stop_live(&mut self) {
-        // The thread writes into the dock's plate, so it goes first.
         self.live = None;
         self.dock.end_live();
     }

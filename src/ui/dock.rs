@@ -159,9 +159,9 @@ impl Dock {
         self.bar.as_mut().is_some_and(AppBar::retry)
     }
 
-    pub fn reapply_bar(&mut self) {
+    pub fn reconsider_bar(&mut self) {
         if let Some(b) = &mut self.bar {
-            b.apply();
+            b.reconsider();
         }
     }
 
@@ -178,8 +178,8 @@ impl Dock {
         self.win.as_ref()
     }
 
-    /// Switch to a live backdrop, returning the plate the capture should fill and its display.
-    pub fn go_live(&mut self, cx: &Ctx) -> Option<(&Plate, String)> {
+    /// Switch to a live backdrop, returning the strip to capture and the display it is on.
+    pub fn go_live(&mut self, cx: &Ctx) -> Option<(IRect, String)> {
         let (r, w, m) = (self.region()?, self.win.as_ref()?, self.monitor.as_ref()?);
         if !w.exclude_from_capture(true) {
             return None;
@@ -193,7 +193,7 @@ impl Dock {
             let _ = DwmFlush();
         }
         self.look_beneath(cx);
-        Some((self.live.as_ref()?, device))
+        self.live.as_ref().map(|p| (p.region, device))
     }
 
     pub fn is_live(&self) -> bool {
@@ -221,10 +221,11 @@ impl Dock {
         }
     }
 
-    pub fn live_frame(&mut self, cx: &Ctx) {
-        if let Some(p) = &self.live {
-            p.refresh(&cx.gpu);
-            self.dirty |= p.changed(&cx.gpu);
+    /// Something changed beneath the dock, and this is what it looks like now.
+    pub fn live_frame(&mut self, cx: &Ctx, px: &[u8]) {
+        if let Some(p) = self.live.as_ref().filter(|p| px.len() == p.region.w() as usize * p.region.h() as usize * 4) {
+            p.upload(&cx.gpu, px);
+            self.dirty = true;
         }
     }
 
@@ -288,7 +289,7 @@ impl Dock {
                 crate::log!("dock resize: {e}");
             }
         } else {
-            match (Window::new(&cx.gpu, Kind::Overlay, "Dock", r, k), Window::new(&cx.gpu, Kind::Sensor, "Dock", r, k)) {
+            match (Window::new(&cx.gpu, Kind::Overlay, "Dock", r, k), Window::new(&cx.gpu, Kind::Sensor, "Dock Sensor", r, k)) {
                 (Ok(a), Ok(b)) => {
                     crate::sys::drop::accept(b.hwnd);
                     self.win = Some(a);

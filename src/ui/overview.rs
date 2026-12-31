@@ -9,11 +9,12 @@ use crate::event::{Btn, Ev};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::grid;
-use crate::sys::win::{frame_rect, hw, window_rect, Monitor};
+use crate::sys::win::{frame_rect, hw, id, window_rect, Monitor};
 use crate::ui::window::{Kind, Window};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 const LABEL: f32 = 34.0;
 
@@ -135,7 +136,8 @@ impl Overview {
                     _ => {}
                 }
             }
-            Ev::Active(false) if self.open.value > 0.6 => self.close(cx, None),
+            // Focus passing between our own sheets, one per display, is not leaving.
+            Ev::Active(false) if self.open.value > 0.6 && !self.owns(id(unsafe { GetForegroundWindow() })) => self.close(cx, None),
             Ev::Close => self.close(cx, None),
             Ev::Paint => self.sheets[si].dirty = true,
             _ => {}

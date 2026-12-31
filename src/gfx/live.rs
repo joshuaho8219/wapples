@@ -4,130 +4,149 @@
 //! checks whether the change touches our strip of screen, and if so copies just that strip.
 //! It exists only while a window overlaps the glass. The first picture is taken by the caller,
 //! because nothing is reported until something changes.
+//!
+//! The thread has a graphics device of its own. Waiting for a change holds the device's lock, so
+//! sharing the one we draw with would stall every animation. The strip travels through ordinary
+//! memory, which also allows for displays wired to a different graphics card.
 
 use super::*;
 use crate::geom::{irect, IRect};
 use crate::sys::work::Reply;
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 
 pub struct Live {
     stop: Arc<AtomicBool>,
-    /// Set by the thread when a frame has been copied, cleared once it has been drawn.
-    pending: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
-    multi: ID3D11Multithread,
+    strip: Arc<Strip>,
 }
 
-struct Job {
-    d3d: ID3D11Device,
-    ctx: ID3D11DeviceContext,
-    output: IDXGIOutput1,
-    origin: (i32, i32),
-    region: IRect,
-    dest: ID3D11Texture2D,
-}
-
-// The device is put in multithread-protected mode before the thread starts, and the only thing
-// the thread does with the shared context is copy between textures, which leaves no state behind.
-unsafe impl Send for Job {}
-
-fn find_output(gpu: &Gpu, device: &str) -> Result<(IDXGIOutput1, IRect)> {
-    unsafe {
-        let ad = gpu.d3d.cast::<IDXGIDevice>()?.GetAdapter()?;
-        let mut i = 0;
-        loop {
-            let o = ad.EnumOutputs(i)?;
-            let d = o.GetDesc()?;
-            if crate::sys::win::from_wide(&d.DeviceName) == device {
-                // A rotated display hands over an unrotated image; not worth the complexity here.
-                if d.Rotation != DXGI_MODE_ROTATION_IDENTITY && d.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED {
-                    return Err(E_NOTIMPL.into());
-                }
-                return Ok((o.cast()?, d.DesktopCoordinates.into()));
-            }
-            i += 1;
-        }
-    }
+/// The latest picture, on its way from the thread to the main loop.
+#[derive(Default)]
+struct Strip {
+    pixels: Mutex<Vec<u8>>,
+    /// Set once `pixels` is complete, and cleared when it has been used.
+    full: AtomicBool,
 }
 
 impl Live {
-    pub fn start(gpu: &Gpu, device: &str, plate: &Plate, tx: Sender<Reply>, core: isize) -> Result<Live> {
-        let (output, screen) = find_output(gpu, device)?;
-        let region = plate.region.intersect(&screen);
-        if region != plate.region {
-            return Err(E_INVALIDARG.into());
-        }
-        let multi: ID3D11Multithread = gpu.ctx.cast()?;
-        unsafe {
-            // Fail here, on the caller's thread, if duplication is not available at all.
-            drop(output.DuplicateOutput(&gpu.d3d)?);
-            let _ = multi.SetMultithreadProtected(true);
-        }
-        let job =
-            Job { d3d: gpu.d3d.clone(), ctx: gpu.ctx.clone(), output, origin: (screen.l, screen.t), region, dest: plate.sharp.tex.clone() };
-        let (stop, pending) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-        let (s, p) = (stop.clone(), pending.clone());
-        let thread = std::thread::Builder::new()
-            .name("wapples-live".into())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                let job = job;
-                run(&job, &s, &p, &tx, core)
-            })
-            .map_err(|_| Error::from(E_FAIL))?;
-        Ok(Live { stop, pending, thread: Some(thread), multi })
+    /// Watch `region` of a display, given in screen pixels. Failure is reported as `Reply::LiveFailed`.
+    pub fn start(device: String, region: IRect, tx: Sender<Reply>, core: isize) -> Option<Live> {
+        let (stop, strip) = (Arc::new(AtomicBool::new(false)), Arc::new(Strip::default()));
+        let (s, p) = (stop.clone(), strip.clone());
+        let body = move || {
+            if let Err(e) = watch(&device, region, &s, &p, &tx, core) {
+                if !s.load(Acquire) {
+                    crate::log!("no change notifications here, so live glass updates after each move instead: {e}");
+                    let _ = tx.send(Reply::LiveFailed);
+                    crate::sys::core::wake(core);
+                }
+            }
+        };
+        std::thread::Builder::new().name("wapples-live".into()).stack_size(512 * 1024).spawn(body).ok()?;
+        Some(Live { stop, strip })
     }
 
-    /// The latest frame has been used; the thread may copy the next.
-    pub fn consumed(&self) {
-        self.pending.store(false, Release);
+    /// Hand over the newest picture, if there is one, as tightly packed BGRA.
+    pub fn take(&self, f: impl FnOnce(&[u8])) {
+        if self.strip.full.load(Acquire) {
+            f(&self.strip.pixels.lock().unwrap_or_else(|e| e.into_inner()));
+            self.strip.full.store(false, Release);
+        }
     }
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
+        // It notices within a tenth of a second. Everything it uses is its own, so nobody has to wait.
         self.stop.store(true, Release);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-        unsafe {
-            let _ = self.multi.SetMultithreadProtected(false);
-        }
     }
 }
 
-fn run(j: &Job, stop: &AtomicBool, pending: &AtomicBool, tx: &Sender<Reply>, core: isize) {
-    let local = j.region.offset(-j.origin.0, -j.origin.1);
+struct Source {
+    d3d: ID3D11Device,
+    ctx: ID3D11DeviceContext,
+    output: IDXGIOutput1,
+    /// The strip, relative to the display.
+    local: IRect,
+    staging: ID3D11Texture2D,
+}
+
+fn open(device: &str, region: IRect) -> Result<Source> {
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        for a in 0.. {
+            // Ends with an error once there are no more adapters.
+            let adapter = factory.EnumAdapters1(a)?;
+            for o in 0.. {
+                let Ok(output) = adapter.EnumOutputs(o) else { break };
+                let d = output.GetDesc()?;
+                if crate::sys::win::from_wide(&d.DeviceName) != device {
+                    continue;
+                }
+                let screen = IRect::from(d.DesktopCoordinates);
+                // A rotated display hands over an unrotated image; not worth the complexity here.
+                let upright = d.Rotation == DXGI_MODE_ROTATION_IDENTITY || d.Rotation == DXGI_MODE_ROTATION_UNSPECIFIED;
+                if !upright || region.intersect(&screen) != region {
+                    return Err(E_NOTIMPL.into());
+                }
+                let (mut d3d, mut ctx) = (None, None);
+                D3D11CreateDevice(
+                    &adapter,
+                    D3D_DRIVER_TYPE_UNKNOWN,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_FLAG(0),
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut d3d),
+                    None,
+                    Some(&mut ctx),
+                )?;
+                let (d3d, ctx) = (d3d.ok_or(E_FAIL)?, ctx.ok_or(E_FAIL)?);
+                let staging = staging(&d3d, region.w() as u32, region.h() as u32)?;
+                return Ok(Source { d3d, ctx, output: output.cast()?, local: region.offset(-screen.l, -screen.t), staging });
+            }
+        }
+        Err(E_FAIL.into())
+    }
+}
+
+fn watch(device: &str, region: IRect, stop: &AtomicBool, strip: &Strip, tx: &Sender<Reply>, core: isize) -> Result<()> {
+    let src = open(device, region)?;
+    let (w, h) = (region.w() as u32, region.h() as u32);
     let mut rects: Vec<RECT> = vec![RECT::default(); 64];
+    let (mut now, mut before) = (Vec::with_capacity((w * h * 4) as usize), Vec::new());
     // Setbacks since the last frame that worked. A few are normal around mode changes, sign-in
     // screens and elevation prompts.
     let mut fails = 0;
     let mut frames = 0u32;
     while !stop.load(Acquire) {
-        if fails > 20 {
-            let _ = tx.send(Reply::LiveFailed);
-            crate::sys::core::wake(core);
-            break;
-        }
-        let dup = match unsafe { j.output.DuplicateOutput(&j.d3d) } {
+        let dup = match unsafe { src.output.DuplicateOutput(&src.d3d) } {
             Ok(d) => d,
+            Err(e) if fails > 20 || e.code() == DXGI_ERROR_UNSUPPORTED => return Err(e),
             Err(_) => {
                 fails += 1;
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
         };
-        // Set when a change was seen but could not be copied yet.
-        let mut owed = false;
+        // The first picture may differ from the caller's, whatever is said to have changed in it.
+        let mut fresh = true;
         while !stop.load(Acquire) {
+            // Changes add up while nobody is looking, so nothing is lost by letting the last picture be
+            // drawn before asking for the next.
+            if strip.full.load(Acquire) {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut res = None;
             match unsafe { dup.AcquireNextFrame(120, &mut info, &mut res) } {
                 Ok(()) => {}
                 Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
+                Err(e) if fails > 20 => return Err(e),
                 Err(_) => {
                     fails += 1;
                     std::thread::sleep(Duration::from_millis(50));
@@ -135,34 +154,30 @@ fn run(j: &Job, stop: &AtomicBool, pending: &AtomicBool, tx: &Sender<Reply>, cor
                 }
             }
             let began = Instant::now();
+            now.clear();
             // Without a present time only the pointer moved, and the image may not be filled in at all.
-            let drawn = info.LastPresentTime != 0;
-            owed |= drawn && touched(&dup, &info, &mut rects, &local);
-            let mut sent = false;
-            if drawn && owed && !pending.load(Acquire) {
+            if info.LastPresentTime != 0 && (fresh || touched(&dup, &info, &mut rects, &src.local)) {
                 if let Some(t) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
-                    let b = D3D11_BOX {
-                        left: local.l as u32,
-                        top: local.t as u32,
-                        front: 0,
-                        right: local.r as u32,
-                        bottom: local.b as u32,
-                        back: 1,
-                    };
-                    unsafe { j.ctx.CopySubresourceRegion(&j.dest, 0, 0, 0, 0, &t, 0, Some(&b)) };
-                    owed = false;
-                    sent = true;
+                    let l = &src.local;
+                    let b = D3D11_BOX { left: l.l as u32, top: l.t as u32, front: 0, right: l.r as u32, bottom: l.b as u32, back: 1 };
+                    unsafe { src.ctx.CopySubresourceRegion(&src.staging, 0, 0, 0, 0, &t, 0, Some(&b)) };
+                    map_rows(&src.ctx, &src.staging, w, h, |_, row| now.extend_from_slice(row))?;
+                    fresh = false;
                 }
             }
             unsafe {
                 let _ = dup.ReleaseFrame();
             }
             fails = 0;
-            if sent {
+            // Redrawing the glass is itself a change to the screen, though the glass is not in the picture.
+            // Without this comparison it would keep itself awake for ever.
+            if !now.is_empty() && now != before {
                 frames += 1;
-                pending.store(true, Release);
+                strip.pixels.lock().unwrap_or_else(|e| e.into_inner()).clone_from(&now);
+                std::mem::swap(&mut now, &mut before);
+                strip.full.store(true, Release);
                 if tx.send(Reply::LiveFrame).is_err() {
-                    return;
+                    break;
                 }
                 crate::sys::core::wake(core);
                 // About sixty updates a second is all the eye needs here.
@@ -173,6 +188,7 @@ fn run(j: &Job, stop: &AtomicBool, pending: &AtomicBool, tx: &Sender<Reply>, cor
     if std::env::var_os("WAPPLES_VERBOSE").is_some() {
         crate::log!("live glass: {frames} captured updates");
     }
+    Ok(())
 }
 
 /// Whether anything within `area` changed in this frame.

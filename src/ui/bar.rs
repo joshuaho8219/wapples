@@ -150,9 +150,9 @@ impl Bar {
         }
     }
 
-    pub fn reapply(&mut self) {
+    pub fn reconsider(&mut self) {
         if let Some(e) = &mut self.edge {
-            e.apply();
+            e.reconsider();
         }
     }
 
