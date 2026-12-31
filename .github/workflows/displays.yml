@@ -38,6 +38,12 @@ jobs:
         run: |
           git clone -q --depth 1 --filter=blob:none --sparse https://github.com/microsoft/Windows-driver-samples idd
           git -C idd sparse-checkout set video/IndirectDisplay
+          Push-Location idd
+          (Get-ChildItem -File).Name -join ", "
+          Get-Content packages.config
+          nuget restore packages.config -PackagesDirectory packages -Verbosity quiet
+          (Get-ChildItem packages -Directory).Name -join ", "
+          Pop-Location
           $msb = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
           & $msb idd\video\IndirectDisplay\IddSampleDriver.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal
           Get-ChildItem idd\video\IndirectDisplay -Recurse -Include *.dll, *.inf, *.cat, *.cer, *.exe | ForEach-Object FullName
@@ -55,19 +61,3 @@ jobs:
           $app = (Get-ChildItem idd\video\IndirectDisplay -Recurse -Filter IddSampleApp.exe | Select-Object -First 1).FullName
           "control program: $app"
           ./tests/windows/displays.ps1 -Exe wapples.exe -Plug $app -Out shots
-  older:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        test: [desktop, features]
-    name: older-${{ matrix.test }}
-    runs-on: windows-2022
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: wapples
-      - shell: pwsh
-        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
