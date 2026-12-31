@@ -232,6 +232,7 @@ impl App {
             Ev::TaskbarCreated => {
                 // Explorer restarted: hide its new taskbar and claim our edges again.
                 if self.cx.now - self.own_announce > 3.0 {
+                    crate::log!("Explorer says it has a new taskbar");
                     self.cx.after(Tick::TaskbarRecheck, 0.5);
                 }
             }
@@ -289,12 +290,13 @@ impl App {
 
     pub(super) fn win_event(&mut self, event: u32, hwnd: isize) {
         match event {
-            EVENT_OBJECT_SHOW => {
-                if self.cx.cfg.hide_taskbar && taskbar::all_trays().iter().any(|t| id(*t) == hwnd) {
+            // From Explorer's taskbar only.
+            EVENT_OBJECT_SHOW | EVENT_OBJECT_HIDE | EVENT_OBJECT_REORDER => {
+                if event == EVENT_OBJECT_SHOW && self.cx.cfg.hide_taskbar && taskbar::all_trays().iter().any(|t| id(*t) == hwnd) {
                     taskbar::rehide();
-                    if let Some(t) = &self.cx.tray {
-                        t.stay_first();
-                    }
+                }
+                if let Some(t) = &self.cx.tray {
+                    t.stay_first();
                 }
             }
             EVENT_SYSTEM_FOREGROUND => {
@@ -409,17 +411,26 @@ impl App {
                 self.beads.sync(&mut self.cx);
             }
             Tick::TaskbarRecheck => {
-                if taskbar::explorer_tray().is_none() {
-                    // Still on its way up, or being replaced by something that never will be.
-                    cx.after(Tick::TaskbarRecheck, if cx.now < 90.0 { 1.0 } else { 15.0 });
+                let Some(tray) = taskbar::explorer_tray() else {
+                    // Gone, or not there yet. Look often at first; it usually takes a few seconds.
+                    if self.shell_tray != 0 {
+                        crate::log!("Explorer is not running");
+                        self.shell_tray = 0;
+                        self.shell_gone = cx.now;
+                    }
+                    cx.after(Tick::TaskbarRecheck, if cx.now - self.shell_gone < 90.0 { 1.0 } else { 15.0 });
                     return;
+                };
+                if self.shell_tray != id(tray) {
+                    crate::log!("taking over from a new taskbar");
+                    self.shell_tray = id(tray);
                 }
                 if cx.cfg.hide_taskbar {
                     if cx.cfg.restore.taskbar_state.is_none() {
                         self.take_over();
                     } else {
                         taskbar::hide();
-                        self.hooks.watch_taskbar();
+                        self.hooks.watch_taskbar(true);
                     }
                     if let Some(t) = &self.cx.tray {
                         t.stay_first();

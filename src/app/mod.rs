@@ -74,6 +74,9 @@ pub struct App {
     relaunch: bool,
     /// The guardian process is running. One lasts as long as we do.
     guarded: bool,
+    /// Explorer's taskbar window as last seen, or 0 while there is none, and when it went.
+    shell_tray: isize,
+    shell_gone: f64,
     /// "TaskbarCreated" broadcasts to ignore because we sent them.
     own_announce: f64,
     locked: bool,
@@ -142,6 +145,8 @@ impl App {
             quit: false,
             relaunch: false,
             guarded: false,
+            shell_tray: taskbar::explorer_tray().map_or(0, id),
+            shell_gone: 0.0,
             own_announce: -10.0,
             locked: false,
             closed_by_click: -1.0,
@@ -193,7 +198,7 @@ impl App {
                 self.guarded = true;
             }
             taskbar::hide();
-            self.hooks.watch_taskbar();
+            self.hooks.watch_taskbar(true);
         }
     }
 
@@ -202,10 +207,21 @@ impl App {
             // Nothing to give it back to. The guardian does so when Explorer returns.
             return;
         }
+        self.hooks.watch_taskbar(false);
         let st = self.cx.cfg.restore.taskbar_state.take();
         if st.is_some() {
             taskbar::show(st);
             self.save();
+        }
+    }
+
+    /// Keep up with Explorer. It announces a new taskbar when it restarts, but not dependably.
+    fn check_shell(&mut self) {
+        if let Some(t) = &self.cx.tray {
+            t.stay_first();
+        }
+        if taskbar::explorer_tray().map_or(0, id) != self.shell_tray && !self.cx.timers.pending(Tick::TaskbarRecheck) {
+            self.cx.after(Tick::TaskbarRecheck, 0.3);
         }
     }
 
@@ -541,6 +557,7 @@ impl App {
     }
 
     fn refresh_windows(&mut self) {
+        self.check_shell();
         let Ctx { desk, apps, work, buttons, .. } = &mut self.cx;
         let changed = desk.refresh(apps, work);
         buttons.retain(|h| unsafe { IsWindow(Some(hw(h))).as_bool() });

@@ -45,6 +45,8 @@ public static class U {
   public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
   public static string Text(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
   public static string Owner(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); try { return System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { return "?"; } }
+  // PowerShell cannot pass a missing title: it becomes an empty one, which matches almost nothing.
+  public static IntPtr Find(string cls) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, cls, null); }
   // Explorer's taskbar, as opposed to the window that stands in for it.
   public static IntPtr Tray() {
     IntPtr h = IntPtr.Zero;
@@ -116,6 +118,20 @@ function Set-Theme($light) {
   $o = [IntPtr]::Zero; [U]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, "ImmersiveColorSet", 2, 500, [ref]$o) | Out-Null
 }
 function Memory($p) { $p.Refresh(); "private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB; handles $($p.HandleCount)" }
+
+# A tray icon from another program: found, and clickable
+function Test-Tray($when) {
+  $ni = New-Object System.Windows.Forms.NotifyIcon; $ni.Icon = [System.Drawing.SystemIcons]::Information; $ni.Text = "Tray test"
+  $script:clicks = 0; $ni.add_MouseClick({ $script:clicks++ }); $ni.Visible = $true
+  foreach ($i in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+  $bf = [System.Reflection.BindingFlags]"NonPublic,Instance"; $fw = $ni.GetType().GetFields($bf) | Where-Object Name -match "^_?window$"; $fi = $ni.GetType().GetFields($bf) | Where-Object Name -match "^_?id$"
+  $at = [U]::TrayAt($fw.GetValue($ni).Handle, [uint32]$fi.GetValue($ni)); "tray icon at $($at -join ',')"
+  Check "tray${when}: programs can find their icon" ($at[0] -eq 0 -and $at[2] -lt 30)
+  if ($at[0] -eq 0) { Click $at[1] $at[2] }
+  foreach ($i in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+  Check "tray${when}: a click reaches the program" ($script:clicks -gt 0)
+  $ni.Dispose(); Move-To 960 500; Start-Sleep 1
+}
 
 # Print the log and the pictures, so a run can be reviewed without downloading anything.
 function Finish {

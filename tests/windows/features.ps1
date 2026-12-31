@@ -147,6 +147,8 @@ $cm = Start-App "charmap.exe"; Start-Sleep 2
 Chord 0x5B, 0x44; Start-Sleep 1.5; $d = Front; "after Win+D: $d"; Check "Windows: Win+D shows the desktop" ($d -match "WorkerW|Progman"); Shot "28-desktop"
 Chord 0x5B, 0x44; Start-Sleep 1
 
+Test-Tray " after using Start"
+
 # A notification from another program. The WinRT types need Windows PowerShell.
 function Old-PowerShell($code) { powershell.exe -NoProfile -OutputFormat Text -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ProgressPreference = 'SilentlyContinue'; $code"))) }
 Old-PowerShell @'
@@ -170,7 +172,7 @@ Check "File Explorer: so can a typed address" ("$at" -like "*sub%20folder*")
 [System.Windows.Forms.SendKeys]::SendWait("%{LEFT}"); Start-Sleep 2
 
 # ---- Dropping a file on a dock icon opens it with that app
-$x = [U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "CabinetWClass", $null); [U]::MoveWindow($x, 100, 120, 1000, 600, $true) | Out-Null; Start-Sleep 1
+$x = [U]::Find("CabinetWClass"); [U]::MoveWindow($x, 100, 120, 1000, 600, $true) | Out-Null; Start-Sleep 1
 $ae = [System.Windows.Automation.AutomationElement]; $q = New-Object System.Windows.Automation.PropertyCondition $ae::NameProperty, "two words here"
 $q2 = New-Object System.Windows.Automation.PropertyCondition $ae::NameProperty, "two words here.txt"
 $el = $ae::FromHandle($x).FindFirst("Descendants", (New-Object System.Windows.Automation.OrCondition $q, $q2))
@@ -281,6 +283,7 @@ Start-Shell; Start-Sleep 2
 "with a new shell: taskbar $([U]::Taskbar()), work area $([U]::Work())"; Shot "47-new-shell"
 Check "Explorer back: taskbar hidden again" (-not [U]::Taskbar())
 Check "Explorer back: edges reserved again" ([U]::Work() -eq "0,30,$W,$($H - 81)")
+Test-Tray " of a new Explorer"
 "now: $(Memory $p)"
 
 Stop-Wapples

@@ -203,15 +203,15 @@ impl EventHooks {
         }
     }
 
-    /// Watch for Explorer showing its taskbar again.
-    pub fn watch_taskbar(&mut self) {
+    /// Watch for Explorer showing its taskbar again, or bringing it forward.
+    pub fn watch_taskbar(&mut self, on: bool) {
         if let Some(k) = self.shell.take() {
             unsafe {
                 let _ = UnhookWinEvent(k);
             }
         }
-        if let Some(t) = crate::sys::taskbar::explorer_tray() {
-            self.shell = Some(hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, 0, window_pid(t).1));
+        if let Some(t) = crate::sys::taskbar::explorer_tray().filter(|_| on) {
+            self.shell = Some(hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER, 0, window_pid(t).1));
         }
     }
 }

@@ -170,10 +170,14 @@ impl TrayHost {
         }
     }
 
-    /// `FindWindow` returns the topmost match, so ours must stay above Explorer's.
+    /// Programs take the topmost window of this class to be the taskbar, so ours must stay above
+    /// Explorer's, which comes forward whenever Start and the like are opened.
     pub fn stay_first(&self) {
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+            if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(self.hwnd) {
+                let _ =
+                    SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+            }
         }
     }
 

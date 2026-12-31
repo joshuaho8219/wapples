@@ -72,17 +72,7 @@ Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force; Start-S
 & $Exe --search | Out-Null; Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait("character map"); Start-Sleep 1; Key 0x0D; Start-Sleep 3
 Check "search: Enter launches an app" ($null -ne (Get-Process charmap -ErrorAction SilentlyContinue))
 
-# A tray icon from another program: found, and clickable
-$ni = New-Object System.Windows.Forms.NotifyIcon; $ni.Icon = [System.Drawing.SystemIcons]::Information; $ni.Text = "Tray test"
-$script:clicks = 0; $ni.add_MouseClick({ $script:clicks++ }); $ni.Visible = $true
-foreach ($i in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
-$bf = [System.Reflection.BindingFlags]"NonPublic,Instance"; $fw = $ni.GetType().GetFields($bf) | Where-Object Name -match "^_?window$"; $fi = $ni.GetType().GetFields($bf) | Where-Object Name -match "^_?id$"
-$at = [U]::TrayAt($fw.GetValue($ni).Handle, [uint32]$fi.GetValue($ni)); "tray icon at $($at -join ',')"
-Check "tray: programs can find their icon" ($at[0] -eq 0 -and $at[2] -lt 30)
-if ($at[0] -eq 0) { Click $at[1] $at[2] }
-foreach ($i in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
-Check "tray: a click reaches the program" ($script:clicks -gt 0)
-$ni.Dispose(); Move-To 960 500; Start-Sleep 1
+Test-Tray
 
 # Dock hover and its menu
 $cx = [int]($W / 2)
@@ -162,7 +152,7 @@ $j.wallpaper.theme = "orchard"; $j | ConvertTo-Json -Depth 8 | Set-Content $sf -
 # Forced kill: only the guardian can put things right
 $p = Start-Process $Exe -PassThru; Start-Sleep 7
 $n.Refresh(); [U]::MoveWindow($n.MainWindowHandle, 1130, 430, 770, 565, $true) | Out-Null
-$x = [U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "CabinetWClass", $null); [U]::MoveWindow($x, 170, 90, 1010, 620, $true) | Out-Null; [U]::SetForegroundWindow($x) | Out-Null
+$x = [U]::Find("CabinetWClass"); [U]::MoveWindow($x, 170, 90, 1010, 620, $true) | Out-Null; [U]::SetForegroundWindow($x) | Out-Null
 Start-Sleep 2; foreach ($dx in 150, 90, 40, 6) { Move-To ($cx - $dx) ($H - 40); Start-Sleep -Milliseconds 70 }
 Start-Sleep -Milliseconds 330; Shot "18-wallpaper"; Move-To 900 300; Start-Sleep 1
 Check "taskbar hidden again" (-not [U]::Taskbar())
