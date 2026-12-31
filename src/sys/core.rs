@@ -147,14 +147,14 @@ pub struct EventHooks {
     /// Position changes of the active window's thread only. A global hook would wake us for
     /// every mouse movement on the system.
     follow: Option<(u32, HWINEVENTHOOK)>,
-    /// Focus and selection inside File Explorer, while it is the active window.
+    /// Keyboard focus inside File Explorer, while it is the active window.
     files: Option<HWINEVENTHOOK>,
     shell: Option<HWINEVENTHOOK>,
 }
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
-    // Focus and selection are reported for items inside a window; everything else for the window itself.
-    let inner = matches!(event, EVENT_OBJECT_FOCUS | EVENT_OBJECT_SELECTION);
+    // Focus is reported for items inside a window; everything else for the window itself.
+    let inner = event == EVENT_OBJECT_FOCUS;
     if (inner || obj == OBJID_WINDOW.0 && child == 0) && !h.is_invalid() {
         push(CORE.load(std::sync::atomic::Ordering::Relaxed), Ev::WinEvent { event, hwnd: id(h) });
     }
@@ -185,7 +185,8 @@ impl EventHooks {
         if tid != 0 {
             self.follow = Some((tid, hook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, 0, tid)));
             if crate::sys::explorer::is_explorer(h) {
-                self.files = Some(hook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION, 0, tid));
+                // Each Explorer tab runs on a thread of its own, so listen to the whole process.
+                self.files = Some(hook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, window_pid(h).0, 0));
             }
         }
     }

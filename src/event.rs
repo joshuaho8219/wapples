@@ -68,6 +68,8 @@ pub enum Ev {
     /// While a menu or panel is open: a click or key anywhere on the system.
     OutsideClick(i32, i32),
     GrabbedKey(u32),
+    /// A key went to the active app while a panel is open.
+    PassedKey,
 }
 
 thread_local! {

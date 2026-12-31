@@ -249,6 +249,12 @@ impl App {
                     self.close_panels();
                 }
             }
+            // Arrow keys and typing move Explorer's selection, and the preview goes with it.
+            Ev::PassedKey => {
+                if self.peek.is_some() {
+                    self.cx.after(Tick::Peek, 0.06);
+                }
+            }
             Ev::Ipc(c) => match c {
                 ipc::SETTINGS => self.cx.cmd(Cmd::Settings("Glass")),
                 ipc::QUIT => self.cx.cmd(Cmd::Quit),
@@ -280,12 +286,7 @@ impl App {
             EVENT_SYSTEM_FOREGROUND => {
                 self.cx.after(Tick::WindowsChanged, 0.0);
             }
-            EVENT_OBJECT_FOCUS | EVENT_OBJECT_SELECTION => {
-                self.check_space();
-                if self.peek.is_some() {
-                    self.cx.after(Tick::Peek, 0.08);
-                }
-            }
+            EVENT_OBJECT_FOCUS => self.check_space(),
             EVENT_OBJECT_LOCATIONCHANGE if hwnd == self.cx.desk.active => {
                 self.beads.follow(&self.cx, hwnd);
                 if !self.cx.timers.pending(Tick::Overlap) {

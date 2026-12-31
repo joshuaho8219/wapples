@@ -68,6 +68,9 @@ impl Peek {
         let mut open = Spring::new(if cx.calm || !animate { 1.0 } else { 0.0 }, 0.28, 0.86);
         open.to(1.0);
         grab::start(cx.core, false);
+        if std::env::var_os("WAPPLES_VERBOSE").is_some() {
+            crate::log!("peek: {}", path.rsplit('\\').next().unwrap_or(""));
+        }
         let mut p = Peek { path, win, plate, luma, body, info, scroll: 0.0, text_h, hover: None, open, dirty: true };
         p.draw(cx);
         p.win.show();

@@ -446,6 +446,9 @@ pub mod grab {
                 }
                 return LRESULT(1);
             }
+            if !KEYS.get() && matches!(wp.0 as u32, WM_KEYUP | WM_SYSKEYUP) {
+                push(TARGET.load(std::sync::atomic::Ordering::Relaxed), Ev::PassedKey);
+            }
         }
         CallNextHookEx(None, code, wp, lp)
     }

@@ -1,5 +1,6 @@
 //! A small capped log at `%LOCALAPPDATA%\Wapples\wapples.log`. It records failures and lifecycle
-//! events only; never window titles, searches or anything typed.
+//! events only; never window titles, file names, searches or anything typed. (Setting
+//! `WAPPLES_VERBOSE`, as the tests do, adds layout details that include app and file names.)
 
 use std::io::Write;
 use std::sync::Mutex;

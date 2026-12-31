@@ -191,7 +191,10 @@ $t = "$env:USERPROFILE\Documents\peek-test"; New-Item -ItemType Directory -Force
 "Second file" | Set-Content "$t/second.txt"
 "Peek test`r`n`r`nThis file is selected in File Explorer, and Space shows what is inside." | Set-Content "$t/notes.txt"
 Start-Process explorer.exe "/select,`"$t\notes.txt`""; Start-Sleep 4
-Key 0x20; Start-Sleep 1.5; Shot "13-peek"; Key 0x28; Start-Sleep 1.2; Shot "13b-peek-next"; Key 0x1B; Start-Sleep -Milliseconds 500
+Key 0x20; Start-Sleep 1.5; Shot "13-peek"; Key 0x28; Start-Sleep 1.2; Shot "13b-peek-next"
+function Peeked { (Get-Content "$env:LOCALAPPDATA/Wapples/wapples.log" | Select-String " peek: " | ForEach-Object { ("$_" -split "peek: ")[1] }) -join "," }
+Check "peek: shows the file, then follows the arrow keys" ((Peeked) -eq "notes.txt,second.txt"); "peeked at: $(Peeked)"
+Key 0x1B; Start-Sleep -Milliseconds 500
 $p.Refresh(); Check "still running after a tour" (-not $p.HasExited)
 if (-not $p.HasExited) { "after tour: private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB" }
 
