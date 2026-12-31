@@ -1,0 +1,513 @@
+Current runner version: '2.338.2'
+##[group]Runner Image Provisioner
+Hosted Compute Agent
+Version: 20261207.648
+Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+Build Date: 2026-12-07T12:11:09Z
+Worker ID: {c63e64df-129b-4b0d-be47-c80c31b12665}
+Region: eastus2
+Cloud: Azure
+##[endgroup]
+##[group]Operating System
+Microsoft Windows Server 2022
+10.0.20348
+Datacenter
+##[endgroup]
+##[group]Runner Image
+Image: windows-2022
+Version: 20261213.394.1
+Included Software: https://github.com/actions/runner-images/blob/win22/20261213.394/images/windows/Windows2022-Readme.md
+Image Release: https://github.com/actions/runner-images/releases/tag/win22%2F20261213.394
+##[endgroup]
+##[group]GITHUB_TOKEN Permissions
+Contents: read
+Metadata: read
+##[endgroup]
+Secret source: Actions
+Cache mode: write
+Prepare workflow directory
+Prepare all required actions
+Getting action download info
+Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+Download action repository 'actions/download-artifact@v4' (SHA:d3f86a106a0bac45b974a628896c90dbdf5c8093)
+Complete job name: older-features
+##[group]Run actions/checkout@v4
+with:
+  repository: joshuaho8219/wapples
+  token: ***
+  ssh-strict: true
+  ssh-user: git
+  persist-credentials: true
+  clean: true
+  sparse-checkout-cone-mode: true
+  fetch-depth: 1
+  fetch-tags: false
+  show-progress: true
+  lfs: false
+  submodules: false
+  set-safe-directory: true
+  allow-unsafe-pr-checkout: false
+##[endgroup]
+Syncing repository: joshuaho8219/wapples
+##[group]Getting Git version info
+Working directory is 'D:\a\wapples\wapples'
+[command]"C:\Program Files\Git\bin\git.exe" version
+git version 2.56.1.windows.2
+##[endgroup]
+Temporarily overriding HOME='D:\a\_temp\06078720-47bc-4290-bb07-98cb36175c5c' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory D:\a\wapples\wapples
+Deleting the contents of 'D:\a\wapples\wapples'
+##[group]Initializing the repository
+[command]"C:\Program Files\Git\bin\git.exe" init D:\a\wapples\wapples
+Initialized empty Git repository in D:/a/wapples/wapples/.git/
+[command]"C:\Program Files\Git\bin\git.exe" remote add origin https://github.com/joshuaho8219/wapples
+##[endgroup]
+##[group]Disabling automatic garbage collection
+[command]"C:\Program Files\Git\bin\git.exe" config --local gc.auto 0
+##[endgroup]
+##[group]Setting up auth
+[command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+[command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+[command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+[command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+[command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+[command]"C:\Program Files\Git\bin\git.exe" config --local http.https://github.com/.extraheader "AUTHORIZATION: basic ***"
+##[endgroup]
+##[group]Fetching the repository
+[command]"C:\Program Files\Git\bin\git.exe" -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +e3348ddbcbccd71f1f8aaa447efefb5ebceaddc8:refs/remotes/origin/claude/awesome-mccarthy-32m93p
+From https://github.com/joshuaho8219/wapples
+ * [new ref]         e3348ddbcbccd71f1f8aaa447efefb5ebceaddc8 -> origin/claude/awesome-mccarthy-32m93p
+##[endgroup]
+##[group]Determining the checkout info
+##[endgroup]
+[command]"C:\Program Files\Git\bin\git.exe" sparse-checkout disable
+[command]"C:\Program Files\Git\bin\git.exe" config --local --unset-all extensions.worktreeConfig
+##[group]Checking out the ref
+[command]"C:\Program Files\Git\bin\git.exe" checkout --progress --force -B claude/awesome-mccarthy-32m93p refs/remotes/origin/claude/awesome-mccarthy-32m93p
+Switched to a new branch 'claude/awesome-mccarthy-32m93p'
+branch 'claude/awesome-mccarthy-32m93p' set up to track 'origin/claude/awesome-mccarthy-32m93p'.
+##[endgroup]
+[command]"C:\Program Files\Git\bin\git.exe" log -1 --format=%H
+e3348ddbcbccd71f1f8aaa447efefb5ebceaddc8
+##[group]Run actions/download-artifact@v4
+with:
+  name: wapples
+  merge-multiple: false
+  repository: joshuaho8219/wapples
+  run-id: 53034347820
+##[endgroup]
+Downloading single artifact
+(node:1792) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+Preparing to download the following artifacts:
+- wapples (ID: 18359045509, Size: 991650, Expected Digest: sha256:a1b96c79ef238cd2290807722a61dd6a0dda9c1e71f7b93c0913655e5fee60ff)
+Redirecting to blob download url: https://productionresultssa10.blob.core.windows.net/actions-results/96778ce1-b761-8d6b-af56-4509a41be58d/workflow-job-run-60f9bfe7-641b-5f76-ab98-ba816ec3308a/artifacts/a747665b17628776ee17cf20d15aaa273582b7f3d6ac2701d6a0ce2920afd760.zip
+Starting download of artifact to: D:\a\wapples\wapples
+(node:1792) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+SHA256 digest of downloaded artifact is a1b96c79ef238cd2290807722a61dd6a0dda9c1e71f7b93c0913655e5fee60ff
+Artifact download completed successfully.
+Total of 1 artifact(s) downloaded
+Download artifact has finished successfully
+##[group]Run ./tests/windows/features.ps1 -Exe wapples.exe -Out shots
+[36;1m./tests/windows/features.ps1 -Exe wapples.exe -Out shots[0m
+shell: C:\Program Files\PowerShell\7\pwsh.EXE -command ". '{0}'"
+##[endgroup]
+setres will now attempt to apply the following display settings: 
+
+
+  Width:          1920
+
+
+  Height:         1080
+
+
+The new display settings have been saved.
+
+
+
+screen 1920x1080  build 10.0.20348.0  explorer: 1
+rights: this script 12288; taskbar visible before: True  work area: 0,0,1920,1040
+set from File Explorer: C:\Users\runneradmin\Pictures\walls\rust.jpg; status 1, position 4, shuffle 0, every 1800000 ms, picture C:\Users\runneradmin\Pictures\walls\rust.jpg; colour 189,70,40
+with ours: C:\Users\runneradmin\AppData\Local\Wapples\wallpapers\lagoon-light-1920x1080.png; colour 148,222,233
+PASS  wallpaper: a built-in one can be used
+put back: C:\Users\runneradmin\Pictures\walls\rust.jpg; status 1, position 4, shuffle 0, every 1800000 ms, picture C:\Users\runneradmin\Pictures\walls\rust.jpg; colour 189,70,40
+PASS  wallpaper: a picture set from File Explorer comes back
+slide show: status 3, position 3, shuffle 1, every 86400000 ms, picture 
+with ours: status 1, position 4, shuffle 1, every 86400000 ms, picture C:\Users\runneradmin\AppData\Local\Wapples\wallpapers\lagoon-light-1920x1080.png
+put back: status 3, position 3, shuffle 1, every 86400000 ms, picture ; colour 20,130,121
+PASS  wallpaper: a slide show comes back
+snap layouts without Wapples: 
+open at login: "D:\a\wapples\wapples\wapples.exe"
+PASS  open at login can be turned on
+PASS  and off
+the Windows key opens Start: SearchApp / Windows.UI.Core.CoreWindow / Search
+PASS  Windows: the Windows key opens Start
+Win+Tab opens Task View: explorer / Windows.UI.Core.CoreWindow / Task View
+PASS  Windows: Win+Tab opens Task View
+Win+A opens quick settings: ShellExperienceHost / Windows.UI.Core.CoreWindow / Action center
+PASS  Windows: Win+A opens quick settings
+snap layouts with Wapples: 
+PASS  Windows: Snap Layouts open from the maximise bead
+after Win+Left: 0,30,960,999
+PASS  Windows: Win+Left snaps between the bar and the dock
+after Alt+Tab: hosted-compute-agent / ConsoleWindowClass / C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+FAIL  Windows: Alt+Tab switches
+after Win+D: explorer / WorkerW / 
+PASS  Windows: Win+D shows the desktop
+tray icon at 0,1646,15
+PASS  tray after using Start: programs can find their icon
+PASS  tray after using Start: a click reaches the program
+renamed to: other.txt, two words here.txt
+PASS  File Explorer: a new name can contain spaces
+address: file:///C:/Users/runneradmin/Documents/typing/sub%20folder
+PASS  File Explorer: so can a typed address
+file at 282,290,598,22
+notepads: two words here - Notepad; Untitled - Notepad
+PASS  dock: a dropped file opens in the app
+
+2026-12-31 20:39:23 taskbar button: 64 103d6 7332
+2026-12-31 20:39:23 taskbar button: 79 103d6 203fb
+2026-12-31 20:39:23 taskbar button: 85 103d6 0
+2026-12-31 20:39:23 taskbar button: 80 103d6 c08a
+2026-12-31 20:39:23 taskbar button: 81 103d6 0
+2026-12-31 20:39:23 taskbar button: 77 103d6 c089
+PASS  dock: programs' progress arrives
+PASS  dock: programs' badges arrive
+2026-12-31 20:39:28 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Notepad=1008; Character Map=1063; Windows PowerShell=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:39:28 jump list of exe:c:\windows\system32\windowspowershell\v1.0\powershell.exe: Recent Projects: Shared Notes; Tasks: Show Character Map
+PASS  dock: jump lists are read
+PASS  dock: choosing a task runs it
+2026-12-31 20:39:37 jump list of exe:c:\windows\system32\notepad.exe: Recent: two words here
+2026-12-31 20:39:39 jump list of exe:c:\windows\explorer.exe: Frequent: Desktop, Downloads, Pictures, Documents
+full screen: front pwsh / WindowsForms10.Window.8.app.0.23d4f7_r3_ad1 / ; dock False, bar False
+PASS  full screen: dock and menu bar step aside
+PASS  full screen: and come back
+2026-12-31 20:39:49 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:39 PM=1836; EN=1641
+2026-12-31 20:39:49 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:39 PM=1836; EN=1641
+PASS  menu bar: shows the input language
+at 150%: dpi 144, work area 0,45,1920,958
+PASS  150%: edges follow
+notepad: 310,160,1490,850, dpi 144
+PASS  150%: beads still sit on the buttons
+PASS  150%: dock clicks land
+back at 100%: work area 0,30,1920,999
+PASS  back at 100%: edges follow
+with the taskbar: visible True, work area 0,30,1920,959
+PASS  the Windows taskbar can be shown alongside
+PASS  and the dock stands on top of it
+PASS  and hidden again
+PASS  exits when asked
+PASS  taskbar back after quit
+work area after quit: 0,0,1920,1040
+PASS  work area back after quit
+Start after quit: SearchApp / Windows.UI.Core.CoreWindow / Search
+PASS  nothing left running
+try 1: the shell did not stay
+shell up on try 2, rights 8192
+rights: Wapples 8192, Notepad 8192
+PASS  standard user: runs
+PASS  standard user: taskbar hidden
+PASS  standard user: both edges reserved
+PASS  standard user: beads sit on the buttons
+PASS  standard user: the dock brings the window back
+a request for an edge meanwhile: 0,0,120,1080
+PASS  Explorer gone: still running
+shell up on try 1, rights 8192
+with a new shell: taskbar False, work area 0,30,1920,999
+PASS  Explorer back: taskbar hidden again
+PASS  Explorer back: edges reserved again
+tray icon at 0,1646,15
+PASS  tray of a new Explorer: programs can find their icon
+PASS  tray of a new Explorer: a click reaches the program
+now: private 24.1 MB; working set 50.6 MB; handles 509
+PASS  standard user: hands back
+PASS  before Explorer: starts all the same
+shell up on try 1, rights 8192
+then: taskbar False, work area 0,30,1920,999
+PASS  before Explorer: takes over once it is there
+and after quitting: taskbar True, work area 0,0,1920,1080
+FAIL  before Explorer: hands back
+---- crashes Windows recorded
+20:40:41 Faulting application name: explorer.exe, version: 10.0.20348.6016, time stamp: 0xbb2b77cd | Faulting module name: windows.immersiveshell.serviceprovider.dll, version: 10.0.20348.6016, time stamp: 0x38784abc | Exception code: 0x80270233 | Fault offset: 0x0000000000063d20
+---- log
+2026-12-31 20:37:42 started on Windows 10 21H2 (Microsoft Basic Render Driver, software)
+2026-12-31 20:37:42 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 30 }, got IRect { l: 0, t: 0, r: 1920, b: 30 }
+2026-12-31 20:37:42 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:37 PM=1836
+2026-12-31 20:37:42 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:37:42 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:37 PM=1836
+2026-12-31 20:37:43 dock slots: Library=898; Google Chrome=953; Microsoft Edge=987; File Explorer=1021
+2026-12-31 20:37:43 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:37 PM=1836
+2026-12-31 20:37:43 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:37 PM=1836
+2026-12-31 20:37:43 10 frames, 26 fps, 32.72 ms each, worst 283.63 ms
+2026-12-31 20:37:44 dock slots: Library=815; Google Chrome=870; Microsoft Edge=925; File Explorer=980; hosted-compute-agent=1035; |=1069; Recycle Bin=1103
+2026-12-31 20:37:44 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:37 PM=1836
+2026-12-31 20:37:49 stopped
+2026-12-31 20:37:58 started on Windows 10 21H2 (Microsoft Basic Render Driver, software)
+2026-12-31 20:37:58 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 30 }, got IRect { l: 0, t: 0, r: 1920, b: 30 }
+2026-12-31 20:37:58 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:37 PM=1836
+2026-12-31 20:37:58 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:37:58 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:37 PM=1836
+2026-12-31 20:37:58 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:37 PM=1836
+2026-12-31 20:37:58 9 frames, 25 fps, 10.03 ms each, worst 44.96 ms
+2026-12-31 20:37:59 dock slots: Library=815; Google Chrome=870; Microsoft Edge=925; File Explorer=980; hosted-compute-agent=1035; |=1069; Recycle Bin=1103
+2026-12-31 20:37:59 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:37 PM=1836
+2026-12-31 20:38:00 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:05 stopped
+2026-12-31 20:38:15 started on Windows 10 21H2 (Microsoft Basic Render Driver, software)
+2026-12-31 20:38:15 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 30 }, got IRect { l: 0, t: 0, r: 1920, b: 30 }
+2026-12-31 20:38:15 bar cells: notepad=80; File=137; Edit=180; Format=234; View=291; Window=352; Help=412; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:16 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:38:16 bar cells: notepad=80; File=137; Edit=180; Format=234; View=291; Window=352; Help=412; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:16 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:16 dock slots: Library=870; Google Chrome=925; Microsoft Edge=980; File Explorer=1014; hosted-compute-agent=1048
+2026-12-31 20:38:16 dock slots: Library=788; Google Chrome=843; Microsoft Edge=898; File Explorer=953; hosted-compute-agent=1008; Notepad=1063; |=1097; Recycle Bin=1131
+2026-12-31 20:38:16 bar cells: Wapples Settings=109; Window=209; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:16 bar cells: Wapples Settings=109; Window=209; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:16 8 frames, 22 fps, 9.23 ms each, worst 32.18 ms
+2026-12-31 20:38:17 dock slots: Library=788; Google Chrome=843; Microsoft Edge=898; File Explorer=953; hosted-compute-agent=1008; Notepad=1063; |=1097; Recycle Bin=1131
+2026-12-31 20:38:17 bar cells: Wapples Settings=109; Window=209; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:25 dock slots: Library=788; Google Chrome=843; Microsoft Edge=898; File Explorer=953; hosted-compute-agent=1008; Notepad=1063; |=1097; Recycle Bin=1131
+2026-12-31 20:38:25 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:35 dock slots: Library=788; Google Chrome=843; Microsoft Edge=898; File Explorer=953; hosted-compute-agent=1008; Notepad=1063; |=1097; Recycle Bin=1131
+2026-12-31 20:38:35 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:38 dock slots: Library=788; Google Chrome=843; Microsoft Edge=898; File Explorer=953; hosted-compute-agent=1008; Notepad=1063; |=1097; Recycle Bin=1131
+2026-12-31 20:38:38 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:49 dock slots: Library=788; Google Chrome=843; Microsoft Edge=898; File Explorer=953; hosted-compute-agent=1008; Notepad=1063; Character Map=1097; |=1131
+2026-12-31 20:38:49 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:50 dock slots: Library=761; Google Chrome=816; Microsoft Edge=871; File Explorer=926; hosted-compute-agent=981; Notepad=1036; Character Map=1091; |=1125; Recycle Bin=1159
+2026-12-31 20:38:50 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:51 dock slots: Library=761; Google Chrome=816; Microsoft Edge=871; File Explorer=926; hosted-compute-agent=981; Notepad=1036; Character Map=1091; |=1125; Recycle Bin=1159
+2026-12-31 20:38:51 bar cells: hosted-compute-agent=127; File=232; Edit=275; View=322; Window=383; Help=443; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:51 dock slots: Library=761; Google Chrome=816; Microsoft Edge=871; File Explorer=926; hosted-compute-agent=981; Notepad=1036; Character Map=1091; |=1125; Recycle Bin=1159
+2026-12-31 20:38:51 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:53 dock slots: Library=761; Google Chrome=816; Microsoft Edge=871; File Explorer=926; hosted-compute-agent=981; Notepad=1036; Character Map=1091; |=1125; Recycle Bin=1159
+2026-12-31 20:38:53 bar cells: Character Map=101; File=179; Edit=222; View=269; Window=330; Help=390; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:54 bar cells: Character Map=101; File=179; Edit=222; View=269; Window=330; Help=390; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:57 bar cells: Character Map=101; File=179; Edit=222; View=269; Window=330; Help=390; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:38:59 bar cells: Character Map=101; File=179; Edit=222; View=269; Window=330; Help=390; Thu Dec 31   8:38 PM=1836
+2026-12-31 20:39:00 bar cells: Character Map=101; File=179; Edit=222; View=269; Window=330; Help=390; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:01 dock slots: Library=761; Google Chrome=816; Microsoft Edge=871; File Explorer=926; hosted-compute-agent=981; Notepad=1036; Character Map=1091; |=1125; Recycle Bin=1159
+2026-12-31 20:39:01 bar cells: Character Map=101; File=179; Edit=222; View=269; Window=330; Help=390; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:01 dock slots: Library=761; Google Chrome=816; Microsoft Edge=871; File Explorer=926; hosted-compute-agent=981; Notepad=1036; Character Map=1091; |=1125; Recycle Bin=1159
+2026-12-31 20:39:01 bar cells: File Explorer=93; File=163; Edit=206; Go=247; Window=301; Help=361; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:09 dock slots: Library=761; Google Chrome=816; Microsoft Edge=871; File Explorer=926; hosted-compute-agent=981; Notepad=1036; Character Map=1091; |=1125; Recycle Bin=1159
+2026-12-31 20:39:09 bar cells: File Explorer=93; File=163; Edit=206; Go=247; Window=301; Help=361; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:11 dock slots: Library=761; Google Chrome=816; Microsoft Edge=871; File Explorer=926; hosted-compute-agent=981; Notepad=1036; Character Map=1091; |=1125; Recycle Bin=1159
+2026-12-31 20:39:11 bar cells: File Explorer=93; File=163; Edit=206; Go=247; Window=301; Help=361; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:17 9 frames, 23 fps, 1.16 ms each, worst 2.30 ms
+2026-12-31 20:39:17 dock slots: Library=731; Google Chrome=786; Microsoft Edge=841; File Explorer=897; hosted-compute-agent=961; Notepad=1035; Character Map=1109; |=1151; Recycle Bin=1185
+2026-12-31 20:39:17 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:17 15 frames, 23 fps, 4.66 ms each, worst 33.22 ms
+2026-12-31 20:39:19 dock slots: Library=731; Google Chrome=786; Microsoft Edge=841; File Explorer=897; hosted-compute-agent=961; Notepad=1035; Character Map=1109; |=1151; Recycle Bin=1185
+2026-12-31 20:39:19 bar cells: File Explorer=93; File=163; Edit=206; Go=247; Window=301; Help=361; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:19 dock slots: Library=731; Google Chrome=786; Microsoft Edge=841; File Explorer=897; hosted-compute-agent=961; Notepad=1035; Character Map=1109; Windows PowerShell=1151; |=1185
+2026-12-31 20:39:19 bar cells: Windows PowerShell=120; File=218; Edit=261; View=308; Window=369; Help=429; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:20 dock slots: Library=704; Google Chrome=759; Microsoft Edge=814; File Explorer=869; hosted-compute-agent=928; Notepad=997; Character Map=1073; Windows PowerShell=1143; |=1181; Recycle Bin=1215
+2026-12-31 20:39:20 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:20 14 frames, 27 fps, 4.76 ms each, worst 34.78 ms
+2026-12-31 20:39:21 live glass: 8 captured updates
+2026-12-31 20:39:23 dock slots: Library=731; Google Chrome=786; Microsoft Edge=841; File Explorer=897; hosted-compute-agent=961; Notepad=1035; Character Map=1109; Windows PowerShell=1151; |=1185
+2026-12-31 20:39:23 bar cells: Windows PowerShell=120; File=218; Edit=261; View=308; Window=369; Help=429; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:23 taskbar button: 76 103d6 c086
+2026-12-31 20:39:23 taskbar button: 65 103d6 2
+2026-12-31 20:39:23 taskbar button: 64 103d6 7332
+2026-12-31 20:39:23 7 frames, 26 fps, 2.43 ms each, worst 13.76 ms
+2026-12-31 20:39:23 taskbar button: 79 103d6 203fb
+2026-12-31 20:39:23 taskbar button: 85 103d6 0
+2026-12-31 20:39:23 taskbar button: 80 103d6 c08a
+2026-12-31 20:39:23 taskbar button: 81 103d6 0
+2026-12-31 20:39:23 taskbar button: 77 103d6 c089
+2026-12-31 20:39:24 9 frames, 21 fps, 3.51 ms each, worst 16.96 ms
+2026-12-31 20:39:28 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Notepad=1008; Character Map=1063; Windows PowerShell=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:39:28 8 frames, 24 fps, 1.02 ms each, worst 1.35 ms
+2026-12-31 20:39:28 dock slots: Library=732; Google Chrome=787; Microsoft Edge=842; File Explorer=897; hosted-compute-agent=952; Notepad=1007; Character Map=1062; Windows PowerShell=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:39:28 bar cells: Windows PowerShell=120; File=218; Edit=261; View=308; Window=369; Help=429; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:28 jump list of exe:c:\windows\system32\windowspowershell\v1.0\powershell.exe: Recent Projects: Shared Notes; Tasks: Show Character Map
+2026-12-31 20:39:29 17 frames, 24 fps, 3.16 ms each, worst 18.98 ms
+2026-12-31 20:39:30 dock slots: Library=731; Google Chrome=786; Microsoft Edge=841; File Explorer=896; hosted-compute-agent=951; Notepad=1010; Windows PowerShell=1080; Character Map=1124; |=1167
+2026-12-31 20:39:30 bar cells: Character Map=101; File=179; Edit=222; View=269; Window=330; Help=390; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:30 8 frames, 25 fps, 5.52 ms each, worst 40.53 ms
+2026-12-31 20:39:31 10 frames, 24 fps, 3.11 ms each, worst 15.63 ms
+2026-12-31 20:39:36 taskbar button: 79 103d6 0
+2026-12-31 20:39:36 taskbar button: 85 103d6 0
+2026-12-31 20:39:36 taskbar button: 65 103d6 4
+2026-12-31 20:39:36 taskbar button: 64 103d6 7332
+2026-12-31 20:39:37 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Notepad=1008; Windows PowerShell=1063; Character Map=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:39:37 8 frames, 24 fps, 1.00 ms each, worst 1.33 ms
+2026-12-31 20:39:37 jump list of exe:c:\windows\system32\notepad.exe: Recent: two words here
+2026-12-31 20:39:38 8 frames, 23 fps, 3.10 ms each, worst 11.56 ms
+2026-12-31 20:39:39 jump list of exe:c:\windows\explorer.exe: Frequent: Desktop, Downloads, Pictures, Documents
+2026-12-31 20:39:44 18 frames, 23 fps, 3.32 ms each, worst 15.74 ms
+2026-12-31 20:39:49 dock slots: Library=704; Google Chrome=760; Microsoft Edge=824; File Explorer=898; hosted-compute-agent=972; Notepad=1036; Windows PowerShell=1092; Character Map=1147; |=1181; Recycle Bin=1215
+2026-12-31 20:39:49 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:39 PM=1836; EN=1641
+2026-12-31 20:39:54 Explorer says it has a new taskbar
+2026-12-31 20:39:54 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:39 PM=1836
+2026-12-31 20:39:54 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 45 }, got IRect { l: 0, t: 0, r: 1920, b: 45 }
+2026-12-31 20:39:54 bar cells: Notepad=121; File=208; Edit=273; Format=354; View=440; Window=531; Help=621; Thu Dec 31   8:39 PM=1794
+2026-12-31 20:39:54 dock slots: Library=725; Google Chrome=780; Microsoft Edge=838; File Explorer=898; hosted-compute-agent=958; Notepad=1015; Windows PowerShell=1071; Character Map=1126; |=1160; Recycle Bin=1194
+2026-12-31 20:39:54 Bottom edge: asked for IRect { l: 0, t: 958, r: 1920, b: 1080 }, got IRect { l: 0, t: 958, r: 1920, b: 1080 }
+2026-12-31 20:39:55 bar cells: Notepad=121; File=208; Edit=273; Format=354; View=440; Window=531; Help=621; Thu Dec 31   8:39 PM=1794
+2026-12-31 20:39:55 Bottom edge: asked for IRect { l: 0, t: 958, r: 1920, b: 1080 }, got IRect { l: 0, t: 958, r: 1920, b: 1080 }
+2026-12-31 20:39:55 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 45 }, got IRect { l: 0, t: 0, r: 1920, b: 45 }
+2026-12-31 20:39:55 dock slots: Library=619; Google Chrome=702; Microsoft Edge=784; File Explorer=867; hosted-compute-agent=949; Notepad=1032; Windows PowerShell=1114; Character Map=1197; |=1248; Recycle Bin=1299
+2026-12-31 20:39:55 7 frames, 20 fps, 38.05 ms each, worst 88.02 ms
+2026-12-31 20:40:00 bar cells: Notepad=121; File=208; Edit=273; Format=354; View=440; Window=531; Help=621; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:01 dock slots: Library=619; Google Chrome=702; Microsoft Edge=784; File Explorer=867; hosted-compute-agent=949; Notepad=1032; Windows PowerShell=1114; Character Map=1197; |=1248; Recycle Bin=1299
+2026-12-31 20:40:01 bar cells: Character Map=151; File=268; Edit=333; View=404; Window=495; Help=585; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:02 dock slots: Library=619; Google Chrome=702; Microsoft Edge=784; File Explorer=867; hosted-compute-agent=949; Notepad=1032; Windows PowerShell=1114; Character Map=1197; |=1248; Recycle Bin=1299
+2026-12-31 20:40:02 bar cells: Notepad=121; File=208; Edit=273; Format=354; View=440; Window=531; Help=621; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:03 dock slots: Library=581; Google Chrome=664; Microsoft Edge=746; File Explorer=831; hosted-compute-agent=925; Notepad=1032; Windows PowerShell=1139; Character Map=1233; |=1286; Recycle Bin=1337
+2026-12-31 20:40:03 bar cells: Character Map=151; File=268; Edit=333; View=404; Window=495; Help=585; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:03 12 frames, 28 fps, 7.51 ms each, worst 32.61 ms
+2026-12-31 20:40:04 dock slots: Library=575; Google Chrome=658; Microsoft Edge=740; File Explorer=825; hosted-compute-agent=922; Notepad=1032; Windows PowerShell=1143; Character Map=1239; |=1292; Recycle Bin=1343
+2026-12-31 20:40:04 bar cells: Notepad=121; File=208; Edit=273; Format=354; View=440; Window=531; Help=621; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:05 bar cells: Notepad=121; File=208; Edit=273; Format=354; View=440; Window=531; Help=621; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:05 bar cells: Notepad=121; File=208; Edit=273; Format=354; View=440; Window=531; Help=621; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:08 dock slots: Library=619; Google Chrome=702; Microsoft Edge=784; File Explorer=867; hosted-compute-agent=949; Notepad=1032; Windows PowerShell=1114; Character Map=1197; |=1248; Recycle Bin=1299
+2026-12-31 20:40:09 23 frames, 24 fps, 51.90 ms each, worst 194.62 ms
+2026-12-31 20:40:11 dock slots: Library=619; Google Chrome=702; Microsoft Edge=784; File Explorer=867; hosted-compute-agent=949; Notepad=1032; Windows PowerShell=1114; Character Map=1197; |=1248; Recycle Bin=1299
+2026-12-31 20:40:11 19 frames, 22 fps, 42.47 ms each, worst 121.46 ms
+2026-12-31 20:40:14 11 frames, 27 fps, 6.08 ms each, worst 16.83 ms
+2026-12-31 20:40:15 dock slots: Library=575; Google Chrome=658; Microsoft Edge=740; File Explorer=825; hosted-compute-agent=922; Notepad=1032; Windows PowerShell=1143; Character Map=1239; |=1292; Recycle Bin=1343
+2026-12-31 20:40:15 bar cells: Wapples Settings=163; Window=314; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:15 10 frames, 24 fps, 19.88 ms each, worst 59.89 ms
+2026-12-31 20:40:16 dock slots: Library=575; Google Chrome=658; Microsoft Edge=740; File Explorer=825; hosted-compute-agent=922; Notepad=1032; Windows PowerShell=1143; Character Map=1239; |=1292; Recycle Bin=1343
+2026-12-31 20:40:16 bar cells: Notepad=121; File=208; Edit=273; Format=354; View=440; Window=531; Help=621; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:17 Explorer says it has a new taskbar
+2026-12-31 20:40:17 live glass: 3 captured updates
+2026-12-31 20:40:17 bar cells: Notepad=121; File=208; Edit=273; Format=354; View=440; Window=531; Help=621; Thu Dec 31   8:40 PM=1794
+2026-12-31 20:40:18 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 30 }, got IRect { l: 0, t: 0, r: 1920, b: 30 }
+2026-12-31 20:40:18 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:40:18 dock slots: Library=619; Google Chrome=701; Microsoft Edge=784; File Explorer=866; hosted-compute-agent=949; Notepad=1032; Windows PowerShell=1115; Character Map=1197; |=1249; Recycle Bin=1299
+2026-12-31 20:40:18 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:40:18 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:40:18 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:40:18 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 30 }, got IRect { l: 0, t: 0, r: 1920, b: 30 }
+2026-12-31 20:40:18 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Notepad=1008; Windows PowerShell=1063; Character Map=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:40:18 7 frames, 21 fps, 15.48 ms each, worst 39.97 ms
+2026-12-31 20:40:24 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 959, r: 1920, b: 1040 }
+2026-12-31 20:40:24 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Notepad=1008; Windows PowerShell=1063; Character Map=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:40:28 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:40:28 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Notepad=1008; Windows PowerShell=1063; Character Map=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:40:29 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:40:32 stopped
+2026-12-31 20:40:56 started on Windows 10 21H2 (Microsoft Basic Render Driver, software)
+2026-12-31 20:40:56 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 30 }, got IRect { l: 0, t: 0, r: 1920, b: 30 }
+2026-12-31 20:40:56 bar cells: notepad=80; File=137; Edit=180; Format=234; View=291; Window=352; Help=412; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:40:56 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:40:56 bar cells: notepad=80; File=137; Edit=180; Format=234; View=291; Window=352; Help=412; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:40:56 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:40:56 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:40:56 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:40:56 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:40:57 10 frames, 26 fps, 6.80 ms each, worst 40.98 ms
+2026-12-31 20:40:57 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Windows PowerShell=1008; Character Map=1063; Notepad=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:40:57 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:40 PM=1836
+2026-12-31 20:41:00 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:04 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Windows PowerShell=1008; Character Map=1063; Notepad=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:41:04 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:05 dock slots: Library=706; Google Chrome=761; Microsoft Edge=816; File Explorer=871; hosted-compute-agent=926; Windows PowerShell=982; Character Map=1046; Notepad=1118; |=1162; Recycle Bin=1201
+2026-12-31 20:41:05 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:06 9 frames, 22 fps, 3.54 ms each, worst 14.14 ms
+2026-12-31 20:41:07 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Windows PowerShell=1008; Character Map=1063; Notepad=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:41:07 10 frames, 25 fps, 1.01 ms each, worst 1.83 ms
+2026-12-31 20:41:08 Explorer is not running
+2026-12-31 20:41:15 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Windows PowerShell=1008; Character Map=1063; Notepad=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:41:15 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:15 taskbar button: 76 103d6 c049
+2026-12-31 20:41:15 taskbar button: 65 103d6 4
+2026-12-31 20:41:15 taskbar button: 79 103d6 0
+2026-12-31 20:41:15 taskbar button: 64 103d6 7332
+2026-12-31 20:41:15 taskbar button: 85 103d6 0
+2026-12-31 20:41:15 taskbar button: 80 103d6 c073
+2026-12-31 20:41:15 taskbar button: 81 103d6 0
+2026-12-31 20:41:15 taskbar button: 77 103d6 c073
+2026-12-31 20:41:15 Explorer says it has a new taskbar
+2026-12-31 20:41:15 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:15 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:16 taking over from a new taskbar
+2026-12-31 20:41:16 taskbar button: 76 103d6 c04a
+2026-12-31 20:41:16 taskbar button: 79 103d6 0
+2026-12-31 20:41:16 taskbar button: 85 103d6 0
+2026-12-31 20:41:16 taskbar button: 80 103d6 c060
+2026-12-31 20:41:16 taskbar button: 81 103d6 0
+2026-12-31 20:41:16 taskbar button: 77 103d6 c060
+2026-12-31 20:41:16 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:41:16 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 30 }, got IRect { l: 0, t: 0, r: 1920, b: 30 }
+2026-12-31 20:41:16 taskbar button: 65 103d6 4
+2026-12-31 20:41:16 taskbar button: 64 103d6 7332
+2026-12-31 20:41:17 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:41:17 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:24 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:26 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:27 stopped
+2026-12-31 20:41:32 started on Windows 10 21H2 (Microsoft Basic Render Driver, software)
+2026-12-31 20:41:32 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 30 }, no answer
+2026-12-31 20:41:32 bar cells: notepad=80; File=137; Edit=180; Format=234; View=291; Window=352; Help=412; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:32 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, no answer
+2026-12-31 20:41:32 taskbar button: 76 103d6 c093
+2026-12-31 20:41:32 taskbar button: 79 103d6 0
+2026-12-31 20:41:32 taskbar button: 85 103d6 0
+2026-12-31 20:41:32 taskbar button: 80 103d6 c093
+2026-12-31 20:41:32 taskbar button: 65 103d6 4
+2026-12-31 20:41:32 taskbar button: 81 103d6 0
+2026-12-31 20:41:32 taskbar button: 64 103d6 7332
+2026-12-31 20:41:32 taskbar button: 77 103d6 c093
+2026-12-31 20:41:32 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:32 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:32 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:32 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:32 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:32 9 frames, 25 fps, 6.76 ms each, worst 27.63 ms
+2026-12-31 20:41:33 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Windows PowerShell=1008; Character Map=1063; Notepad=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:41:33 bar cells: Notepad=81; File=139; Edit=182; Format=236; View=293; Window=354; Help=414; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:42 taking over from a new taskbar
+2026-12-31 20:41:42 taskbar button: 76 103d6 c06d
+2026-12-31 20:41:42 taskbar button: 79 103d6 0
+2026-12-31 20:41:42 Bottom edge: asked for IRect { l: 0, t: 999, r: 1920, b: 1080 }, got IRect { l: 0, t: 999, r: 1920, b: 1080 }
+2026-12-31 20:41:42 taskbar button: 85 103d6 0
+2026-12-31 20:41:42 taskbar button: 80 103d6 c09a
+2026-12-31 20:41:42 taskbar button: 81 103d6 0
+2026-12-31 20:41:42 taskbar button: 77 103d6 c099
+2026-12-31 20:41:42 Top edge: asked for IRect { l: 0, t: 0, r: 1920, b: 30 }, got IRect { l: 0, t: 0, r: 1920, b: 30 }
+2026-12-31 20:41:42 taskbar button: 65 103d6 4
+2026-12-31 20:41:42 taskbar button: 64 103d6 7332
+2026-12-31 20:41:42 taskbar button: 76 103d6 c098
+2026-12-31 20:41:42 taskbar button: 79 103d6 0
+2026-12-31 20:41:42 taskbar button: 85 103d6 0
+2026-12-31 20:41:42 taskbar button: 80 103d6 c098
+2026-12-31 20:41:42 taskbar button: 81 103d6 0
+2026-12-31 20:41:42 taskbar button: 77 103d6 c049
+2026-12-31 20:41:42 dock slots: Library=733; Google Chrome=788; Microsoft Edge=843; File Explorer=898; hosted-compute-agent=953; Windows PowerShell=1008; Character Map=1063; Notepad=1118; |=1152; Recycle Bin=1186
+2026-12-31 20:41:42 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:42 taskbar button: 65 103d6 4
+2026-12-31 20:41:42 taskbar button: 64 103d6 7332
+2026-12-31 20:41:42 bar cells: Desktop=80; File=138; Edit=181; Go=222; Window=276; Help=336; Thu Dec 31   8:41 PM=1836
+2026-12-31 20:41:52 stopped
+2 failed
+
+##[error]Process completed with exit code 1.
+Post job cleanup.
+[command]"C:\Program Files\Git\bin\git.exe" version
+git version 2.56.1.windows.2
+Temporarily overriding HOME='D:\a\_temp\da6e8516-fddc-4199-afa5-f7a843ddc802' before making global git config changes
+Adding repository directory to the temporary git global config as a safe directory
+[command]"C:\Program Files\Git\bin\git.exe" config --global --add safe.directory D:\a\wapples\wapples
+[command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp core\.sshCommand
+[command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :\""
+[command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+http.https://github.com/.extraheader
+[command]"C:\Program Files\Git\bin\git.exe" config --local --unset-all http.https://github.com/.extraheader
+[command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "sh -c \"git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :\""
+[command]"C:\Program Files\Git\bin\git.exe" config --local --name-only --get-regexp ^includeIf\.gitdir:
+[command]"C:\Program Files\Git\bin\git.exe" submodule foreach --recursive "git config --local --show-origin --name-only --get-regexp remote.origin.url"
+Cleaning up orphan processes
+Terminate orphan process: pid (6532) (notepad)
+Terminate orphan process: pid (6608) (powershell)
+Terminate orphan process: pid (5052) (conhost)
+Terminate orphan process: pid (3300) (charmap)
+Terminate orphan process: pid (3416) (notepad)
+Terminate orphan process: pid (5568) (explorer)
+##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/download-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

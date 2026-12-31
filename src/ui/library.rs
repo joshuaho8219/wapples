@@ -185,7 +185,7 @@ impl Library {
                 }
             },
             Ev::Wheel(d, ..) => {
-                self.scroll.to((self.scroll.target - d * CELL_H * 0.9).clamp(0.0, self.max_scroll()));
+                self.scroll.go((self.scroll.target - d * CELL_H * 0.9).clamp(0.0, self.max_scroll()), cx.calm);
                 self.dirty = true;
             }
             Ev::Move(x, y) => {

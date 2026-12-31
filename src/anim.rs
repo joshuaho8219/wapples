@@ -27,6 +27,15 @@ impl Spring {
         self.target = target;
     }
 
+    /// Head for `target`, or be there at once when motion is unwanted.
+    pub fn go(&mut self, target: f32, calm: bool) {
+        if calm {
+            self.snap(target);
+        } else {
+            self.to(target);
+        }
+    }
+
     pub fn snap(&mut self, v: f32) {
         self.value = v;
         self.target = v;

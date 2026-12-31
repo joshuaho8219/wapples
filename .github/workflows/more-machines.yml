@@ -1,4 +1,4 @@
-# Tests that are too slow for every push: several displays, through Microsoft's sample virtual display
+# Tests too slow for every push: several displays, through Microsoft's sample virtual display
 # driver, and the older shell that Windows 10 has. Started by hand from the Actions tab.
 name: more machines
 on:

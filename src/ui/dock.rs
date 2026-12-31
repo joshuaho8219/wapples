@@ -303,10 +303,10 @@ impl Dock {
         }
         self.plate = None;
         self.dirty = true;
-        self.hide.to(if cx.cfg.dock.autohide { 1.0 } else { 0.0 });
+        self.hide.go(if cx.cfg.dock.autohide { 1.0 } else { 0.0 }, cx.calm);
         if fresh {
             self.hide.snap(1.0);
-            self.hide.to(if cx.cfg.dock.autohide { 1.0 } else { 0.0 });
+            self.hide.go(if cx.cfg.dock.autohide { 1.0 } else { 0.0 }, cx.calm);
         }
         self.arrange(cx);
         self.place_sensor();
@@ -492,7 +492,7 @@ impl Dock {
                         continue;
                     }
                     gone.leaving = true;
-                    gone.grow.to(0.0);
+                    gone.grow.go(0.0, cx.calm);
                     self.entries.push(gone);
                 }
                 let mut e = old.remove(0);
@@ -502,7 +502,7 @@ impl Dock {
                 e.pinned = pinned;
                 e.windows = windows;
                 e.leaving = false;
-                e.grow.to(1.0);
+                e.grow.go(1.0, cx.calm);
                 self.entries.push(e);
             } else {
                 let mut grow = Spring::new(if first || cx.calm { 1.0 } else { 0.0 }, 0.34, 0.86);
@@ -512,7 +512,7 @@ impl Dock {
         }
         for mut gone in old {
             gone.leaving = true;
-            gone.grow.to(0.0);
+            gone.grow.go(0.0, cx.calm);
             self.entries.push(gone);
         }
         // An entry that moved position leaves a stale twin behind.
@@ -668,7 +668,7 @@ impl Dock {
         self.dirty = true;
         cx.timers.cancel(Tick::DockHide);
         if self.hide.target > 0.5 {
-            self.hide.to(0.0);
+            self.hide.go(0.0, cx.calm);
             self.place_sensor();
         }
         if let Some(d) = &mut self.drag {
@@ -677,7 +677,7 @@ impl Dock {
             if !d.live && moved > 7.0 && self.entries[d.index].what == What::App {
                 d.live = true;
                 self.press = None;
-                self.label.to(0.0);
+                self.label.go(0.0, cx.calm);
                 cx.cmd(Cmd::ClosePreviews);
             }
             if d.live {
@@ -685,7 +685,7 @@ impl Dock {
                 return;
             }
         }
-        self.mag.to(1.0);
+        self.mag.go(1.0, cx.calm);
         if !self.expanded {
             self.expanded = true;
             self.arrange(cx);
@@ -724,15 +724,15 @@ impl Dock {
                     self.label_x.snap(x);
                     self.label_w.snap(w);
                 }
-                self.label_w.to(w);
-                self.label.to(1.0);
+                self.label_w.go(w, cx.calm);
+                self.label.go(1.0, cx.calm);
             }
-            None => self.label.to(0.0),
+            None => self.label.go(0.0, cx.calm),
         }
     }
 
-    pub fn hide_label(&mut self) {
-        self.label.to(0.0);
+    pub fn hide_label(&mut self, calm: bool) {
+        self.label.go(0.0, calm);
         self.dirty = true;
     }
 
@@ -742,8 +742,8 @@ impl Dock {
             // Keep the last position while the icons settle, so they shrink in place.
             self.cursor = Some(c);
         }
-        self.mag.to(0.0);
-        self.label.to(0.0);
+        self.mag.go(0.0, cx.calm);
+        self.label.go(0.0, cx.calm);
         self.hover = None;
         self.press = None;
         self.dirty = true;
@@ -792,7 +792,10 @@ impl Dock {
 
     pub fn timer_hide(&mut self, cx: &Ctx) {
         if cx.cfg.dock.autohide && self.hover.is_none() && self.drag.is_none() {
-            self.hide.to(1.0);
+            self.hide.go(1.0, cx.calm);
+            if cx.calm {
+                self.place_sensor();
+            }
             self.dirty = true;
         }
     }
@@ -1013,7 +1016,7 @@ impl Dock {
         }
         self.arrange(cx);
         if let Some(i) = self.hover.filter(|i| *i < self.slots.len()) {
-            self.label_x.to(self.slots[i].x + self.slots[i].size * 0.5);
+            self.label_x.go(self.slots[i].x + self.slots[i].size * 0.5, cx.calm);
         }
         busy |= self.label.step(dt);
         busy |= self.label_x.step(dt);

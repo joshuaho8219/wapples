@@ -161,7 +161,7 @@ impl Search {
         self.armed = None;
         self.files.clear();
         self.gen += 1;
-        self.side.to(if self.field.is_empty() { 1.0 } else { 0.0 });
+        self.side.go(if self.field.is_empty() { 1.0 } else { 0.0 }, cx.calm);
         if self.field.text.trim().chars().count() >= 2 && cx.cfg.search_files {
             cx.after(Tick::SearchFiles, 0.12);
         }
@@ -272,7 +272,7 @@ impl Search {
         }
         self.hits = v;
         self.pick = self.pick.min(self.hits.len().saturating_sub(1));
-        self.height.to(if self.hits.is_empty() { BAR } else { BAR + 8.0 + self.hits.len() as f32 * ROW + 8.0 });
+        self.height.go(if self.hits.is_empty() { BAR } else { BAR + 8.0 + self.hits.len() as f32 * ROW + 8.0 }, cx.calm);
         self.dirty = true;
     }
 

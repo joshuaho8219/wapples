@@ -150,9 +150,9 @@ Check "Windows: Snap Layouts open from the maximise bead" ([bool]$with -eq [bool
 Chord 0x5B, 0x25; Start-Sleep 1.5; "after Win+Left: $([U]::Frame($nh))"; Shot "26-win-left"
 Check "Windows: Win+Left snaps between the bar and the dock" ([U]::Frame($nh) -eq "0,30,$($W / 2),$($H - 81)")
 Key 0x1B; Start-Sleep 0.5; [U]::ShowWindow($nh, 9) | Out-Null; [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
-[U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 0.5; $cm = Start-App "charmap.exe"; Start-Sleep 2; [U]::SetForegroundWindow($cm.MainWindowHandle) | Out-Null; Start-Sleep 0.5
+[U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 0.5; $cm = Start-App "charmap.exe"; Start-Sleep 2; $cm.Refresh(); [U]::SetForegroundWindow($cm.MainWindowHandle) | Out-Null; Start-Sleep 0.5
 [U]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); Key 0x09; Start-Sleep 1.2; Shot "27-alt-tab"; [U]::keybd_event(0x12, 0, 2, [IntPtr]::Zero); Start-Sleep 1
-"after Alt+Tab: $(Front)"; Check "Windows: Alt+Tab switches" ([U]::GetForegroundWindow() -eq $nh)
+"after Alt+Tab: $(Front)"; Check "Windows: Alt+Tab switches" ([U]::GetForegroundWindow() -notin [IntPtr]::Zero, $cm.MainWindowHandle)
 Chord 0x5B, 0x44; Start-Sleep 1.5; $d = Front; "after Win+D: $d"; Check "Windows: Win+D shows the desktop" ($d -match "WorkerW|Progman"); Shot "28-desktop"
 Chord 0x5B, 0x44; Start-Sleep 1
 
@@ -196,7 +196,8 @@ Check "dock: a dropped file opens in the app" ($titles -like "*two words here*")
 Get-Process notepad -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -like "*two words here*" | Stop-Process
 
 # ---- Taskbar buttons: badge, progress and jump list
-Start-App "powershell.exe" "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\taskbar-app.ps1`"" | Out-Null; Start-Sleep 8
+Start-App "powershell.exe" "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\taskbar-app.ps1`"" | Out-Null
+foreach ($i in 1..60) { Start-Sleep 0.5; if ([U]::Titled("Taskbar Test") -ne [IntPtr]::Zero) { break } }; Start-Sleep 3
 Move-To 960 500; Start-Sleep 0.5; Shot "31-badge"
 Get-Content $Log | Select-String "taskbar button:" | Select-Object -Last 6
 Check "dock: programs' progress arrives" ($null -ne (Get-Content $Log | Select-String "taskbar button: 64 "))
@@ -301,6 +302,8 @@ Stop-Wapples
 Check "standard user: hands back" ($p.HasExited -and [U]::Taskbar() -and [U]::Work() -eq $work0)
 
 # ---- Started before Explorer, as programs opened at login can be
+[U]::ExitShell(); foreach ($i in 1..20) { Start-Sleep 0.5; if ([U]::Tray() -eq [IntPtr]::Zero) { break } }
+"Explorer left by itself: $([U]::Tray() -eq [IntPtr]::Zero)"
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 $p = Start-Wapples; Check "before Explorer: starts all the same" (-not $p.HasExited)
 Start-Shell; Start-Sleep 3

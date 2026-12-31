@@ -196,7 +196,7 @@ impl App {
             }
             Cmd::Previews(k, a) => {
                 if self.previews.as_ref().is_none_or(|p| p.key != k) && !self.menu.is_open() {
-                    self.dock.hide_label();
+                    self.dock.hide_label(cx.calm);
                     self.previews = None;
                     self.previews = Previews::new(cx, &k, a);
                 }
