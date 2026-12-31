@@ -1,0 +1,15 @@
+name: probe
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["tests/windows/probe.ps1"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./tests/windows/probe.ps1
