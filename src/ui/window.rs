@@ -239,10 +239,9 @@ impl Window {
 
     /// Keep this window out of screen captures. Only used while the glass is showing live screen
     /// content, where it would otherwise see itself.
-    pub fn exclude_from_capture(&self, on: bool) {
-        unsafe {
-            let _ = SetWindowDisplayAffinity(self.hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
-        }
+    /// Returns false where Windows cannot do this.
+    pub fn exclude_from_capture(&self, on: bool) -> bool {
+        unsafe { SetWindowDisplayAffinity(self.hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }).is_ok() }
     }
 }
 

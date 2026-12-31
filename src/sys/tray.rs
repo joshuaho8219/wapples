@@ -324,8 +324,7 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                         r.borrow().iter().find(|x| (x.0 == q.hwnd && x.1 == q.id) || (q.guid != [0; 16] && x.2 == q.guid)).map(|x| x.3)
                     });
                     if let Some(r) = r {
-                        let (x, y) = if q.part == 1 { (r.l, r.t) } else { (r.r, r.b) };
-                        return LRESULT(((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as isize);
+                        return LRESULT(wire::rect_answer(q.part, [r.l, r.t, r.r, r.b]));
                     }
                 }
             }

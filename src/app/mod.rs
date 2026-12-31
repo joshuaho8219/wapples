@@ -562,32 +562,36 @@ impl App {
         }
     }
 
-    /// Capture the strip behind the dock only while a window is actually under it.
+    /// Show what is really behind the dock, but only while a window is actually under it.
     fn update_live(&mut self) {
         const EXCLUDE_FROM_CAPTURE_BUILD: u32 = 19041;
         let want = self.cx.cfg.glass.live == LiveGlass::Auto
-            && !self.live_failed
             && !self.cx.status.battery.saver
             && os_build() >= EXCLUDE_FROM_CAPTURE_BUILD
             && self.dock.screen_rect().is_some_and(|r| covered(&self.cx, r));
         if !want {
-            if self.live.is_some() && !self.cx.timers.pending(Tick::LiveStop) {
+            if self.dock.is_live() && !self.cx.timers.pending(Tick::LiveStop) {
                 self.cx.after(Tick::LiveStop, 0.8);
             }
             return;
         }
         self.cx.timers.cancel(Tick::LiveStop);
-        if self.live.is_none() {
-            let (tx, core) = (self.cx.work.tx.clone(), id(self.cx.core));
-            let r = self.dock.go_live(&self.cx).map(|(p, dev)| Live::start(&self.cx.gpu, &dev, p, tx, core));
-            match r {
-                Some(Ok(l)) => self.live = Some(l),
-                Some(Err(e)) => {
-                    crate::log!("live glass is not available here, using the wallpaper: {e}");
+        if self.dock.is_live() {
+            // Without change notifications, look again whenever a window has moved.
+            if self.live.is_none() {
+                self.dock.look_beneath(&self.cx);
+            }
+            return;
+        }
+        let (tx, core) = (self.cx.work.tx.clone(), id(self.cx.core));
+        let Some((plate, device)) = self.dock.go_live(&self.cx) else { return };
+        if !self.live_failed {
+            match Live::start(&self.cx.gpu, &device, plate, tx, core) {
+                Ok(l) => self.live = Some(l),
+                Err(e) => {
+                    crate::log!("no change notifications here, so live glass updates after each move instead: {e}");
                     self.live_failed = true;
-                    self.dock.end_live();
                 }
-                None => {}
             }
         }
     }

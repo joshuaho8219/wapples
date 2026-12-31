@@ -4,6 +4,7 @@ use crate::anim::Spring;
 use crate::ctx::{draw_icon, Cmd, Ctx};
 use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
+use crate::gfx::surface::Dib;
 use crate::gfx::*;
 use crate::logic::docklayout::{layout, max_growth, Params, Slot};
 use crate::logic::tile;
@@ -14,6 +15,7 @@ use crate::sys::win::{hw, Monitor};
 use crate::ui::menu::{Item, MenuRequest, Place};
 use crate::ui::window::{Kind, Window};
 use std::collections::HashMap;
+use windows::Win32::Graphics::Dwm::DwmFlush;
 
 pub const TAG: u32 = 1;
 const GAP: f32 = 5.0;
@@ -160,17 +162,38 @@ impl Dock {
         self.win.as_ref()
     }
 
-    /// Switch to a live backdrop, returning the plate the capture should fill.
+    /// Switch to a live backdrop, returning the plate the capture should fill and its display.
     pub fn go_live(&mut self, cx: &Ctx) -> Option<(&Plate, String)> {
         let (r, w, m) = (self.region()?, self.win.as_ref()?, self.monitor.as_ref()?);
-        let p = Plate::new(&cx.gpu, r, 22.0 * w.scale).ok()?;
-        // Start from the wallpaper so there is never a blank moment.
-        if let Some(px) = cx.back.crop(TAG, r) {
-            p.upload(&cx.gpu, &px.data);
+        if !w.exclude_from_capture(true) {
+            return None;
         }
-        w.exclude_from_capture(true);
-        self.live = Some(p);
-        Some((self.live.as_ref()?, m.device.clone()))
+        self.live = Plate::new(&cx.gpu, r, 22.0 * w.scale).ok();
+        let device = m.device.clone();
+        // Wait until the dock has really left the picture, then take the first one directly: change
+        // notifications say nothing about a window that has already come to rest.
+        unsafe {
+            let _ = DwmFlush();
+            let _ = DwmFlush();
+        }
+        self.look_beneath(cx);
+        Some((self.live.as_ref()?, device))
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// Take a picture of what is under the dock right now.
+    pub fn look_beneath(&mut self, cx: &Ctx) {
+        let Some(p) = &self.live else { return };
+        let r = p.region;
+        if let Ok(d) = Dib::new(r.w(), r.h()) {
+            if d.grab_screen(r).is_ok() {
+                p.upload(&cx.gpu, d.pixels());
+                self.dirty |= p.changed(&cx.gpu);
+            }
+        }
     }
 
     pub fn end_live(&mut self) {

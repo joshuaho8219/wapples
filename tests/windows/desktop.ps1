@@ -205,7 +205,12 @@ Shot "15-maximised"; [U]::ShowWindow($n.MainWindowHandle, 9) | Out-Null
 
 # A window under the dock, which switches the glass to live screen content where that is supported
 [U]::MoveWindow($n.MainWindowHandle, 620, 560, 760, 480, $true) | Out-Null; Start-Sleep 2; Shot "15b-under-dock"
-Check "live glass draws" (Test-Path $env:WAPPLES_LIVE_PNG)
+# Notepad is pale and the wallpaper is deep blue, so the upper part of the glass says which one it shows
+function Glass { $i = [System.Drawing.Bitmap]::FromFile($env:WAPPLES_LIVE_PNG); $c = $i.GetPixel([int]($i.Width / 2), 90); $i.Dispose(); "$($c.R),$($c.G),$($c.B)"; }
+$g1 = Glass; "live glass over a pale window: $g1"
+Check "live glass shows the window beneath" ([int]$g1.Split(",")[0] -gt 215)
+[U]::MoveWindow($n.MainWindowHandle, 620, 420, 760, 480, $true) | Out-Null; Start-Sleep -Milliseconds 450
+[U]::MoveWindow($n.MainWindowHandle, 620, 620, 760, 380, $true) | Out-Null; Start-Sleep 1
 $p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 5; $p.Refresh()
 "live but still: $([math]::Round(($p.TotalProcessorTime - $c0).TotalMilliseconds, 1)) ms CPU in 5 s"
 Check "live glass rests when nothing moves" (($p.TotalProcessorTime - $c0).TotalMilliseconds -lt 250)

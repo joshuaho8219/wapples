@@ -102,6 +102,11 @@ impl App {
                         self.peek = Peek::new(cx, path, content, first);
                     }
                 }
+                Reply::LiveFailed => {
+                    crate::log!("live glass lost its change notifications");
+                    self.live = None;
+                    self.live_failed = true;
+                }
                 Reply::LiveFrame => {
                     self.dock.live_frame(cx);
                     if let Some(l) = &self.live {

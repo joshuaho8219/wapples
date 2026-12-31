@@ -99,11 +99,18 @@ pub fn is_builtin_status(guid: &Option<[u8; 16]>) -> bool {
 /// The query behind `Shell_NotifyIconGetRect`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RectQuery {
-    /// 1 asks for the top-left corner, 2 for the bottom-right.
+    /// 1 asks for the top-left corner, 2 for the width and height.
     pub part: u32,
     pub hwnd: u32,
     pub id: u32,
     pub guid: [u8; 16],
+}
+
+/// The reply: two 16-bit halves, `x`/`width` in the low one. Coordinates may be negative.
+pub fn rect_answer(part: u32, rect: [i32; 4]) -> isize {
+    let [l, t, r, b] = rect;
+    let (x, y) = if part == 1 { (l, t) } else { (r - l, b - t) };
+    ((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as i32 as isize
 }
 
 pub fn parse_rect_query(data: &[u8]) -> Option<RectQuery> {
@@ -195,6 +202,14 @@ pub mod tests {
         assert_eq!(m.guid, None);
         assert_eq!(parse(&sample(NIM_ADD, NIF_GUID, "", 0)).unwrap().guid, Some([9; 16]));
         assert_eq!(parse(&sample(NIM_SETVERSION, 0, "", 4)).unwrap().version, 4);
+    }
+
+    #[test]
+    fn icon_position_is_corner_then_size() {
+        let split = |v: isize| ((v & 0xffff) as i16, ((v >> 16) & 0xffff) as i16);
+        assert_eq!(split(rect_answer(1, [1632, 0, 1660, 30])), (1632, 0));
+        assert_eq!(split(rect_answer(2, [1632, 0, 1660, 30])), (28, 30));
+        assert_eq!(split(rect_answer(1, [-300, -40, -272, -10])), (-300, -40), "a display to the upper left");
     }
 
     #[test]

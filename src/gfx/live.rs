@@ -2,7 +2,8 @@
 //!
 //! A thread sleeps inside the desktop duplication API until the compositor reports a change,
 //! checks whether the change touches our strip of screen, and if so copies just that strip.
-//! It exists only while a window overlaps the glass.
+//! It exists only while a window overlaps the glass. The first picture is taken by the caller,
+//! because nothing is reported until something changes.
 
 use super::*;
 use crate::geom::{irect, IRect};
@@ -100,33 +101,45 @@ impl Drop for Live {
 
 fn run(j: &Job, stop: &AtomicBool, pending: &AtomicBool, tx: &Sender<Reply>, core: isize) {
     let local = j.region.offset(-j.origin.0, -j.origin.1);
+    let mut rects: Vec<RECT> = vec![RECT::default(); 64];
+    // Setbacks since the last frame that worked. A few are normal around mode changes, sign-in
+    // screens and elevation prompts.
     let mut fails = 0;
-    while !stop.load(Acquire) && fails < 20 {
+    let mut frames = 0u32;
+    while !stop.load(Acquire) {
+        if fails > 20 {
+            let _ = tx.send(Reply::LiveFailed);
+            crate::sys::core::wake(core);
+            break;
+        }
         let dup = match unsafe { j.output.DuplicateOutput(&j.d3d) } {
             Ok(d) => d,
             Err(_) => {
-                // Expected for a moment around mode changes, sign-in screens and elevation prompts.
                 fails += 1;
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
         };
-        let mut first = true;
-        let mut rects: Vec<RECT> = vec![RECT::default(); 64];
+        // Set when a change was seen but could not be copied yet.
+        let mut owed = false;
         while !stop.load(Acquire) {
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut res = None;
             match unsafe { dup.AcquireNextFrame(120, &mut info, &mut res) } {
                 Ok(()) => {}
                 Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
-                Err(_) => break,
+                Err(_) => {
+                    fails += 1;
+                    std::thread::sleep(Duration::from_millis(50));
+                    break;
+                }
             }
-            fails = 0;
             let began = Instant::now();
-            // A zero present time means only the mouse pointer moved.
-            let hit = first || (info.LastPresentTime != 0 && touched(&dup, &info, &mut rects, &local));
+            // Without a present time only the pointer moved, and the image may not be filled in at all.
+            let drawn = info.LastPresentTime != 0;
+            owed |= drawn && touched(&dup, &info, &mut rects, &local);
             let mut sent = false;
-            if hit && !pending.load(Acquire) {
+            if drawn && owed && !pending.load(Acquire) {
                 if let Some(t) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
                     let b = D3D11_BOX {
                         left: local.l as u32,
@@ -137,14 +150,16 @@ fn run(j: &Job, stop: &AtomicBool, pending: &AtomicBool, tx: &Sender<Reply>, cor
                         back: 1,
                     };
                     unsafe { j.ctx.CopySubresourceRegion(&j.dest, 0, 0, 0, 0, &t, 0, Some(&b)) };
-                    first = false;
+                    owed = false;
                     sent = true;
                 }
             }
             unsafe {
                 let _ = dup.ReleaseFrame();
             }
+            fails = 0;
             if sent {
+                frames += 1;
                 pending.store(true, Release);
                 if tx.send(Reply::LiveFrame).is_err() {
                     return;
@@ -152,12 +167,11 @@ fn run(j: &Job, stop: &AtomicBool, pending: &AtomicBool, tx: &Sender<Reply>, cor
                 crate::sys::core::wake(core);
                 // About sixty updates a second is all the eye needs here.
                 std::thread::sleep(Duration::from_millis(15).saturating_sub(began.elapsed()));
-            } else if hit {
-                // The last frame is still being drawn. Make sure its successor is not lost.
-                first = true;
-                std::thread::sleep(Duration::from_millis(4));
             }
         }
+    }
+    if std::env::var_os("WAPPLES_VERBOSE").is_some() {
+        crate::log!("live glass: {frames} captured updates");
     }
 }
 

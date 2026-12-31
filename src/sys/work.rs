@@ -72,6 +72,8 @@ pub enum Reply {
     NetworkChanged,
     /// The glass backdrop changed under a live surface.
     LiveFrame,
+    /// Screen capture stopped working.
+    LiveFailed,
 }
 
 pub enum PreviewContent {
