@@ -3,9 +3,6 @@
 name: more machines
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/more-machines.yml"]
 permissions:
   contents: read
 jobs:
@@ -20,7 +17,11 @@ jobs:
             ~/.cargo/registry
             target
           key: cross-${{ hashFiles('Cargo.lock') }}
-      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mingw-w64
+      # A package mirror that hangs should cost seconds, not the job's whole allowance.
+      - run: |
+          opt="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+          sudo apt-get $opt update -q && sudo apt-get $opt install -yq --no-install-recommends mingw-w64
+        timeout-minutes: 5
       - run: rustup target add x86_64-pc-windows-gnu
       - run: cargo build --release --target x86_64-pc-windows-gnu
       - uses: actions/upload-artifact@v4
@@ -64,3 +65,19 @@ jobs:
           $app = (Get-ChildItem idd\video\IndirectDisplay -Recurse -Filter IddSampleApp.exe | Select-Object -First 1).FullName
           "control program: $app"
           ./tests/windows/displays.ps1 -Exe wapples.exe -Plug $app -Out shots
+  older:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [desktop, features]
+    name: older-${{ matrix.test }}
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
