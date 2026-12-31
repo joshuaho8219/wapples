@@ -30,6 +30,8 @@ struct Bead {
     target: isize,
     win: Window,
     layout: Layout,
+    /// Windows draws the title bar, rather than the app.
+    plain: bool,
     /// What the target looked like when it was last examined.
     shape: (bool, u32, u32),
     drawn: Option<(bool, bool)>,
@@ -78,10 +80,10 @@ fn probe(h: isize) -> Result<Option<Layout>, Busy> {
     let w = hw(h);
     let k = unsafe { GetDpiForWindow(w) }.max(96) as f32 / 96.0;
     let (r, f) = (window_rect(w), frame_rect(w));
-    if style(w) & WS_SYSMENU.0 == 0 {
-        return Ok(None);
-    }
     if has_plain_title(h) {
+        if style(w) & WS_SYSMENU.0 == 0 {
+            return Ok(None);
+        }
         // Windows draws these buttons itself. It still answers hit tests from outside with the
         // narrower sizes of older versions, so take the position from the compositor instead.
         let mut b = RECT::default();
@@ -131,8 +133,10 @@ fn probe(h: isize) -> Result<Option<Layout>, Busy> {
         x -= step;
     }
     // Buttons are full height, so the bottom of the close button gives the middle of the row.
+    // A title-bar child will happily answer for points below itself, so stay within it.
+    let floor = (top + (64.0 * k) as i32).min(if who == w { i32::MAX } else { window_rect(who).b });
     let mut bottom = y;
-    while bottom < top + (64.0 * k) as i32 && hit(who, x0, bottom + 2)? == HTCLOSE {
+    while bottom + 2 < floor && hit(who, x0, bottom + 2)? == HTCLOSE {
         bottom += 2;
     }
     let buttons: Vec<(Button, i32)> = found.iter().filter(|v| v.2 - v.1 >= (24.0 * k) as i32).map(|v| (v.0, r.r - (v.1 + v.2) / 2)).collect();
@@ -166,25 +170,24 @@ impl Beads {
             if i.is_none_or(|i| self.list[i].shape != shape) {
                 let layout = match probe(h) {
                     Ok(Some(l)) => l,
-                    Ok(None) => {
-                        if let Some(i) = i {
+                    // No buttons, or no answer. A window still being set up looks just like one that has
+                    // none, so ask a few more times before leaving it alone for good.
+                    r => {
+                        if let (Ok(None), Some(i)) = (&r, i) {
                             self.list.remove(i);
                         }
-                        self.skip.push((h, shape.1, zoomed));
-                        continue;
-                    }
-                    Err(Busy) => {
-                        // Still starting up, or running with higher rights than ours. Try a few more times.
                         let n = self.tries.entry(h).or_insert(0);
                         *n += 1;
-                        if *n > 4 {
+                        if *n > 3 {
+                            self.tries.remove(&h);
                             self.skip.push((h, shape.1, zoomed));
                         } else {
-                            cx.after(crate::event::Tick::BeadsSync, 1.0);
+                            cx.after(crate::event::Tick::BeadsSync, 0.8);
                         }
                         continue;
                     }
                 };
+                self.tries.remove(&h);
                 match i {
                     Some(i) => {
                         let b = &mut self.list[i];
@@ -196,7 +199,7 @@ impl Beads {
                     }
                     None => {
                         if let Some(win) = Window::layered("Beads") {
-                            self.list.push(Bead { target: h, win, layout, shape, drawn: None });
+                            self.list.push(Bead { target: h, win, layout, plain: has_plain_title(h), shape, drawn: None });
                         }
                     }
                 }
@@ -255,6 +258,15 @@ fn has_plain_title(h: isize) -> bool {
 }
 
 impl Bead {
+    /// Classic windows often keep a light title bar in dark mode; the capsule should match it.
+    fn dark_title(&self, cx: &Ctx) -> bool {
+        if !self.plain {
+            return cx.dark;
+        }
+        let mut v = 0i32;
+        unsafe { DwmGetWindowAttribute(hw(self.target), DWMWA_USE_IMMERSIVE_DARK_MODE, &mut v as *mut _ as _, 4) }.is_ok() && v != 0
+    }
+
     fn place(&mut self, cx: &Ctx) {
         let w = hw(self.target);
         let r = window_rect(w);
@@ -265,10 +277,11 @@ impl Bead {
         let x = r.r - far - pad;
         let y = r.t + self.layout.y - bh / 2;
         let active = self.target == cx.desk.active;
-        let look = (active, cx.dark);
+        let dark = self.dark_title(cx);
+        let look = (active, dark);
         if self.drawn != Some(look) {
             let centres: Vec<(Button, f32)> = self.layout.buttons.iter().map(|b| (b.0, (r.r - b.1 - x) as f32)).collect();
-            let px = render(bw as u32, bh as u32, &centres, k, active, cx.dark);
+            let px = render(bw as u32, bh as u32, &centres, k, active, dark);
             if let Ok(d) = Dib::new(bw, bh) {
                 d.write(&px.data);
                 let _ = d.push_to_layered(self.win.hwnd, 255);

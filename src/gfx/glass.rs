@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::geom::{irect, lerp, smoothstep, Color, IRect, Rect};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 pub const MAX_SHAPES: usize = 16;
 const SRC: &str = include_str!("glass.hlsl");
@@ -222,6 +222,7 @@ pub struct Plate {
     up: Vec<Tex>,
     /// Mean luminance, 0..1, for choosing legible text colours.
     pub luma: Cell<f32>,
+    last: RefCell<Vec<u8>>,
 }
 
 impl Plate {
@@ -237,7 +238,7 @@ impl Plate {
         let at = |l: u32| Tex::new(&gpu.d3d, (w >> l).max(2), (h >> l).max(2));
         let down = (1..=levels).map(at).collect::<Result<Vec<_>>>()?;
         let up = (1..levels).rev().map(at).collect::<Result<Vec<_>>>()?;
-        Ok(Plate { region, sharp, down, up, luma: Cell::new(0.5) })
+        Ok(Plate { region, sharp, down, up, luma: Cell::new(0.5), last: RefCell::default() })
     }
 
     pub fn soft(&self) -> &Tex {
@@ -252,11 +253,18 @@ impl Plate {
         self.refresh(gpu);
     }
 
-    /// Measure brightness from the smallest blur level, which is only a few hundred pixels.
-    pub fn measure(&self, gpu: &Gpu) {
-        if let Some(px) = self.down.last().and_then(|t| t.read(gpu).ok()) {
-            self.luma.set(mean_luma(&px));
+    /// Whether the contents differ from the last time this was asked, judged on a quarter-size copy.
+    /// Redrawing the glass is itself a change to the screen, so without this check a live backdrop
+    /// could keep itself awake for ever.
+    pub fn changed(&self, gpu: &Gpu) -> bool {
+        let Some(px) = self.down.get(1).or(self.down.last()).and_then(|t| t.read(gpu).ok()) else { return true };
+        let mut last = self.last.borrow_mut();
+        if *last == px {
+            return false;
         }
+        self.luma.set(mean_luma(&px));
+        *last = px;
+        true
     }
 
     /// Rebuild the blurred copy after `sharp` changed.

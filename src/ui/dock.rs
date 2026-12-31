@@ -63,7 +63,6 @@ pub struct Dock {
     pub plate: Option<Plate>,
     /// Used instead of `plate` while something is moving under the dock.
     live: Option<Plate>,
-    measured: f64,
     stamp: u32,
     entries: Vec<Entry>,
     cursor: Option<(f32, f32)>,
@@ -97,7 +96,6 @@ impl Default for Dock {
             monitor: None,
             plate: None,
             live: None,
-            measured: 0.0,
             stamp: 0,
             entries: vec![],
             cursor: None,
@@ -187,11 +185,7 @@ impl Dock {
     pub fn live_frame(&mut self, cx: &Ctx) {
         if let Some(p) = &self.live {
             p.refresh(&cx.gpu);
-            if cx.now - self.measured > 0.3 {
-                self.measured = cx.now;
-                p.measure(&cx.gpu);
-            }
-            self.dirty = true;
+            self.dirty |= p.changed(&cx.gpu);
         }
     }
 
@@ -984,8 +978,12 @@ impl Dock {
             What::Trash => Sym::Trash,
             _ => return,
         };
-        let on_light = matches!(style, IconStyle::Tiles | IconStyle::Original) && e.what == What::Trash;
-        let col = if on_light { hex(0x4a5160) } else { Color::WHITE };
+        let col = match style {
+            // Matches the single tone other clear icons take on.
+            IconStyle::Clear => if cx.dark { Color::WHITE } else { hex(0x292c34) },
+            IconStyle::Tiles | IconStyle::Original if e.what == What::Trash => hex(0x4a5160),
+            _ => Color::WHITE,
+        };
         if e.what == What::Trash && cx.status.trash_items > 0 {
             // Scraps of paper peeking over the rim.
             let s = r.w;

@@ -148,6 +148,10 @@ $n = $apps[2]; $n.Refresh(); [U]::SetForegroundWindow($n.MainWindowHandle) | Out
 Check "maximised windows leave room" ([U]::Frame($n.MainWindowHandle) -eq "0,30,$W,$($H - 81)")
 Shot "15-maximised"; [U]::ShowWindow($n.MainWindowHandle, 9) | Out-Null
 
+# A window under the dock, which switches the glass to live screen content where that is supported
+[U]::MoveWindow($n.MainWindowHandle, 620, 560, 760, 480, $true) | Out-Null; Start-Sleep 2; Shot "15b-under-dock"
+[U]::MoveWindow($n.MainWindowHandle, 680, 300, 760, 480, $true) | Out-Null; Start-Sleep 2
+
 # Dark mode, switched the way Windows Settings does it
 $k = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize"
 Set-ItemProperty $k AppsUseLightTheme 0; Set-ItemProperty $k SystemUsesLightTheme 0
@@ -163,12 +167,19 @@ Check "taskbar back after quit" ([U]::Taskbar() -eq $tb0)
 Check "work area back after quit" ([U]::Work() -eq $work0)
 Shot "17-after-quit"
 
-# Second run, with a built-in wallpaper
+# Second run: light mode, a built-in wallpaper, and a tidy desktop
+Set-ItemProperty $k AppsUseLightTheme 1; Set-ItemProperty $k SystemUsesLightTheme 1
+$o = [IntPtr]::Zero; [U]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, "ImmersiveColorSet", 2, 500, [ref]$o) | Out-Null
+foreach ($w in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -notin "explorer", "notepad", "wapples" }) { [U]::ShowWindow($w.MainWindowHandle, 6) | Out-Null }
 $sf = "$env:APPDATA/Wapples/settings.json"; $j = Get-Content $sf -Raw | ConvertFrom-Json
-$j.wallpaper.theme = "lagoon"; $j | ConvertTo-Json -Depth 8 | Set-Content $sf -Encoding utf8
+$j.wallpaper.theme = "orchard"; $j | ConvertTo-Json -Depth 8 | Set-Content $sf -Encoding utf8
 
 # Forced kill: only the guardian can put things right
-$p = Start-Process $Exe -PassThru; Start-Sleep 8; Shot "18-wallpaper"
+$p = Start-Process $Exe -PassThru; Start-Sleep 7
+$n.Refresh(); [U]::MoveWindow($n.MainWindowHandle, 1130, 430, 770, 565, $true) | Out-Null
+$x = [U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "CabinetWClass", $null); [U]::MoveWindow($x, 170, 90, 1010, 620, $true) | Out-Null; [U]::SetForegroundWindow($x) | Out-Null
+Start-Sleep 2; foreach ($dx in 150, 90, 40, 6) { Move-To ($cx - $dx) ($H - 40); Start-Sleep -Milliseconds 70 }
+Start-Sleep -Milliseconds 330; Shot "18-wallpaper"; Move-To 900 300; Start-Sleep 1
 Check "taskbar hidden again" (-not [U]::Taskbar())
 Stop-Process -Id $p.Id -Force; Start-Sleep 3
 Check "taskbar back after a crash" ([U]::Taskbar() -eq $tb0)

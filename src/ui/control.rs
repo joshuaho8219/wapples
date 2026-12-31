@@ -389,9 +389,12 @@ impl Control {
                     What::Quick => (Sym::Controls, "Windows", false),
                     _ => (Sym::Bell, "Alerts", false),
                 };
-                let col = if on { cx.accent } else { ink };
+                if on {
+                    c.fill_round(r, 20.0, cx.accent);
+                }
+                let col = if on { on_accent(cx.accent) } else { ink };
                 c.symbol(sym, Rect::from_center(r.cx(), r.y + 25.0, 23.0, 23.0), col);
-                c.text(name, rect(r.x, r.y + 40.0, r.w, 15.0), Style::new(10.5).medium().center(), if on { cx.accent } else { ink.alpha(0.72) });
+                c.text(name, rect(r.x, r.y + 40.0, r.w, 15.0), Style::new(10.5).medium().center(), if on { col } else { ink.alpha(0.72) });
             }
         }
     }
