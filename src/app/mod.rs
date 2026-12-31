@@ -152,6 +152,7 @@ impl App {
                 return;
             }
             taskbar::remember(&mut self.cx.cfg.restore.taskbar_state);
+            self.cx.cfg.restore.owner = std::process::id();
             // Record how to undo this before doing it.
             self.save();
             taskbar::spawn_guardian();
@@ -752,7 +753,7 @@ pub fn start(cfg: Settings) -> i32 {
     // Whatever happens, never leave the user without a taskbar.
     std::panic::set_hook(Box::new(|i| {
         crate::log!("fatal: {i}");
-        taskbar::restore_if_needed();
+        taskbar::restore_if_needed(None);
     }));
     let core = match core::create() {
         Ok(h) => h,
@@ -768,7 +769,7 @@ pub fn start(cfg: Settings) -> i32 {
         }
         Err(e) => {
             crate::log!("could not start: {e}");
-            taskbar::restore_if_needed();
+            taskbar::restore_if_needed(None);
             1
         }
     }

@@ -31,8 +31,9 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: win-${{ hashFiles('Cargo.lock') }}
-      - run: cargo build --release
+          key: win-gnu-${{ hashFiles('Cargo.lock') }}
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: cargo build --release --target x86_64-pc-windows-gnu
       - uses: actions/cache/save@v4
         # Save straight after building, so a failed desktop check does not throw the work away.
         continue-on-error: true
@@ -40,14 +41,14 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: win-${{ hashFiles('Cargo.lock') }}
+          key: win-gnu-${{ hashFiles('Cargo.lock') }}
       - name: Run on a real desktop
         shell: pwsh
-        run: ./tests/windows/desktop.ps1 -Exe target/release/wapples.exe -Out shots
+        run: ./tests/windows/desktop.ps1 -Exe target/x86_64-pc-windows-gnu/release/wapples.exe -Out shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: wapples-windows
           path: |
-            target/release/wapples.exe
+            target/x86_64-pc-windows-gnu/release/wapples.exe
             shots

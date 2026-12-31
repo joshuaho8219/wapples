@@ -273,6 +273,18 @@ pub struct Wallpaper {
 pub struct Restore {
     /// `ABM_GETSTATE` value from before the taskbar was hidden.
     pub taskbar_state: Option<u32>,
+    /// Process that hid it. A guardian only cleans up after the instance it was watching.
+    pub owner: u32,
+}
+
+impl Restore {
+    /// Take the saved state if it is there to be restored by `whose` guardian (or by anyone).
+    pub fn claim(&mut self, whose: Option<u32>) -> Option<u32> {
+        if whose.is_some_and(|p| p != self.owner) {
+            return None;
+        }
+        self.taskbar_state.take()
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -411,6 +423,16 @@ mod tests {
         Settings::default().save(&p).unwrap();
         assert_eq!(Settings::load(&p), Settings::default());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_guardian_only_restores_for_its_own_instance() {
+        let saved = Restore { taskbar_state: Some(2), owner: 500 };
+        assert_eq!(saved.clone().claim(Some(499)), None, "an older guardian must leave a newer instance alone");
+        let mut s = saved.clone();
+        assert_eq!(s.claim(Some(500)), Some(2));
+        assert_eq!(s.claim(Some(500)), None, "restoring twice does nothing");
+        assert_eq!(saved.clone().claim(None), Some(2), "start-up and --restore clean up after anyone");
     }
 
     #[test]

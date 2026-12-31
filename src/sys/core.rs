@@ -102,7 +102,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_QUERYENDSESSION => return LRESULT(1),
         WM_ENDSESSION if wp.0 != 0 => {
             // Windows may end the process as soon as this returns, so restore here and now.
-            crate::sys::taskbar::restore_if_needed();
+            crate::sys::taskbar::restore_if_needed(None);
             push(me, Ev::EndSession);
             return LRESULT(0);
         }

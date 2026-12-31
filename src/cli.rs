@@ -37,7 +37,7 @@ pub fn main() -> i32 {
         }
         "--restore" => {
             // Works even if the saved state is gone.
-            if !taskbar::restore_if_needed() {
+            if !taskbar::restore_if_needed(None) {
                 taskbar::show(None);
             }
             return 0;
@@ -93,7 +93,7 @@ pub fn main() -> i32 {
         m
     };
     // A previous run may have ended without cleaning up.
-    taskbar::restore_if_needed();
+    taskbar::restore_if_needed(None);
     crate::app::start(Settings::load(&settings_path()))
 }
 

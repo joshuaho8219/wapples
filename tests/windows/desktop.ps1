@@ -84,6 +84,7 @@ Shot "00-before"
 
 # The first-run welcome is covered by its own screenshot; the rest of the tour starts from a set-up desktop.
 $env:WAPPLES_VERBOSE = "1"
+$env:WAPPLES_LIVE_PNG = "$((Resolve-Path $Out).Path)/15c-live-dock.png"
 $p = Start-Process $Exe -PassThru
 Start-Sleep 7
 Check "still running after start" (-not $p.HasExited)
@@ -140,7 +141,7 @@ Key 0x20; Start-Sleep 1.5; Shot "13-peek"; Key 0x1B; Start-Sleep -Milliseconds 5
 $p.Refresh(); Check "still running after a tour" (-not $p.HasExited)
 if (-not $p.HasExited) { "after tour: private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB" }
 
-Shot "14-explorer"
+Start-Sleep 2; Shot "14-explorer"
 
 # A maximised window belongs between the bar and the dock
 $n = $apps[2]; $n.Refresh(); [U]::SetForegroundWindow($n.MainWindowHandle) | Out-Null; [U]::ShowWindow($n.MainWindowHandle, 3) | Out-Null; Start-Sleep 2
@@ -150,7 +151,11 @@ Shot "15-maximised"; [U]::ShowWindow($n.MainWindowHandle, 9) | Out-Null
 
 # A window under the dock, which switches the glass to live screen content where that is supported
 [U]::MoveWindow($n.MainWindowHandle, 620, 560, 760, 480, $true) | Out-Null; Start-Sleep 2; Shot "15b-under-dock"
-[U]::MoveWindow($n.MainWindowHandle, 680, 300, 760, 480, $true) | Out-Null; Start-Sleep 2
+Check "live glass draws" (Test-Path $env:WAPPLES_LIVE_PNG)
+$p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 5; $p.Refresh()
+"live but still: $([math]::Round(($p.TotalProcessorTime - $c0).TotalMilliseconds, 1)) ms CPU in 5 s"
+Check "live glass rests when nothing moves" (($p.TotalProcessorTime - $c0).TotalMilliseconds -lt 250)
+[U]::MoveWindow($n.MainWindowHandle, 680, 300, 760, 480, $true) | Out-Null; Start-Sleep 2; Shot "15d-dock-back"
 
 # Dark mode, switched the way Windows Settings does it
 $k = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize"
@@ -170,7 +175,7 @@ Shot "17-after-quit"
 # Second run: light mode, a built-in wallpaper, and a tidy desktop
 Set-ItemProperty $k AppsUseLightTheme 1; Set-ItemProperty $k SystemUsesLightTheme 1
 $o = [IntPtr]::Zero; [U]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, "ImmersiveColorSet", 2, 500, [ref]$o) | Out-Null
-foreach ($w in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -notin "explorer", "notepad", "wapples" }) { [U]::ShowWindow($w.MainWindowHandle, 6) | Out-Null }
+foreach ($pr in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -notin "explorer", "notepad", "wapples" }) { [U]::ShowWindow($pr.MainWindowHandle, 6) | Out-Null }
 $sf = "$env:APPDATA/Wapples/settings.json"; $j = Get-Content $sf -Raw | ConvertFrom-Json
 $j.wallpaper.theme = "orchard"; $j | ConvertTo-Json -Depth 8 | Set-Content $sf -Encoding utf8
 

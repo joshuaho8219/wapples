@@ -960,6 +960,12 @@ impl Dock {
             c.text(&self.label_text, r.inset(8.0, 0.0), LABEL, ink.alpha(clamp01((lv - 0.5) * 2.4)));
         }
         let _ = c.end();
+        // The dock cannot be seen in screenshots while it is live, so tests ask it for a picture.
+        if let (Some(_), Some(p)) = (&self.live, std::env::var_os("WAPPLES_LIVE_PNG")) {
+            if let Ok(px) = surface.read(&gpu) {
+                let _ = image::save_png(&gpu.wic, std::path::Path::new(&p), surface.w, surface.h, &px);
+            }
+        }
         let _ = surface.present(&gpu);
     }
 

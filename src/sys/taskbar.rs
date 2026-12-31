@@ -102,21 +102,22 @@ pub fn spawn_guardian() {
 pub fn guard(pid: u32) {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
-            restore_if_needed();
+            restore_if_needed(Some(pid));
             return;
         };
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
         WaitForSingleObject(p, INFINITE);
         let _ = CloseHandle(p);
     }
-    restore_if_needed();
+    restore_if_needed(Some(pid));
 }
 
-/// Put the taskbar back if the saved state says it is still ours to put back.
-pub fn restore_if_needed() -> bool {
+/// Put the taskbar back if the saved state says it still needs it. `whose` limits this to state
+/// left by one particular process.
+pub fn restore_if_needed(whose: Option<u32>) -> bool {
     let path = crate::settings::settings_path();
     let mut s = crate::settings::Settings::load(&path);
-    let Some(st) = s.restore.taskbar_state.take() else { return false };
+    let Some(st) = s.restore.claim(whose) else { return false };
     crate::log!("restoring the taskbar");
     show(Some(st));
     let _ = s.save(&path);

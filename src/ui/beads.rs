@@ -42,7 +42,8 @@ pub struct Beads {
     list: Vec<Bead>,
     /// Windows without standard buttons, so they are not asked again: (window, style, zoomed).
     skip: Vec<(isize, u32, bool)>,
-    tries: std::collections::HashMap<isize, u8>,
+    /// Windows that have not shown any buttons yet: attempts so far, and when the last one was.
+    tries: std::collections::HashMap<isize, (u8, f64)>,
     /// Classic windows whose title bar was made translucent.
     glassy: Vec<isize>,
 }
@@ -167,6 +168,11 @@ impl Beads {
                 continue;
             }
             let i = self.list.iter().position(|b| b.target == h);
+            // A window opening sets off a burst of events. Space the attempts out in time, so they are
+            // not all spent before its title bar exists.
+            if self.tries.get(&h).is_some_and(|t| cx.now - t.1 < 0.7) {
+                continue;
+            }
             if i.is_none_or(|i| self.list[i].shape != shape) {
                 let layout = match probe(h) {
                     Ok(Some(l)) => l,
@@ -176,9 +182,9 @@ impl Beads {
                         if let (Ok(None), Some(i)) = (&r, i) {
                             self.list.remove(i);
                         }
-                        let n = self.tries.entry(h).or_insert(0);
-                        *n += 1;
-                        if *n > 3 {
+                        let n = self.tries.entry(h).or_insert((0, 0.0));
+                        *n = (n.0 + 1, cx.now);
+                        if n.0 > 4 {
                             self.tries.remove(&h);
                             self.skip.push((h, shape.1, zoomed));
                         } else {
