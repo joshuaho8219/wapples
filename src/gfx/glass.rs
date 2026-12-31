@@ -252,6 +252,13 @@ impl Plate {
         self.refresh(gpu);
     }
 
+    /// Measure brightness from the smallest blur level, which is only a few hundred pixels.
+    pub fn measure(&self, gpu: &Gpu) {
+        if let Some(px) = self.down.last().and_then(|t| t.read(gpu).ok()) {
+            self.luma.set(mean_luma(&px));
+        }
+    }
+
     /// Rebuild the blurred copy after `sharp` changed.
     pub fn refresh(&self, gpu: &Gpu) {
         gpu.glass.blur(&gpu.ctx, self);

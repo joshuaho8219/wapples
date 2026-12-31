@@ -101,6 +101,12 @@ impl Bar {
         self.edge.as_ref().map(AppBar::code)
     }
 
+    pub fn register(&mut self) {
+        if let Some(e) = &mut self.edge {
+            e.register();
+        }
+    }
+
     pub fn reapply(&mut self) {
         if let Some(e) = &mut self.edge {
             e.apply();
@@ -145,7 +151,8 @@ impl Bar {
         if cx.cfg.bar.app_menus {
             let native = active.as_ref().map(|a| menus::titles(a.hwnd)).unwrap_or_default();
             let explorer = active.as_ref().is_none_or(|a| a.key.ends_with(r"\explorer.exe"));
-            if native.is_empty() {
+            let ours = active.as_ref().is_some_and(|a| a.key == crate::sys::apps::SETTINGS);
+            if native.is_empty() && !ours {
                 put(&mut x, What::File, "File".into(), TEXT, 10.0, 0.0);
                 put(&mut x, What::Edit, "Edit".into(), TEXT, 10.0, 0.0);
                 if explorer {
@@ -167,7 +174,7 @@ impl Bar {
             if !window_done {
                 put(&mut x, What::Window, "Window".into(), TEXT, 10.0, 0.0);
             }
-            if native.is_empty() {
+            if native.is_empty() && !ours {
                 put(&mut x, What::Help, "Help".into(), TEXT, 10.0, 0.0);
             }
         }
@@ -243,6 +250,7 @@ impl Bar {
                 _ => None,
             });
             tray::set_rects(v.collect());
+            tray::set_bar(self.win.rect);
         }
     }
 

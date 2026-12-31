@@ -3,7 +3,7 @@
 use crate::ctx::*;
 use crate::event::{self, Ev, Tick, Timers};
 use crate::geom::*;
-use crate::gfx::{image, wallpaper, Gpu};
+use crate::gfx::{image, live::Live, wallpaper, Gpu};
 use crate::settings::*;
 use crate::sys::core::EventHooks;
 use crate::sys::tray::TrayHost;
@@ -14,7 +14,7 @@ use crate::ui::bar::Bar;
 use crate::ui::beads::Beads;
 use crate::ui::calendar::Calendar;
 use crate::ui::control::Control;
-use crate::ui::dock::Dock;
+use crate::ui::dock::{covered, Dock};
 use crate::ui::library::Library;
 use crate::ui::menu::Menu;
 use crate::ui::overview::Overview;
@@ -63,8 +63,12 @@ pub struct App {
     /// Settings as last applied, to work out what an edit actually changed.
     applied: Settings,
     space_key: bool,
+    live: Option<Live>,
+    /// Set after a failure, so an unsupported system is not asked again and again.
+    live_failed: bool,
     hooks: EventHooks,
     quit: bool,
+    relaunch: bool,
     /// "TaskbarCreated" broadcasts to ignore because we sent them.
     own_announce: f64,
     locked: bool,
@@ -106,7 +110,7 @@ impl App {
         cx.status.volume = cx.status.audio.as_ref().and_then(|a| a.get());
         cx.status.network = status::network();
         status::watch_network(cx.work.tx.clone(), id(core));
-        let mut app = App { cx, dock: Dock::default(), bars: vec![], menu: Menu::default(), control: None, calendar: None, search: None, library: None, overview: None, previews: None, peek: None, peeking: None, prefs: None, beads: Beads::default(), corners: vec![], applied: Settings::default(), space_key: false, hooks: EventHooks::new(core), quit: false, own_announce: -10.0, locked: false, closed_by_click: -1.0, settings_file: settings_path() };
+        let mut app = App { cx, dock: Dock::default(), bars: vec![], menu: Menu::default(), control: None, calendar: None, search: None, library: None, overview: None, previews: None, peek: None, peeking: None, prefs: None, beads: Beads::default(), corners: vec![], applied: Settings::default(), space_key: false, live: None, live_failed: false, hooks: EventHooks::new(core), quit: false, relaunch: false, own_announce: -10.0, locked: false, closed_by_click: -1.0, settings_file: settings_path() };
         app.read_theme();
         app.take_over();
         app.start_tray();
@@ -138,6 +142,12 @@ impl App {
 
     fn take_over(&mut self) {
         if self.cx.cfg.hide_taskbar {
+            if taskbar::explorer_tray().is_none() {
+                // Started before Explorer, as can happen at login. Reading its settings now would
+                // record the wrong thing to restore later.
+                self.cx.after(Tick::TaskbarRecheck, 1.0);
+                return;
+            }
             taskbar::remember(&mut self.cx.cfg.restore.taskbar_state);
             // Record how to undo this before doing it.
             self.save();
@@ -179,6 +189,7 @@ impl App {
         self.prefs = None;
         self.corners.clear();
         self.unregister_keys();
+        self.stop_live();
         self.beads.clear();
         self.restore_wallpaper();
         self.bars.clear();
@@ -217,6 +228,7 @@ impl App {
 
     fn setup_all(&mut self) {
         self.setup_bars();
+        self.stop_live();
         self.dock.setup(&mut self.cx);
         self.cx.after(Tick::Clock, 0.0);
     }
@@ -421,8 +433,10 @@ impl App {
         if new.bar != old.bar || new.font != old.font {
             self.setup_bars();
         }
-        if new.dock != old.dock {
+        if new.dock != old.dock || new.glass.live != old.glass.live {
+            self.stop_live();
             self.dock.setup(&mut self.cx);
+            self.update_live();
         }
         if theme || new.glass != old.glass || new.font != old.font || new.accent != old.accent {
             self.theme_changed();
@@ -470,11 +484,17 @@ impl App {
         }
         if changed || active {
             self.dock.sync(&mut self.cx);
+            if self.dock.outgrown() {
+                self.stop_live();
+                self.dock.setup(&mut self.cx);
+            }
             self.dock.redraw();
             self.relayout_bars();
-            self.beads.sync(&mut self.cx);
         }
+        // Coming to the front lifts a window above its own beads even when nothing else changed.
+        self.beads.sync(&mut self.cx);
         self.check_fullscreen();
+        self.update_live();
         self.check_space();
         if self.peek.is_some() && !explorer::is_explorer(unsafe { GetForegroundWindow() }) {
             self.peek = None;
@@ -492,6 +512,38 @@ impl App {
             let on = full(&b.monitor);
             b.suspend(on);
         }
+    }
+
+    /// Capture the strip behind the dock only while a window is actually under it.
+    fn update_live(&mut self) {
+        const EXCLUDE_FROM_CAPTURE_BUILD: u32 = 19041;
+        let want = self.cx.cfg.glass.live == LiveGlass::Auto && !self.live_failed && !self.cx.status.battery.saver && os_build() >= EXCLUDE_FROM_CAPTURE_BUILD && self.dock.screen_rect().is_some_and(|r| covered(&self.cx, r));
+        if !want {
+            if self.live.is_some() && !self.cx.timers.pending(Tick::LiveStop) {
+                self.cx.after(Tick::LiveStop, 0.8);
+            }
+            return;
+        }
+        self.cx.timers.cancel(Tick::LiveStop);
+        if self.live.is_none() {
+            let (tx, core) = (self.cx.work.tx.clone(), id(self.cx.core));
+            let r = self.dock.go_live(&self.cx).map(|(p, dev)| Live::start(&self.cx.gpu, &dev, p, tx, core));
+            match r {
+                Some(Ok(l)) => self.live = Some(l),
+                Some(Err(e)) => {
+                    crate::log!("live glass is not available here, using the wallpaper: {e}");
+                    self.live_failed = true;
+                    self.dock.end_live();
+                }
+                None => {}
+            }
+        }
+    }
+
+    fn stop_live(&mut self) {
+        // The thread writes into the dock's plate, so it goes first.
+        self.live = None;
+        self.dock.end_live();
     }
 
     fn replies(&mut self) {
@@ -516,6 +568,8 @@ impl App {
                         }
                         cx.cfg.dock.pins = Some(v);
                         cx.save_soon();
+                        self.live = None;
+                        self.dock.end_live();
                         self.dock.setup(cx);
                     }
                 }
@@ -591,7 +645,12 @@ impl App {
                         self.peek = Peek::new(cx, path, content, first);
                     }
                 }
-                Reply::LiveFrame => {}
+                Reply::LiveFrame => {
+                    self.dock.live_frame(cx);
+                    if let Some(l) = &self.live {
+                        l.consumed();
+                    }
+                }
             }
         }
     }
@@ -878,20 +937,29 @@ impl App {
             Tick::SaveSettings => self.save(),
             Tick::IndexApps => cx.work.send(Job::IndexApps),
             Tick::Backdrop => cx.reload_backdrops(),
+            Tick::LiveStop => self.stop_live(),
             Tick::Overlap => {
                 self.check_fullscreen();
+                self.update_live();
                 self.beads.sync(&mut self.cx);
             }
             Tick::TaskbarRecheck => {
                 if cx.cfg.hide_taskbar {
-                    taskbar::hide();
-                    self.hooks.watch_taskbar();
-                    if let Some(t) = &cx.tray {
+                    if cx.cfg.restore.taskbar_state.is_none() {
+                        self.take_over();
+                    } else {
+                        taskbar::hide();
+                        self.hooks.watch_taskbar();
+                    }
+                    if let Some(t) = &self.cx.tray {
                         t.stay_first();
                     }
                 }
-                self.dock.setup(&mut self.cx);
+                self.dock.register_bar();
+                self.bars.iter_mut().for_each(Bar::register);
+                self.refresh_windows();
             }
+            Tick::BeadsSync => self.beads.sync(cx),
             Tick::DisplaySettled => {
                 cx.monitors = monitors();
                 if !cx.monitors.is_empty() {
@@ -902,7 +970,6 @@ impl App {
                     self.use_wallpaper(&t);
                 }
             }
-            _ => {}
         }
     }
 
@@ -926,7 +993,7 @@ impl App {
         if key.starts_with("id:") {
             shell::open_app(&a.aumid);
         } else if !a.path.is_empty() {
-            shell::open(&a.path, None, None);
+            shell::open(&a.path, (!a.args.is_empty()).then_some(a.args.as_str()), None);
         }
     }
 
@@ -1008,9 +1075,9 @@ impl App {
                 }
             }
             Cmd::PinPath(path, at) => {
-                let (exe, aumid) = if path.to_lowercase().ends_with(".lnk") { shell::read_shortcut(&path).unwrap_or_default() } else { (path.clone(), String::new()) };
+                let s = if path.to_lowercase().ends_with(".lnk") { shell::read_shortcut(&path).unwrap_or_default() } else { shell::Shortcut { target: path.clone(), ..Default::default() } };
                 let name = std::path::Path::new(&path).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                let pin = Pin { name, path: if exe.is_empty() { path } else { exe }, aumid };
+                let pin = Pin { name, path: if s.target.is_empty() { path } else { s.target }, args: s.args, aumid: s.aumid };
                 let pins = cx.cfg.dock.pins.get_or_insert_default();
                 if !pins.iter().any(|p| p.path.eq_ignore_ascii_case(&pin.path) && p.aumid == pin.aumid) {
                     pins.insert(at.unwrap_or(pins.len()).min(pins.len()), pin);
@@ -1153,7 +1220,7 @@ impl App {
                 });
             }
             Cmd::DisplaySleep => unsafe {
-                let _ = SendNotifyMessageW(HWND_BROADCAST, WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
+                let _ = PostMessageW(Some(cx.core), WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
             },
             Cmd::Restart => power::exit_windows(power::Exit::Restart),
             Cmd::ShutDown => power::exit_windows(power::Exit::ShutDown),
@@ -1289,6 +1356,12 @@ impl App {
                 stats.flush();
             }
             self.run_cmds();
+            if crate::gfx::surface::LOST.load(std::sync::atomic::Ordering::Relaxed) {
+                // Starting afresh is simpler and surer than rebuilding every GPU resource in place.
+                crate::log!("the graphics device was reset; restarting");
+                self.relaunch = true;
+                self.quit = true;
+            }
             if self.quit {
                 break;
             }
@@ -1301,6 +1374,11 @@ impl App {
             }
         }
         self.shutdown();
+        if self.relaunch {
+            if let Ok(e) = std::env::current_exe() {
+                let _ = std::process::Command::new(e).args(["--after", &std::process::id().to_string()]).spawn();
+            }
+        }
     }
 }
 
@@ -1387,10 +1465,10 @@ fn arrange(h: HWND, r: Region, w: IRect) {
 fn default_pins() -> Vec<Pin> {
     let win = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let pf = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
-    let mut v = vec![Pin { name: "File Explorer".into(), path: format!(r"{win}\explorer.exe"), aumid: String::new() }];
+    let mut v = vec![Pin { name: "File Explorer".into(), path: shell::explorer_path(), ..Default::default() }];
     for (n, p) in [("Microsoft Edge", format!(r"{pf}\Microsoft\Edge\Application\msedge.exe")), ("Notepad", format!(r"{win}\System32\notepad.exe")), ("Command Prompt", format!(r"{win}\System32\cmd.exe"))] {
         if std::path::Path::new(&p).exists() {
-            v.push(Pin { name: n.into(), path: p, aumid: String::new() });
+            v.push(Pin { name: n.into(), path: p, ..Default::default() });
         }
     }
     v

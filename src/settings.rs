@@ -140,6 +140,9 @@ pub struct Pin {
     /// Executable, shortcut or folder to open.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
+    /// Command line from the shortcut, for apps that start through a launcher.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub args: String,
     /// Application user model ID; the only identity packaged (Store) apps have.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub aumid: String,

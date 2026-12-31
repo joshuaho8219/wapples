@@ -42,20 +42,28 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     DefWindowProcW(h, msg, wp, lp)
 }
 
+fn send(msg: u32, d: &mut APPBARDATA) -> usize {
+    super::tray::direct(|| unsafe { SHAppBarMessage(msg, d) })
+}
+
 impl AppBar {
     pub fn new(edge: Edge, monitor: IRect, thickness: i32) -> Result<AppBar> {
         unsafe {
             let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, w!(""), WS_POPUP, monitor.l, monitor.t, 1, 1, None, None, Some(crate::ui::window::instance()), None)?;
             let mut b = AppBar { hwnd, edge, monitor, thickness };
-            let mut d = b.data();
-            d.uCallbackMessage = MSG;
-            let ok = SHAppBarMessage(ABM_NEW, &mut d);
-            b.apply();
-            if ok == 0 {
-                crate::log!("the shell refused to reserve the {edge:?} edge");
-            }
+            b.register();
             Ok(b)
         }
+    }
+
+    /// Announce the bar to the shell. Needed again whenever Explorer restarts and forgets it.
+    pub fn register(&mut self) {
+        let mut d = self.data();
+        d.uCallbackMessage = MSG;
+        if send(ABM_NEW, &mut d) == 0 {
+            crate::log!("the shell did not register the {:?} edge", self.edge);
+        }
+        self.apply();
     }
 
     fn data(&self) -> APPBARDATA {
@@ -75,19 +83,12 @@ impl AppBar {
     pub fn apply(&mut self) {
         let mut d = self.data();
         d.rc = self.wanted().into();
-        unsafe {
-            SHAppBarMessage(ABM_QUERYPOS, &mut d);
-            match self.edge {
-                Edge::Top => d.rc.bottom = d.rc.top + self.thickness,
-                Edge::Bottom => d.rc.top = d.rc.bottom - self.thickness,
-            }
-            let ok = SHAppBarMessage(ABM_SETPOS, &mut d);
-            if std::env::var_os("WAPPLES_VERBOSE").is_some() {
-                let mut w = RECT::default();
-                let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut w as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-                crate::log!("{:?} edge: set {ok}, strip {:?}, work area {:?}", self.edge, IRect::from(d.rc), IRect::from(w));
-            }
+        send(ABM_QUERYPOS, &mut d);
+        match self.edge {
+            Edge::Top => d.rc.bottom = d.rc.top + self.thickness,
+            Edge::Bottom => d.rc.top = d.rc.bottom - self.thickness,
         }
+        send(ABM_SETPOS, &mut d);
     }
 
     pub fn update(&mut self, monitor: IRect, thickness: i32) {
@@ -110,7 +111,7 @@ impl AppBar {
 impl Drop for AppBar {
     fn drop(&mut self) {
         unsafe {
-            SHAppBarMessage(ABM_REMOVE, &mut self.data());
+            send(ABM_REMOVE, &mut self.data());
             let _ = DestroyWindow(self.hwnd);
         }
     }

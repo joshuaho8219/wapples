@@ -105,6 +105,49 @@ pub fn parse_rect_query(data: &[u8]) -> Option<RectQuery> {
     Some(RectQuery { part: u32_at(data, 4)?, hwnd: u32_at(data, 16)?, id: u32_at(data, 20)?, guid: data.get(24..40)?.try_into().ok()? })
 }
 
+/// An `SHAppBarMessage` call as it reaches the tray window. The layout is the same for 32- and
+/// 64-bit callers. The answer goes back through shared memory whose handle belongs to `process`.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct AppBarRequest {
+    pub hwnd: u32,
+    pub callback: u32,
+    pub edge: u32,
+    pub rect: [i32; 4],
+    pub lparam: i64,
+    pub message: u32,
+    pub shared: u64,
+    pub process: u32,
+}
+
+/// Size of the request, and of the part mirrored in shared memory.
+pub const APPBAR_REQUEST: usize = 64;
+pub const APPBAR_SHARED: usize = 40;
+
+pub fn parse_appbar(b: &[u8]) -> Option<AppBarRequest> {
+    if b.len() != APPBAR_REQUEST {
+        return None;
+    }
+    let u = |o| u32_at(b, o);
+    Some(AppBarRequest {
+        hwnd: u(4)?,
+        callback: u(8)?,
+        edge: u(12)?,
+        rect: [u(16)? as i32, u(20)? as i32, u(24)? as i32, u(28)? as i32],
+        lparam: (u(32)? as u64 | (u(36)? as u64) << 32) as i64,
+        message: u(40)?,
+        shared: u(48)? as u64 | (u(52)? as u64) << 32,
+        process: u(56)?,
+    })
+}
+
+/// Write the edge and rectangle back in the form the caller reads.
+pub fn write_appbar_answer(out: &mut [u8], edge: u32, rect: [i32; 4]) {
+    out[12..16].copy_from_slice(&edge.to_le_bytes());
+    for (i, v) in rect.iter().enumerate() {
+        out[16 + i * 4..20 + i * 4].copy_from_slice(&v.to_le_bytes());
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -144,6 +187,23 @@ pub mod tests {
         assert_eq!(m.guid, None);
         assert_eq!(parse(&sample(NIM_ADD, NIF_GUID, "", 0)).unwrap().guid, Some([9; 16]));
         assert_eq!(parse(&sample(NIM_SETVERSION, 0, "", 4)).unwrap().version, 4);
+    }
+
+    #[test]
+    fn appbar_requests_round_trip() {
+        let mut b = vec![0u8; APPBAR_REQUEST];
+        let mut put = |o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        for (o, v) in [(0, 40), (4, 0x50A2E), (8, 0x8028), (12, 1), (24, 1920), (28, 30), (40, 3), (48, 0x1F4), (56, 4242)] {
+            put(o, v);
+        }
+        put(16, (-1920i32) as u32);
+        let r = parse_appbar(&b).unwrap();
+        assert_eq!((r.hwnd, r.callback, r.edge, r.message, r.shared, r.process), (0x50A2E, 0x8028, 1, 3, 0x1F4, 4242));
+        assert_eq!(r.rect, [-1920, 0, 1920, 30], "displays left of the main one have negative coordinates");
+        write_appbar_answer(&mut b[..APPBAR_SHARED], 3, [1, 2, 3, 4]);
+        let r = parse_appbar(&b).unwrap();
+        assert_eq!((r.edge, r.rect, r.hwnd), (3, [1, 2, 3, 4], 0x50A2E));
+        assert!(parse_appbar(&b[..63]).is_none());
     }
 
     #[test]

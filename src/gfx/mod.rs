@@ -3,6 +3,7 @@
 pub mod canvas;
 pub mod glass;
 pub mod image;
+pub mod live;
 pub mod shader;
 pub mod surface;
 pub mod symbols;

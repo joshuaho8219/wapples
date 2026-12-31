@@ -31,11 +31,39 @@ pub struct Analysis {
     pub saturation: f32,
 }
 
+/// Asked for a large version of an icon that only exists small, Windows returns the small one in the
+/// middle of a big, thinly outlined box. Returns the part inside that outline, if this is one.
+fn framed_small_icon(p: &Pixels) -> Option<(u32, u32, u32, u32)> {
+    if p.w < 128 || p.h < 128 {
+        return None;
+    }
+    let edge = p.w / 12;
+    let solid = |x: u32, y: u32| p.at(x, y)[3] > 24;
+    let (mut x0, mut y0, mut x1, mut y1) = (p.w, p.h, 0, 0);
+    for y in edge..p.h - edge {
+        for x in edge..p.w - edge {
+            if solid(x, y) {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if x1 <= x0 || (x1 - x0).max(y1 - y0) * 2 > p.w {
+        return None;
+    }
+    // The outline shows up somewhere along each side's outer strip.
+    let ring = [(0..edge).any(|d| solid(d, p.h / 2)), (0..edge).any(|d| solid(p.w - 1 - d, p.h / 2)), (0..edge).any(|d| solid(p.w / 2, d)), (0..edge).any(|d| solid(p.w / 2, p.h - 1 - d))];
+    ring.iter().all(|r| *r).then_some((x0, y0, x1, y1))
+}
+
 pub fn analyze(p: &Pixels) -> Option<Analysis> {
     let (mut x0, mut y0, mut x1, mut y1) = (p.w, p.h, 0, 0);
     let (mut alpha, mut luma, mut sat) = (0.0f64, 0.0f64, 0.0f64);
-    for y in 0..p.h {
-        for x in 0..p.w {
+    let (ax, ay, bx, by) = framed_small_icon(p).unwrap_or((0, 0, p.w, p.h));
+    for y in ay..by {
+        for x in ax..bx {
             let c = p.at(x, y);
             if c[3] > 24 {
                 x0 = x0.min(x);
@@ -260,6 +288,20 @@ mod tests {
         assert!(!analyze(&shape(128, |x, y| x.abs() < 0.48 && y.abs() < 0.2, red)).unwrap().full, "wide bar");
         assert!(!analyze(&shape(128, |x, y| x.abs() < 0.1 && y.abs() < 0.1, red)).unwrap().full, "small square");
         assert!(analyze(&Pixels::new(64, 64)).is_none(), "blank");
+    }
+
+    #[test]
+    fn small_icons_are_lifted_out_of_their_frame() {
+        let framed = shape(256, |x, y| (x.abs().max(y.abs()) > 0.485) || (x.abs() < 0.06 && y.abs() < 0.06), [40, 40, 220, 255]);
+        let a = analyze(&framed).unwrap();
+        assert!(a.bounds.w < 40.0 && a.bounds.h < 40.0, "{a:?}");
+        // The enlarged glyph should now reach well beyond the middle of the tile, with no box around it.
+        let t = compose(Some(&framed), 100, IconStyle::Tiles, false, None);
+        let c = t.w / 2;
+        assert!(t.at(c + 28, c)[2] > 180 && t.at(c + 28, c)[1] < 120, "glyph fills the tile: {:?}", t.at(c + 28, c));
+        assert!(t.at(c + 44, c)[1] > 200, "frame is gone: {:?}", t.at(c + 44, c));
+        // An ordinary small glyph with no frame is untouched by this.
+        assert!(framed_small_icon(&shape(256, |x, y| x.abs() < 0.06 && y.abs() < 0.06, [1, 1, 1, 255])).is_none());
     }
 
     #[test]

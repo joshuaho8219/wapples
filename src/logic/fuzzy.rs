@@ -48,7 +48,8 @@ pub fn score(query: &str, name: &str) -> Option<i32> {
     }
     let (mut i, mut s, mut prev) = (0usize, 300i32, None::<usize>);
     for &c in q.iter().filter(|c| !c.is_whitespace()) {
-        let j = (i..n.len()).find(|&j| n[j] == c)?;
+        // Scattered letters only count when the first one begins a word; otherwise "reg" finds "Microsoft Edge".
+        let j = (i..n.len()).find(|&j| n[j] == c && (prev.is_some() || is_word_start(&orig, j)))?;
         match prev {
             Some(p) if j == p + 1 => s += 4,
             Some(p) => s -= ((j - p) as i32).min(20) * 4,
@@ -61,7 +62,7 @@ pub fn score(query: &str, name: &str) -> Option<i32> {
         i = j + 1;
     }
     let s = s - length_penalty;
-    (s > 180).then_some(s)
+    (s > 260).then_some(s)
 }
 
 fn is_word_start(s: &[char], i: usize) -> bool {
@@ -102,6 +103,9 @@ mod tests {
     fn no_noise_from_short_queries() {
         assert_eq!(score("zq", "Notepad"), None);
         assert_eq!(score("nd", "Notepad"), None);
+        assert_eq!(score("reg", "Microsoft Edge"), None);
+        assert_eq!(score("reg", "Server Manager"), None);
+        assert!(score("reg", "Registry Editor").is_some());
     }
 
     #[test]

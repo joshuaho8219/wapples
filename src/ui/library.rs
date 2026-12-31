@@ -11,7 +11,6 @@ use crate::ui::field::Field;
 use crate::ui::menu::{Item, MenuRequest, Place};
 use crate::ui::window::{Kind, Window};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
 const EDGE: f32 = 44.0;
 const HEAD: f32 = 66.0;
@@ -61,9 +60,7 @@ impl Library {
         l.filter(cx);
         l.draw(cx);
         l.win.show();
-        unsafe {
-            let _ = SetForegroundWindow(l.win.hwnd);
-        }
+        crate::sys::win::activate(l.win.hwnd);
         cx.after(Tick::CaretBlink, 0.53);
         Some(l)
     }
@@ -88,9 +85,8 @@ impl Library {
 
     pub fn filter(&mut self, cx: &mut Ctx) {
         let q = self.field.text.trim().to_string();
-        let installed = std::mem::take(&mut cx.apps.installed);
-        let mut v: Vec<(i32, String, String)> = installed.iter().filter_map(|a| fuzzy::score(&q, &a.name).map(|s| (s, cx.apps.register_installed(a), a.name.clone()))).collect();
-        cx.apps.installed = installed;
+        let hits: Vec<(i32, usize)> = cx.apps.installed.iter().enumerate().filter_map(|(i, a)| fuzzy::score(&q, &a.name).map(|s| (s, i))).collect();
+        let mut v: Vec<(i32, String, String)> = hits.into_iter().map(|(s, i)| (s, cx.apps.register_installed(i), cx.apps.installed[i].name.clone())).collect();
         if !q.is_empty() {
             v.sort_by_key(|x| std::cmp::Reverse(x.0));
         }

@@ -386,8 +386,8 @@ impl Level {
         cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(shape, lerp(12.0, 14.0, t))], |l| {
             l.opacity = clamp01(t * 3.0);
             // Menus are for reading, so never let them get quite as clear as the dock.
-            l.amount = l.amount.max(if l.tint.luma() < 0.5 { 0.42 } else { 0.40 });
-            l.frost = l.frost.max(0.85);
+            l.amount = l.amount.max(if l.tint.luma() < 0.5 { 0.60 } else { 0.58 });
+            l.frost = 1.0;
         });
         let Some(s) = &self.win.surface else { return };
         let ink = cx.ink(self.luma);

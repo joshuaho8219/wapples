@@ -6,14 +6,16 @@
 
 use super::win::*;
 use crate::event::{push, Ev};
-use crate::geom::IRect;
+use crate::geom::{irect, IRect};
 use crate::gfx::image;
 use crate::logic::pixels::Pixels;
 use crate::logic::traywire::{self as wire, NotifyMessage};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone)]
@@ -51,6 +53,65 @@ thread_local! {
     static PICTURES: RefCell<Vec<(u32, u32, Pixels)>> = const { RefCell::new(vec![]) };
 }
 
+static HOST: AtomicIsize = AtomicIsize::new(0);
+
+thread_local! {
+    /// The menu bar, reported to programs that ask where the taskbar is.
+    static BAR: Cell<IRect> = const { Cell::new(irect(0, 0, 0, 0)) };
+}
+
+pub fn set_bar(r: IRect) {
+    BAR.set(r);
+}
+
+/// Run something that must find Explorer's tray window rather than ours, by stepping behind it.
+pub fn direct<T>(f: impl FnOnce() -> T) -> T {
+    let h = hw(HOST.load(Relaxed));
+    let place = |after: HWND| unsafe {
+        if !h.is_invalid() {
+            let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+        }
+    };
+    place(HWND_BOTTOM);
+    let r = f();
+    place(HWND_TOPMOST);
+    r
+}
+
+/// Another program wants to reserve a screen edge or query the taskbar. Its request cannot simply be
+/// passed along, because the shared memory for the answer was set up for this process, so make the
+/// call for it and put the answer where it expects to find it.
+fn serve_appbar(q: &wire::AppBarRequest) -> isize {
+    let mut d = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        hWnd: hw(q.hwnd as isize),
+        uCallbackMessage: q.callback,
+        uEdge: q.edge,
+        rc: RECT { left: q.rect[0], top: q.rect[1], right: q.rect[2], bottom: q.rect[3] },
+        lParam: LPARAM(q.lparam as isize),
+    };
+    let bar = BAR.get();
+    let r = if q.message == ABM_GETTASKBARPOS && !bar.is_empty() {
+        d.uEdge = ABE_TOP;
+        d.rc = bar.into();
+        1
+    } else {
+        direct(|| unsafe { SHAppBarMessage(q.message, &mut d) })
+    };
+    if q.shared != 0 {
+        unsafe {
+            let h = HANDLE(q.shared as usize as *mut _);
+            let p = SHLockShared(h, q.process) as *mut u8;
+            if !p.is_null() {
+                let out = std::slice::from_raw_parts_mut(p, wire::APPBAR_SHARED);
+                wire::write_appbar_answer(out, d.uEdge, [d.rc.left, d.rc.top, d.rc.right, d.rc.bottom]);
+                let _ = SHUnlockShared(p as _);
+            }
+        }
+    }
+    r as isize
+}
+
 pub fn set_rects(v: Vec<(u32, u32, [u8; 16], IRect)>) {
     RECTS.with(|r| *r.borrow_mut() = v);
 }
@@ -67,6 +128,7 @@ impl TrayHost {
             let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), w!(""), WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0, None, None, Some(inst), None)?;
             let _ = CreateWindowExW(WINDOW_EX_STYLE(0), w!("TrayNotifyWnd"), None, WS_CHILD, 0, 0, 0, 0, Some(hwnd), None, Some(inst), None);
             let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
+            HOST.store(id(hwnd), Relaxed);
             let h = TrayHost { hwnd, icons: vec![] };
             h.stay_first();
             Ok(h)
@@ -146,6 +208,7 @@ impl TrayHost {
 
 impl Drop for TrayHost {
     fn drop(&mut self) {
+        HOST.store(0, Relaxed);
         unsafe {
             let _ = DestroyWindow(self.hwnd);
             let inst = Some(crate::ui::window::instance());
@@ -208,6 +271,11 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         let cd = &*(lp.0 as *const COPYDATASTRUCT);
         let bytes = if cd.lpData.is_null() { &[][..] } else { std::slice::from_raw_parts(cd.lpData as *const u8, cd.cbData as usize) };
         match cd.dwData {
+            0 => {
+                if let Some(q) = wire::parse_appbar(bytes) {
+                    return LRESULT(serve_appbar(&q));
+                }
+            }
             1 => {
                 if let Some(m) = wire::parse(bytes) {
                     if m.flags & wire::NIF_ICON != 0 && m.icon != 0 && m.op <= wire::NIM_MODIFY {

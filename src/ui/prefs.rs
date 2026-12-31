@@ -212,13 +212,17 @@ impl Prefs {
         let win = Window::new(&cx.gpu, Kind::App, "Wapples Settings", irect(x, y, x + pw, y + ph), k).ok()?;
         let mut p = Prefs { win, plate: None, stamp: u32::MAX, page: String::new(), groups: vec![], hits: vec![], hover: None, press: None, rebinding: None, scroll: 0.0, total: 0.0, thumbs: vec![], beads: None, active: true, dirty: true };
         p.goto(cx, page);
-        // Drag by the header, leaving the window buttons clickable.
-        let s = |v: f32| (v * k) as i32;
-        set_drag_regions(p.win.hwnd, vec![irect(s(EDGE), s(EDGE), s(EDGE + W - 110.0), s(EDGE + HEAD - 6.0))]);
+        p.set_drag();
         p.frame(cx);
         p.win.show();
         p.front();
         Some(p)
+    }
+
+    /// Drag by the header, leaving the window buttons clickable.
+    fn set_drag(&self) {
+        let s = |v: f32| (v * self.win.scale) as i32;
+        set_drag_regions(self.win.hwnd, vec![irect(s(EDGE), s(EDGE), s(EDGE + W - 110.0), s(EDGE + HEAD - 6.0))]);
     }
 
     pub fn front(&self) {
@@ -320,6 +324,18 @@ impl Prefs {
             }
             Ev::Moved(x, y) => {
                 self.win.rect = irect(x, y, x + self.win.rect.w(), y + self.win.rect.h());
+                self.dirty = true;
+            }
+            Ev::Dpi(d) => {
+                // Dragged onto a display with a different scale.
+                let k = d as f32 / 96.0;
+                let o = self.win.rect;
+                let (w, h) = (((W + EDGE * 2.0) * k) as i32, ((H + EDGE * 2.0) * k) as i32);
+                if let Err(e) = self.win.move_to(&cx.gpu, irect(o.l, o.t, o.l + w, o.t + h), k) {
+                    crate::log!("settings resize: {e}");
+                }
+                self.beads = None;
+                self.set_drag();
                 self.dirty = true;
             }
             Ev::Paint => self.dirty = true,

@@ -20,7 +20,19 @@ public static class U {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool r);
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, ref RECT r, uint c);
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] public static extern bool SpiSet(uint a, uint b, IntPtr v, uint c);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int cb);
+  [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(uint m, ref ABD d);
+  [StructLayout(LayoutKind.Sequential)] public struct ABD { public int cb; public IntPtr hWnd; public uint cbk; public uint edge; public RECT rc; public IntPtr lp; }
   public struct RECT { public int L, T, R, B; }
+  static ABD Abd(IntPtr h, uint e, int l, int t, int r, int b) { ABD d = new ABD(); d.cb = Marshal.SizeOf(typeof(ABD)); d.hWnd = h; d.edge = e; d.cbk = 0x8005; d.rc.L = l; d.rc.T = t; d.rc.R = r; d.rc.B = b; return d; }
+  // A strip on the left edge, as another dock or toolbar would ask for.
+  public static string LeftBar(IntPtr h, int w, int sh) { ABD d = Abd(h, 0, 0, 0, w, sh); SHAppBarMessage(0, ref d); d = Abd(h, 0, 0, 0, w, sh); SHAppBarMessage(2, ref d); SHAppBarMessage(3, ref d); return d.rc.L + "," + d.rc.T + "," + d.rc.R + "," + d.rc.B; }
+  public static void Remove(IntPtr h) { ABD d = Abd(h, 0, 0, 0, 0, 0); SHAppBarMessage(1, ref d); }
+  public static string TaskbarPos() { ABD d = Abd(IntPtr.Zero, 9, 0, 0, 0, 0); SHAppBarMessage(5, ref d); return d.edge + ":" + d.rc.L + "," + d.rc.T + "," + d.rc.R + "," + d.rc.B; }
+  public static string Frame(IntPtr h) { RECT r; DwmGetWindowAttribute(h, 9, out r, 16); return r.L + "," + r.T + "," + r.R + "," + r.B; }
   public static bool Taskbar() {
     IntPtr h = IntPtr.Zero;
     while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero) {
@@ -34,6 +46,8 @@ public static class U {
 "@
 [U]::SetProcessDPIAware() | Out-Null
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "resolution: $_" }
+# Server editions ship with animations off; a desktop PC has them on.
+[U]::SpiSet(0x1043, 0, [IntPtr]1, 3) | Out-Null
 Start-Sleep 1
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $W = $b.Width; $H = $b.Height
@@ -60,7 +74,7 @@ $work0 = [U]::Work()
 "taskbar visible before: $([U]::Taskbar())  work area: $work0"
 $tb0 = [U]::Taskbar()
 $apps = @()
-foreach ($a in "regedit.exe", "charmap.exe", "notepad.exe") { try { $apps += Start-Process $a -PassThru } catch { "start ${a}: $_" } }
+foreach ($a in "regedit.exe", "charmap.exe", "notepad.exe", "taskmgr.exe") { try { $apps += Start-Process $a -PassThru } catch { "start ${a}: $_" } }
 Start-Sleep 3
 foreach ($i in 0..($apps.Count - 1)) {
   $p = $apps[$i]; $p.Refresh()
@@ -77,7 +91,15 @@ Shot "01-desktop"
 Key 0x1B; Start-Sleep -Milliseconds 600
 Check "taskbar hidden" (-not [U]::Taskbar())
 "work area now: $([U]::Work())"
-Check "edges reserved" ([U]::Work() -ne "0,0,$W,$H")
+Check "both edges reserved" ([U]::Work() -eq "0,30,$W,$($H - 81)")
+$form = New-Object System.Windows.Forms.Form; $h = $form.Handle
+$strip = [U]::LeftBar($h, 120, $H); Start-Sleep 1; [System.Windows.Forms.Application]::DoEvents()
+"another program's bar: got $strip, work area $([U]::Work()), taskbar reported at $([U]::TaskbarPos())"
+Check "another program can reserve an edge" ([U]::Work() -eq "120,30,$W,$($H - 81)")
+Check "its answer comes back" ($strip.StartsWith("0,") -and $strip -like "*,120,*")
+Check "programs are pointed at the menu bar" ([U]::TaskbarPos() -eq "1:0,0,$W,30")
+[U]::Remove($h); Start-Sleep 1
+Check "and give it back" ([U]::Work() -eq "0,30,$W,$($H - 81)")
 
 # Idle cost
 Move-To ([int]($W / 2)) ([int]($H / 2)); Start-Sleep 3
@@ -118,20 +140,39 @@ Key 0x20; Start-Sleep 1.5; Shot "13-peek"; Key 0x1B; Start-Sleep -Milliseconds 5
 $p.Refresh(); Check "still running after a tour" (-not $p.HasExited)
 if (-not $p.HasExited) { "after tour: private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB" }
 
+Shot "14-explorer"
+
+# A maximised window belongs between the bar and the dock
+$n = $apps[2]; $n.Refresh(); [U]::SetForegroundWindow($n.MainWindowHandle) | Out-Null; [U]::ShowWindow($n.MainWindowHandle, 3) | Out-Null; Start-Sleep 2
+"maximised: $([U]::Frame($n.MainWindowHandle))"
+Check "maximised windows leave room" ([U]::Frame($n.MainWindowHandle) -eq "0,30,$W,$($H - 81)")
+Shot "15-maximised"; [U]::ShowWindow($n.MainWindowHandle, 9) | Out-Null
+
+# Dark mode, switched the way Windows Settings does it
+$k = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize"
+Set-ItemProperty $k AppsUseLightTheme 0; Set-ItemProperty $k SystemUsesLightTheme 0
+$o = [IntPtr]::Zero; [U]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, "ImmersiveColorSet", 2, 500, [ref]$o) | Out-Null
+Start-Sleep 2; & $Exe --control | Out-Null; Start-Sleep 1.5; Shot "16-dark"; Key 0x1B; Start-Sleep -Milliseconds 500
+$p.Refresh(); if (-not $p.HasExited) { "at the end: private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB; handles $($p.HandleCount)" }
+
 # Clean quit
 & $Exe --quit | Out-Null; Start-Sleep 3
 Check "exits when asked" $p.HasExited
 Check "taskbar back after quit" ([U]::Taskbar() -eq $tb0)
 "work area after quit: $([U]::Work())"
 Check "work area back after quit" ([U]::Work() -eq $work0)
-Shot "14-after-quit"
+Shot "17-after-quit"
+
+# Second run, with a built-in wallpaper
+$sf = "$env:APPDATA/Wapples/settings.json"; $j = Get-Content $sf -Raw | ConvertFrom-Json
+$j.wallpaper.theme = "lagoon"; $j | ConvertTo-Json -Depth 8 | Set-Content $sf -Encoding utf8
 
 # Forced kill: only the guardian can put things right
-$p = Start-Process $Exe -PassThru; Start-Sleep 5
+$p = Start-Process $Exe -PassThru; Start-Sleep 8; Shot "18-wallpaper"
 Check "taskbar hidden again" (-not [U]::Taskbar())
 Stop-Process -Id $p.Id -Force; Start-Sleep 3
 Check "taskbar back after a crash" ([U]::Taskbar() -eq $tb0)
-Shot "15-after-kill"
+Shot "19-after-kill"
 
 Copy-Item "$env:LOCALAPPDATA/Wapples/wapples.log" $Out -ErrorAction SilentlyContinue
 Copy-Item "$env:APPDATA/Wapples/settings.json" $Out -ErrorAction SilentlyContinue

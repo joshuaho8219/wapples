@@ -60,6 +60,9 @@ pub fn installed_apps() -> Vec<InstalledApp> {
                 if let Ok(st) = it.BindToHandler::<_, IPropertyStore>(None, &BHID_PropertyStore) {
                     a.exe = prop_string(&st, &PKEY_Link_TargetParsingPath).unwrap_or_default();
                 }
+                if a.id.eq_ignore_ascii_case(EXPLORER_ID) {
+                    a.exe = explorer_path();
+                }
                 // The folder also lists documentation and web links.
                 let e = a.exe.to_lowercase();
                 let junk = [".url", ".html", ".htm", ".chm", ".txt", ".pdf", ".rtf", ".md"].iter().any(|x| e.ends_with(x)) || a.id.starts_with("http");
@@ -190,15 +193,33 @@ pub fn file_description(path: &str) -> Option<String> {
     }
 }
 
-/// Where a shortcut points, and the app identity it carries.
-pub fn read_shortcut(path: &str) -> Option<(String, String)> {
+/// The ID under which File Explorer appears in the Start menu and on the taskbar. Its shortcut has
+/// no target path, so it needs matching up with the program by hand.
+pub const EXPLORER_ID: &str = "Microsoft.Windows.Explorer";
+
+pub fn explorer_path() -> String {
+    format!(r"{}\explorer.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+}
+
+#[derive(Default)]
+pub struct Shortcut {
+    pub target: String,
+    pub args: String,
+    pub aumid: String,
+}
+
+/// Where a shortcut points, how it starts it, and the app identity it carries.
+pub fn read_shortcut(path: &str) -> Option<Shortcut> {
     unsafe {
         let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         l.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(path), STGM_READ).ok()?;
         let mut b = [0u16; 1024];
         let _ = l.GetPath(&mut b, std::ptr::null_mut(), 0);
+        let mut a = [0u16; 1024];
+        let _ = l.GetArguments(&mut a);
         let aumid = l.cast::<IPropertyStore>().ok().and_then(|s| prop_string(&s, &PKEY_AppUserModel_ID)).unwrap_or_default();
-        Some((from_wide(&b), aumid))
+        let target = if aumid.eq_ignore_ascii_case(EXPLORER_ID) { explorer_path() } else { from_wide(&b) };
+        Some(Shortcut { target, args: from_wide(&a), aumid })
     }
 }
 
@@ -213,11 +234,11 @@ pub fn taskbar_pins() -> Vec<Pin> {
         .map(|e| {
             let p = e.path();
             let lnk = p.to_string_lossy().into_owned();
-            let (exe, aumid) = read_shortcut(&lnk).unwrap_or_default();
+            let s = read_shortcut(&lnk).unwrap_or_default();
             let when = e.metadata().and_then(|m| m.created()).unwrap_or(std::time::UNIX_EPOCH);
             // Point at the program, not the pin: Windows deletes the pin's shortcut when it is unpinned.
-            let path = if exe.is_empty() || !Path::new(&exe).exists() { lnk } else { exe };
-            (when, Pin { name: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path, aumid })
+            let (path, args) = if s.target.is_empty() || !Path::new(&s.target).exists() { (lnk, String::new()) } else { (s.target, s.args) };
+            (when, Pin { name: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path, args, aumid: s.aumid })
         })
         .collect();
     v.sort_by_key(|x| x.0);

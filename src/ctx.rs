@@ -228,10 +228,11 @@ impl Ctx {
     /// Glass sampled from what is on screen right now, for panels that open over other windows.
     pub fn snapshot(&self, win: &Window) -> Option<Plate> {
         let m = self.monitor_at(win.rect.l + win.rect.w() / 2, win.rect.t + win.rect.h() / 2);
-        let region = glass::plate_region(win.rect, (24.0 * win.scale) as i32, m.rect);
+        let region = glass::plate_region(win.rect, (32.0 * win.scale) as i32, m.rect);
         let dib = Dib::new(region.w(), region.h()).ok()?;
         dib.grab_screen(region).ok()?;
-        let plate = Plate::new(&self.gpu, region, 22.0 * win.scale).ok()?;
+        // Panels carry text over arbitrary windows, so they blur more than the dock does.
+        let plate = Plate::new(&self.gpu, region, 36.0 * win.scale).ok()?;
         plate.upload(&self.gpu, dib.pixels());
         Some(plate)
     }

@@ -53,6 +53,17 @@ pub fn main() -> i32 {
         "--quit" => return !core::command(ipc::QUIT) as i32,
         _ => {}
     }
+    if first == "--after" {
+        // Taking over from an instance that is on its way out.
+        if let Some(pid) = args.get(1).and_then(|p| p.parse().ok()) {
+            unsafe {
+                if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                    WaitForSingleObject(p, 10_000);
+                    let _ = CloseHandle(p);
+                }
+            }
+        }
+    }
     unsafe {
         let _ = OleInitialize(None);
     }

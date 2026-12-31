@@ -14,7 +14,6 @@ use crate::ui::window::{Kind, Window};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::*;
 
 const LABEL: f32 = 34.0;
 
@@ -54,9 +53,7 @@ impl Overview {
             sheets.extend(Sheet::new(cx, &m));
         }
         let first = sheets.first()?;
-        unsafe {
-            let _ = SetForegroundWindow(first.back.hwnd);
-        }
+        crate::sys::win::activate(first.back.hwnd);
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.38, 0.92);
         open.to(1.0);
         Some(Overview { sheets, open, pick: None, closing: false, done: false })

@@ -21,6 +21,7 @@ pub const SETTINGS: &str = "wapples:settings";
 pub struct App {
     pub name: String,
     pub path: String,
+    pub args: String,
     pub aumid: String,
     /// A window to borrow an icon from if nothing better exists.
     pub window: isize,
@@ -39,6 +40,10 @@ pub struct Apps {
     asked: HashSet<(String, u32)>,
     named: HashSet<String>,
     pub installed: Vec<InstalledApp>,
+    /// The key of each installed app, in the same order.
+    pub keys: Vec<String>,
+    /// Identities that shortcuts carry, for apps whose windows run from a different program.
+    alias: HashMap<String, String>,
     by_exe: HashMap<String, usize>,
     by_id: HashMap<String, usize>,
     pub indexed: bool,
@@ -60,8 +65,19 @@ fn is_own_identity(aumid: &str) -> bool {
 
 impl Apps {
     pub fn set_installed(&mut self, v: Vec<InstalledApp>) {
-        self.by_exe = v.iter().enumerate().filter(|(_, a)| !a.exe.is_empty()).map(|(i, a)| (a.exe.to_lowercase(), i)).collect();
+        // Several entries can share one program, such as the many command prompts that are all
+        // cmd.exe. The entry named after the program itself stands for it; the rest keep their own ID.
+        self.by_exe.clear();
+        for (i, a) in v.iter().enumerate().filter(|(_, a)| !a.exe.is_empty()) {
+            let e = a.exe.to_lowercase();
+            let file = e.rsplit('\\').next().unwrap_or(&e).to_string();
+            let plain = a.id.to_lowercase().ends_with(&file) || a.id.eq_ignore_ascii_case(super::shell::EXPLORER_ID);
+            if plain || !self.by_exe.contains_key(&e) {
+                self.by_exe.insert(e, i);
+            }
+        }
         self.by_id = v.iter().enumerate().map(|(i, a)| (a.id.to_lowercase(), i)).collect();
+        self.keys = v.iter().enumerate().map(|(i, a)| if a.exe.is_empty() || is_own_identity(&a.id) || self.by_exe.get(&a.exe.to_lowercase()) != Some(&i) { id_key(&a.id) } else { exe_key(&a.exe) }).collect();
         self.installed = v;
         self.indexed = true;
         // Start-menu names are localised and friendlier than what executables call themselves.
@@ -70,14 +86,6 @@ impl Apps {
             if let Some(&i) = i {
                 app.name = self.installed[i].name.clone();
             }
-        }
-    }
-
-    pub fn installed_key(a: &InstalledApp) -> String {
-        if a.exe.is_empty() || is_own_identity(&a.id) {
-            id_key(&a.id)
-        } else {
-            exe_key(&a.exe)
         }
     }
 
@@ -108,6 +116,9 @@ impl Apps {
         if e.path.is_empty() {
             e.path = app.path;
         }
+        if e.args.is_empty() {
+            e.args = app.args;
+        }
         if e.aumid.is_empty() {
             e.aumid = app.aumid;
         }
@@ -116,25 +127,33 @@ impl Apps {
         }
     }
 
-    pub fn register_installed(&mut self, a: &InstalledApp) -> String {
-        let key = Self::installed_key(a);
-        self.register(&key, App { name: a.name.clone(), path: a.exe.clone(), aumid: a.id.clone(), window: 0 });
+    pub fn register_installed(&mut self, i: usize) -> String {
+        let (key, a) = (self.keys[i].clone(), self.installed[i].clone());
+        self.register(&key, App { name: a.name, path: a.exe, aumid: a.id, ..Default::default() });
         key
     }
 
     pub fn register_pin(&mut self, p: &Pin) -> String {
         let key = if !p.aumid.is_empty() && (is_own_identity(&p.aumid) || p.path.is_empty()) { id_key(&p.aumid) } else { exe_key(&p.path) };
-        self.register(&key, App { name: p.name.clone(), path: p.path.clone(), aumid: p.aumid.clone(), window: 0 });
+        if !p.aumid.is_empty() {
+            self.alias.insert(p.aumid.to_lowercase(), key.clone());
+        }
+        self.register(&key, App { name: p.name.clone(), path: p.path.clone(), args: p.args.clone(), aumid: p.aumid.clone(), window: 0 });
         key
     }
 
     pub fn pin_for(&self, key: &str) -> Option<Pin> {
-        self.map.get(key).map(|a| Pin { name: a.name.clone(), path: a.path.clone(), aumid: a.aumid.clone() })
+        self.map.get(key).map(|a| Pin { name: a.name.clone(), path: a.path.clone(), args: a.args.clone(), aumid: a.aumid.clone() })
     }
 
     /// Work out which app a window belongs to.
     pub fn identify(&mut self, h: HWND, pid: u32, work: &Workers) -> String {
         let explicit = super::shell::window_aumid(h);
+        // A pinned shortcut may start this app through a launcher; its identity ties the two together.
+        if let Some(k) = explicit.as_ref().and_then(|a| self.alias.get(&a.to_lowercase())).cloned() {
+            self.register(&k, App { window: id(h), ..Default::default() });
+            return k;
+        }
         let aumid = explicit.filter(|a| is_own_identity(a)).or_else(|| process_aumid(pid));
         let exe = process_path(pid).unwrap_or_default();
         let key = match &aumid {
@@ -154,7 +173,7 @@ impl Apps {
             // A Store app before the index is ready: its window title is the best name available.
             name = window_text(h);
         }
-        self.register(&key, App { name, path: exe, aumid: aumid.unwrap_or_default(), window: id(h) });
+        self.register(&key, App { name, path: exe, aumid: aumid.unwrap_or_default(), window: id(h), ..Default::default() });
         key
     }
 
@@ -163,6 +182,10 @@ impl Apps {
         if let Some(a) = self.map.get(key) {
             if !a.aumid.is_empty() {
                 v.push(IconSource::Item(format!(r"shell:AppsFolder\{}", a.aumid)));
+            }
+            // A launcher's own icon is often generic, so prefer the real program's window.
+            if a.window != 0 && !a.args.is_empty() {
+                v.push(IconSource::Window(a.window));
             }
             if !a.path.is_empty() {
                 v.push(IconSource::Item(a.path.clone()));

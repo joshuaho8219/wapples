@@ -39,13 +39,13 @@ fn data(h: HWND) -> APPBARDATA {
 }
 
 fn state() -> u32 {
-    unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) as u32 }
+    super::tray::direct(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) as u32 })
 }
 
 fn set_state(s: u32) {
     let mut d = data(explorer_tray().unwrap_or_default());
     d.lParam = LPARAM(s as isize);
-    unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) };
+    super::tray::direct(|| unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) });
 }
 
 /// Hide the taskbar, remembering in `saved` how it was set up. The caller persists `saved`

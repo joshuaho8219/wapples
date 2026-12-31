@@ -6,6 +6,9 @@ use crate::geom::IRect;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Set when the graphics driver was reset or updated and everything on the GPU is gone.
+pub static LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 enum Out {
     Comp { swap: IDXGISwapChain1, _target: IDCompositionTarget, _visual: IDCompositionVisual },
     Layered { staging: ID3D11Texture2D, dib: Dib },
@@ -89,7 +92,13 @@ impl Surface {
     pub fn present(&self, gpu: &Gpu) -> Result<()> {
         match &self.out {
             // Pacing is done once per frame by the main loop, so several windows never queue behind each other.
-            Out::Comp { swap, .. } => unsafe { swap.Present(0, DXGI_PRESENT(0)).ok() },
+            Out::Comp { swap, .. } => unsafe {
+                let r = swap.Present(0, DXGI_PRESENT(0));
+                if r == DXGI_ERROR_DEVICE_REMOVED || r == DXGI_ERROR_DEVICE_RESET {
+                    LOST.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                r.ok()
+            },
             Out::Layered { staging, dib } => {
                 unsafe { gpu.ctx.CopyResource(staging, &self.tex) };
                 let stride = self.w as usize * 4;

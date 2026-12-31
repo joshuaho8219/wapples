@@ -10,7 +10,9 @@ use crate::gfx::surface::Dib;
 use crate::logic::beadart::{render, Button};
 use crate::sys::win::*;
 use crate::ui::window::{Kind, Window};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -38,47 +40,103 @@ pub struct Beads {
     list: Vec<Bead>,
     /// Windows without standard buttons, so they are not asked again: (window, style, zoomed).
     skip: Vec<(isize, u32, bool)>,
+    tries: std::collections::HashMap<isize, u8>,
     /// Classic windows whose title bar was made translucent.
     glassy: Vec<isize>,
 }
 
-fn probe(h: isize) -> Option<Layout> {
-    let w = hw(h);
-    let dpi = unsafe { GetDpiForWindow(w) }.max(96);
-    let k = dpi as f32 / 96.0;
-    let r = window_rect(w);
-    let f = frame_rect(w);
-    let y = f.t.max(r.t) + (15.0 * k) as i32;
-    let step = (6.0 * k) as i32;
-    let mut found: Vec<(Button, i32, i32)> = vec![];
-    let mut x = f.r - 3;
-    while x > f.r - (230.0 * k) as i32 && x > f.l {
-        let at = ((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as isize;
-        // One slow answer means the app is busy; try again another time.
-        let code = send_timeout(w, WM_NCHITTEST, 0, at, 40)? as u32;
-        let b = match code {
-            HTCLOSE => Some(Button::Close),
-            HTMAXBUTTON => Some(Button::Maximize),
-            HTMINBUTTON => Some(Button::Minimize),
-            _ => None,
+/// The app did not answer in time.
+struct Busy;
+
+/// Centre-to-centre distance of Windows' title-bar buttons, and of the last one from the edge.
+const PITCH: f32 = 46.0;
+const LAST: f32 = 23.5;
+
+fn hit(h: HWND, x: i32, y: i32) -> Result<u32, Busy> {
+    let at = ((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as isize;
+    send_timeout(h, WM_NCHITTEST, 0, at, 40).map(|c| c as u32).ok_or(Busy)
+}
+
+/// The innermost child window at a point. Explorer and Terminal keep their title bars in one.
+fn child_at(h: HWND, x: i32, y: i32) -> HWND {
+    let mut h = h;
+    for _ in 0..8 {
+        let mut p = POINT { x, y };
+        let c = unsafe {
+            let _ = ScreenToClient(h, &mut p);
+            ChildWindowFromPointEx(h, p, CWP_SKIPINVISIBLE)
         };
-        match b {
-            Some(b) => match found.iter_mut().find(|v| v.0 == b) {
-                Some(v) => v.1 = x,
-                None => found.push((b, x, x)),
-            },
-            // Past the last button: stop asking.
-            None if !found.is_empty() && found.last().unwrap().1 - x > step * 2 => break,
-            None => {}
+        if c.is_invalid() || c == h {
+            break;
+        }
+        h = c;
+    }
+    h
+}
+
+fn probe(h: isize) -> Result<Option<Layout>, Busy> {
+    let w = hw(h);
+    let k = unsafe { GetDpiForWindow(w) }.max(96) as f32 / 96.0;
+    let (r, f) = (window_rect(w), frame_rect(w));
+    if style(w) & WS_SYSMENU.0 == 0 {
+        return Ok(None);
+    }
+    if has_plain_title(h) {
+        // Windows draws these buttons itself. It still answers hit tests from outside with the
+        // narrower sizes of older versions, so take the position from the compositor instead.
+        let mut b = RECT::default();
+        let ok = unsafe { DwmGetWindowAttribute(w, DWMWA_CAPTION_BUTTON_BOUNDS, &mut b as *mut _ as _, std::mem::size_of::<RECT>() as u32) }.is_ok();
+        if !ok || b.right <= b.left || ex_style(w) & WS_EX_TOOLWINDOW.0 != 0 {
+            return Ok(None);
+        }
+        let from_right = |i: f32| r.w() - b.right + ((LAST + PITCH * i) * k).round() as i32;
+        let mut v = vec![(Button::Close, from_right(0.0))];
+        if style(w) & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0 != 0 {
+            v.push((Button::Maximize, from_right(1.0)));
+            v.push((Button::Minimize, from_right(2.0)));
+        }
+        return Ok(Some(Layout { buttons: v, y: (b.top + b.bottom) / 2, scale: k }));
+    }
+    // The app draws its own title bar. Ask whichever of its windows answers for the close button.
+    let top = f.t.max(r.t);
+    let y = top + (14.0 * k) as i32;
+    let x0 = f.r - (14.0 * k) as i32;
+    let who = if hit(w, x0, y)? == HTCLOSE {
+        w
+    } else {
+        let c = child_at(w, x0, y);
+        if hit(c, x0, y)? != HTCLOSE {
+            return Ok(None);
+        }
+        c
+    };
+    let step = (5.0 * k) as i32;
+    let mut found: Vec<(Button, i32, i32)> = vec![];
+    let mut x = f.r - 2;
+    while x > f.r - (190.0 * k) as i32 && x > f.l {
+        let b = match hit(who, x, y)? {
+            HTCLOSE => Button::Close,
+            HTMAXBUTTON => Button::Maximize,
+            HTMINBUTTON => Button::Minimize,
+            _ if found.is_empty() => {
+                x -= step;
+                continue;
+            }
+            _ => break,
+        };
+        match found.iter_mut().find(|v| v.0 == b) {
+            Some(v) => v.1 = x,
+            None => found.push((b, x, x)),
         }
         x -= step;
     }
-    // Real caption buttons are at least this wide; narrower hits are borders or odd shapes.
-    found.retain(|v| v.2 - v.1 >= (18.0 * k) as i32);
-    if !found.iter().any(|v| v.0 == Button::Close) {
-        return None;
+    // Buttons are full height, so the bottom of the close button gives the middle of the row.
+    let mut bottom = y;
+    while bottom < top + (64.0 * k) as i32 && hit(who, x0, bottom + 2)? == HTCLOSE {
+        bottom += 2;
     }
-    Some(Layout { buttons: found.iter().map(|v| (v.0, r.r - (v.1 + v.2) / 2)).collect(), y: y - r.t, scale: k })
+    let buttons: Vec<(Button, i32)> = found.iter().filter(|v| v.2 - v.1 >= (24.0 * k) as i32).map(|v| (v.0, r.r - (v.1 + v.2) / 2)).collect();
+    Ok((buttons.first().is_some_and(|b| b.0 == Button::Close)).then(|| Layout { buttons, y: (top + bottom) / 2 - r.t, scale: k }))
 }
 
 impl Beads {
@@ -95,6 +153,7 @@ impl Beads {
         let wanted: Vec<isize> = if cx.cfg.windows.beads { cx.desk.wins.iter().filter(|w| !w.minimized && w.key != crate::sys::apps::SETTINGS).map(|w| w.hwnd).take(32).collect() } else { vec![] };
         self.list.retain(|b| wanted.contains(&b.target));
         self.skip.retain(|s| wanted.contains(&s.0));
+        self.tries.retain(|h, _| wanted.contains(h));
         for &h in &wanted {
             let w = hw(h);
             let zoomed = unsafe { IsZoomed(w).as_bool() };
@@ -105,12 +164,26 @@ impl Beads {
             }
             let i = self.list.iter().position(|b| b.target == h);
             if i.is_none_or(|i| self.list[i].shape != shape) {
-                let Some(layout) = probe(h) else {
-                    if let Some(i) = i {
-                        self.list.remove(i);
+                let layout = match probe(h) {
+                    Ok(Some(l)) => l,
+                    Ok(None) => {
+                        if let Some(i) = i {
+                            self.list.remove(i);
+                        }
+                        self.skip.push((h, shape.1, zoomed));
+                        continue;
                     }
-                    self.skip.push((h, shape.1, zoomed));
-                    continue;
+                    Err(Busy) => {
+                        // Still starting up, or running with higher rights than ours. Try a few more times.
+                        let n = self.tries.entry(h).or_insert(0);
+                        *n += 1;
+                        if *n > 4 {
+                            self.skip.push((h, shape.1, zoomed));
+                        } else {
+                            cx.after(crate::event::Tick::BeadsSync, 1.0);
+                        }
+                        continue;
+                    }
                 };
                 match i {
                     Some(i) => {
@@ -170,12 +243,11 @@ fn set_backdrop(h: isize, v: i32) {
 
 /// True when Windows draws the title bar, rather than the app drawing its own.
 fn has_plain_title(h: isize) -> bool {
-    use windows::Win32::Graphics::Gdi::ClientToScreen;
     let w = hw(h);
     if style(w) & WS_CAPTION.0 != WS_CAPTION.0 {
         return false;
     }
-    let mut p = windows::Win32::Foundation::POINT::default();
+    let mut p = POINT::default();
     unsafe {
         let _ = ClientToScreen(w, &mut p);
         p.y - window_rect(w).t >= GetSystemMetrics(SM_CYCAPTION)
@@ -207,6 +279,9 @@ impl Bead {
             // Sit directly above the target, and below whatever is above it.
             let me = self.win.hwnd;
             let above = GetWindow(w, GW_HWNDPREV).ok().filter(|p| !p.is_invalid());
+            if above == Some(me) && self.win.rect == irect(x, y, x + bw, y + bh) {
+                return;
+            }
             let top = ex_style(w) & WS_EX_TOPMOST.0 != 0;
             let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_SHOWWINDOW;
             let after = match above {

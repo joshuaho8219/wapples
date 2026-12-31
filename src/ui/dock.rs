@@ -24,6 +24,8 @@ const PAD_BOTTOM: f32 = 11.0;
 const FLOAT: f32 = 6.0;
 const SHADOW: f32 = 34.0;
 const LABEL_H: f32 = 28.0;
+/// Icons that can be added before the window has to be rebuilt wider.
+const SPARE: usize = 6;
 const LABEL: Style = Style::new(12.5).medium().center();
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -59,6 +61,9 @@ pub struct Dock {
     bar: Option<AppBar>,
     monitor: Option<Monitor>,
     pub plate: Option<Plate>,
+    /// Used instead of `plate` while something is moving under the dock.
+    live: Option<Plate>,
+    measured: f64,
     stamp: u32,
     entries: Vec<Entry>,
     cursor: Option<(f32, f32)>,
@@ -78,6 +83,7 @@ pub struct Dock {
     expanded: bool,
     /// Icon size in use; smaller than the setting when the dock is full.
     size: f32,
+    capacity: usize,
     menu: Option<MenuRequest>,
     dirty: bool,
 }
@@ -90,6 +96,8 @@ impl Default for Dock {
             bar: None,
             monitor: None,
             plate: None,
+            live: None,
+            measured: 0.0,
             stamp: 0,
             entries: vec![],
             cursor: None,
@@ -108,6 +116,7 @@ impl Default for Dock {
             span: (0.0, 0.0),
             expanded: false,
             size: 0.0,
+            capacity: 0,
             menu: None,
             dirty: true,
         }
@@ -121,6 +130,17 @@ impl Dock {
 
     pub fn appbar_code(&self) -> Option<u32> {
         self.bar.as_ref().map(AppBar::code)
+    }
+
+    /// More icons have arrived than the window was made for.
+    pub fn outgrown(&self) -> bool {
+        self.win.is_some() && self.entries.len() > self.capacity
+    }
+
+    pub fn register_bar(&mut self) {
+        if let Some(b) = &mut self.bar {
+            b.register();
+        }
     }
 
     pub fn reapply_bar(&mut self) {
@@ -140,6 +160,39 @@ impl Dock {
 
     pub fn window(&self) -> Option<&Window> {
         self.win.as_ref()
+    }
+
+    /// Switch to a live backdrop, returning the plate the capture should fill.
+    pub fn go_live(&mut self, cx: &Ctx) -> Option<(&Plate, String)> {
+        let (r, w, m) = (self.region()?, self.win.as_ref()?, self.monitor.as_ref()?);
+        let p = Plate::new(&cx.gpu, r, 22.0 * w.scale).ok()?;
+        // Start from the wallpaper so there is never a blank moment.
+        if let Some(px) = cx.back.crop(TAG, r) {
+            p.upload(&cx.gpu, &px.data);
+        }
+        w.exclude_from_capture(true);
+        self.live = Some(p);
+        Some((self.live.as_ref()?, m.device.clone()))
+    }
+
+    pub fn end_live(&mut self) {
+        if self.live.take().is_some() {
+            if let Some(w) = &self.win {
+                w.exclude_from_capture(false);
+            }
+            self.dirty = true;
+        }
+    }
+
+    pub fn live_frame(&mut self, cx: &Ctx) {
+        if let Some(p) = &self.live {
+            p.refresh(&cx.gpu);
+            if cx.now - self.measured > 0.3 {
+                self.measured = cx.now;
+                p.measure(&cx.gpu);
+            }
+            self.dirty = true;
+        }
     }
 
     pub fn redraw(&mut self) {
@@ -168,9 +221,11 @@ impl Dock {
             self.close(cx);
             return;
         }
-        self.sync(cx);
         let m = cx.primary();
+        self.monitor = Some(m.clone());
         self.size = cx.cfg.dock.icon_size;
+        self.sync(cx);
+        self.capacity = self.entries.len() + SPARE;
         let k = m.scale;
         let (w, h) = self.wanted_size(cx, &m);
         let (pw, ph) = ((w * k).round() as i32, (h * k).round() as i32);
@@ -193,7 +248,6 @@ impl Dock {
                 }
             }
         }
-        self.monitor = Some(m.clone());
         self.plate = None;
         self.dirty = true;
         // Reserve the strip the dock covers, unless it hides itself.
@@ -241,13 +295,13 @@ impl Dock {
     }
 
     fn params(&self, cx: &Ctx) -> Params {
-        Params { size: self.icon(), gap: GAP, peak: if cx.cfg.dock.magnify && !cx.calm { cx.cfg.dock.magnification } else { 1.0 }, amount: self.mag.value.clamp(0.0, 1.0) }
+        Params { size: self.icon(), gap: GAP, peak: if cx.cfg.dock.magnify { cx.cfg.dock.magnification } else { 1.0 }, amount: self.mag.value.clamp(0.0, 1.0) }
     }
 
     fn wanted_size(&self, cx: &Ctx, m: &Monitor) -> (f32, f32) {
         let p = self.params(cx);
         // Leave room for a few more apps so opening one does not resize the window.
-        let n = self.entries.len() + 6;
+        let n = self.entries.len() + SPARE;
         let rest = n as f32 * (p.size + GAP) + PAD_X * 2.0;
         let w = rest + 2.0 * (max_growth(&p, n) + SHADOW);
         let h = FLOAT + self.bar_h() + p.size * (p.peak - 1.0) + LABEL_H + 14.0 + SHADOW * 0.6;
@@ -860,12 +914,13 @@ impl Dock {
             shapes.push(Shape { rect: r, radius: LABEL_H * 0.5, presence: clamp01(lv * 2.5) });
             label = Some(r);
         }
-        cx.glass(win, self.plate.as_ref(), &shapes, |l| {
+        let plate = self.live.as_ref().or(self.plate.as_ref());
+        cx.glass(win, plate, &shapes, |l| {
             l.merge = 26.0 * clamp01(1.0 - lv) + 0.01;
         });
 
         let gpu = cx.gpu.clone();
-        let luma = self.plate.as_ref().map_or(0.5, |p| p.luma.get());
+        let luma = plate.map_or(0.5, |p| p.luma.get());
         let ink = cx.ink(luma);
         let c = surface.canvas(&gpu);
         let rest_px = (self.icon() * k).round() as u32;

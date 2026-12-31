@@ -6,7 +6,6 @@ use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::{calc, fuzzy};
-use crate::sys::apps::Apps;
 use crate::sys::services::FileHit;
 use crate::sys::work::Job;
 use crate::ui::field::Field;
@@ -14,7 +13,6 @@ use crate::ui::menu::on_accent;
 use crate::ui::window::{Kind, Window};
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::*;
 
 const W: f32 = 660.0;
 const BAR: f32 = 58.0;
@@ -127,9 +125,7 @@ impl Search {
         let mut s = Search { win, plate, luma, field: Field::new(cx.now), hits: vec![], files: vec![], gen: 0, pick: 0, armed: None, hover_side: None, open, height: Spring::new(BAR, 0.26, 0.90).eps(0.1), side, dirty: true, closing: false };
         s.draw(cx);
         s.win.show();
-        unsafe {
-            let _ = SetForegroundWindow(s.win.hwnd);
-        }
+        crate::sys::win::activate(s.win.hwnd);
         cx.after(Tick::CaretBlink, 0.53);
         Some(s)
     }
@@ -175,17 +171,17 @@ impl Search {
             if let Some(a) = calc::evaluate(&q) {
                 v.push(Hit { title: a.text.clone(), detail: format!("{}  ·  Enter to copy", a.label), look: Look::Symbol(Sym::Calculator, hex(0xf08a4b)), act: Act::Copy(a.text), score: 2000 });
             }
-            let installed = std::mem::take(&mut cx.apps.installed);
-            for a in &installed {
+            for (i, a) in cx.apps.installed.iter().enumerate() {
                 if let Some(s) = fuzzy::score(&q, &a.name) {
-                    let key = Apps::installed_key(a);
+                    let key = cx.apps.keys[i].clone();
                     let running = !cx.desk.of(&key).is_empty();
                     v.push(Hit { title: a.name.clone(), detail: if running { "Running".into() } else { "App".into() }, look: Look::App(key.clone()), act: Act::Do(if running { Cmd::ActivateApp(key) } else { Cmd::Launch(key) }), score: s + 60 });
                 }
             }
-            cx.apps.installed = installed;
             for w in &cx.desk.wins {
-                if let Some(s) = fuzzy::score(&q, &w.title).filter(|s| *s > 450) {
+                // An app with a single window is already in the list as the app itself.
+                let shown = v.iter().any(|h| matches!(&h.look, Look::App(k) if *k == w.key)) && cx.desk.of(&w.key).len() == 1;
+                if let Some(s) = fuzzy::score(&q, &w.title).filter(|s| *s > 450 && !shown) {
                     v.push(Hit { title: w.title.clone(), detail: format!("Open window  ·  {}", cx.apps.name(&w.key)), look: Look::App(w.key.clone()), act: Act::Do(Cmd::Activate(w.hwnd)), score: s - 120 });
                 }
             }
@@ -210,14 +206,10 @@ impl Search {
         }
         // Icons are fetched by app details, so make sure those are known.
         let keys: Vec<String> = v.iter().filter_map(|h| if let Look::App(k) = &h.look { Some(k.clone()) } else { None }).collect();
-        if !keys.is_empty() {
-            let installed = std::mem::take(&mut cx.apps.installed);
-            for a in &installed {
-                if keys.contains(&Apps::installed_key(a)) {
-                    cx.apps.register_installed(a);
-                }
+        for i in 0..cx.apps.keys.len() {
+            if keys.contains(&cx.apps.keys[i]) {
+                cx.apps.register_installed(i);
             }
-            cx.apps.installed = installed;
         }
         self.hits = v;
         self.pick = self.pick.min(self.hits.len().saturating_sub(1));
