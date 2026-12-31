@@ -1,6 +1,7 @@
-# Checks that Windows itself keeps working with Wapples running, for someone without administrator
-# rights: the shell is restarted as a standard user first, because everything here normally runs elevated.
+# Checks that Windows itself keeps working with Wapples running. The second half repeats the essentials
+# without administrator rights, in a shell restarted as a standard user: test machines run elevated.
 param([string]$Exe, [string]$Out = "shots")
+$began = Get-Date
 . "$PSScriptRoot/lib.ps1"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @"
@@ -70,26 +71,14 @@ public static class Desktop {
 }
 "@
 
-# ---- A standard user's desktop
-Set-ItemProperty "HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon" AutoRestartShell 0
-function Start-Shell {
-  Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
-  foreach ($try in 1..6) {
-    # The last resort is an ordinary shell, so the rest can still be tested.
-    $id = if ($try -lt 6) { [User]::Start("$env:SystemRoot\explorer.exe") } else { (Start-Process explorer.exe -PassThru).Id }
-    $e = Get-Process -Id $id -ErrorAction SilentlyContinue
-    foreach ($i in 1..12) { Start-Sleep 1; if ([U]::Tray() -ne [IntPtr]::Zero) { break } }
-    # The first one started this way tends to come up and leave again.
-    Start-Sleep 6
-    if ([U]::Tray() -ne [IntPtr]::Zero) { "shell up on try $try, rights $([User]::Level((Get-Process explorer)[0].Id))"; return }
-    "try ${try}: the shell did not stay; exited $($e.HasExited) with $($e.ExitCode)"
-  }
+$work0 = [U]::Work(); $tb0 = [U]::Taskbar(); $script:asUser = $false
+"rights: this script $([User]::Level($PID)); taskbar visible before: $tb0  work area: $work0"
+# With this script's own rights in the first half, and a standard user's in the second.
+function Start-App($file, $arguments) {
+  if ($script:asUser) { return Get-Process -Id ([User]::Start("`"$file`" $arguments")) }
+  if ($arguments) { Start-Process $file $arguments -PassThru } else { Start-Process $file -PassThru }
 }
-Start-Shell
-"rights: this script $([User]::Level($PID))"
-$work0 = [U]::Work(); $tb0 = [U]::Taskbar()
-"taskbar visible before: $tb0  work area: $work0"
-function Start-Wapples { $id = [User]::Start("`"$Exe`""); Start-Sleep 7; Get-Process -Id $id }
+function Start-Wapples { $q = Start-App $Exe; Start-Sleep 7; $q }
 function Stop-Wapples { & $Exe --quit | Out-Null; foreach ($i in 1..40) { Start-Sleep -Milliseconds 250; if ($script:p.HasExited) { break } }; Start-Sleep 2 }
 function Write-Settings($j) { New-Item -ItemType Directory -Force "$env:APPDATA/Wapples" | Out-Null; $j | ConvertTo-Json -Depth 8 | Set-Content "$env:APPDATA/Wapples/settings.json" -Encoding utf8 }
 
@@ -123,13 +112,9 @@ Check "wallpaper: a slide show comes back" ((& $same ([Desktop]::Describe())) -e
 
 # ---- First run, as a new user meets it
 Remove-Item "$env:APPDATA/Wapples/settings.json" -ErrorAction SilentlyContinue
-$np = Get-Process -Id ([User]::Start("notepad.exe")); Start-Sleep 2; $np.Refresh(); $nh = $np.MainWindowHandle
+$np = Start-App "notepad.exe"; Start-Sleep 2; $np.Refresh(); $nh = $np.MainWindowHandle
 [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
 $p = Start-Wapples
-"rights: Wapples $([User]::Level($p.Id))"
-Check "runs without administrator rights" ((-not $p.HasExited) -and [User]::Level($p.Id) -eq 8192)
-Check "taskbar hidden" (-not [U]::Taskbar())
-Check "both edges reserved" ([U]::Work() -eq "0,30,$W,$($H - 81)")
 function Login { (Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run" -ErrorAction SilentlyContinue).Wapples }
 Click 1293 723; Start-Sleep 1; "open at login: $(Login)"
 Check "open at login can be turned on" ("$(Login)" -like "*wapples.exe*")
@@ -156,7 +141,7 @@ Shot "25-snap-hover"; Move-To 960 900; Start-Sleep 1
 Chord 0x5B, 0x25; Start-Sleep 1.5; "after Win+Left: $([U]::Frame($nh))"; Shot "26-win-left"
 Check "Windows: Win+Left snaps between the bar and the dock" ([U]::Frame($nh) -eq "0,30,$($W / 2),$($H - 81)")
 Key 0x1B; Start-Sleep 0.5; [U]::ShowWindow($nh, 9) | Out-Null; [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
-$cm = Get-Process -Id ([User]::Start("charmap.exe")); Start-Sleep 2
+$cm = Start-App "charmap.exe"; Start-Sleep 2
 [U]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); Key 0x09; Start-Sleep 1.2; Shot "27-alt-tab"; [U]::keybd_event(0x12, 0, 2, [IntPtr]::Zero); Start-Sleep 1
 "after Alt+Tab: $(Front)"; Check "Windows: Alt+Tab switches" ([U]::GetForegroundWindow() -eq $nh)
 Chord 0x5B, 0x44; Start-Sleep 1.5; $d = Front; "after Win+D: $d"; Check "Windows: Win+D shows the desktop" ($d -match "WorkerW|Progman"); Shot "28-desktop"
@@ -175,7 +160,7 @@ Start-Sleep 1.5; Shot "29-toast"
 
 # ---- Typing spaces in File Explorer, where Space is also the preview key
 $t = "$env:USERPROFILE\Documents\typing"; New-Item -ItemType Directory -Force "$t\sub folder" | Out-Null; "x" | Set-Content "$t\old.txt"; "y" | Set-Content "$t\other.txt"
-[User]::Start("explorer.exe /select,`"$t\old.txt`"") | Out-Null; Start-Sleep 4
+Start-App "explorer.exe" "/select,`"$t\old.txt`"" | Out-Null; Start-Sleep 4
 Key 0x71; Start-Sleep 0.5; [System.Windows.Forms.SendKeys]::SendWait("two words here{ENTER}"); Start-Sleep 1.5
 "renamed to: $((Get-ChildItem $t -File).Name -join ', ')"
 Check "File Explorer: a new name can contain spaces" (Test-Path "$t\two words here.txt")
@@ -199,7 +184,7 @@ $titles = (Get-Process notepad -ErrorAction SilentlyContinue).MainWindowTitle -j
 Check "dock: a dropped file opens in the app" ($titles -like "*two words here*")
 
 # ---- Taskbar buttons: badge, progress and jump list
-[User]::Start("powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\taskbar-app.ps1`"") | Out-Null; Start-Sleep 8
+Start-App "powershell.exe" "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\taskbar-app.ps1`"" | Out-Null; Start-Sleep 8
 Move-To 960 500; Start-Sleep 0.5; Shot "31-badge"
 Get-Content $Log | Select-String "taskbar button:" | Select-Object -Last 6
 Check "dock: programs' progress arrives" ($null -ne (Get-Content $Log | Select-String "taskbar button: 64 "))
@@ -254,6 +239,39 @@ Check "the Windows taskbar can be shown alongside" ([U]::Taskbar())
 Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Milliseconds 70 }; Key 0x0D; Start-Sleep 3
 Check "and hidden again" ((-not [U]::Taskbar()) -and [U]::Work() -eq "0,30,$W,$($H - 81)")
 
+# ---- Gone without a trace
+Stop-Wapples
+Check "exits when asked" $p.HasExited
+Check "taskbar back after quit" ([U]::Taskbar() -eq $tb0)
+"work area after quit: $([U]::Work())"; Check "work area back after quit" ([U]::Work() -eq $work0)
+Chord @(0x5B); Start-Sleep 2; Shot "48-after-quit"; "Start after quit: $(Front)"; Key 0x1B; Start-Sleep 1
+Check "nothing left running" ($null -eq (Get-Process wapples -ErrorAction SilentlyContinue))
+
+# ---- A standard user's desktop
+Set-ItemProperty "HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon" AutoRestartShell 0
+$script:asUser = $true
+function Start-Shell {
+  Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+  foreach ($try in 1..5) {
+    [User]::Start("$env:SystemRoot\explorer.exe") | Out-Null
+    foreach ($i in 1..12) { Start-Sleep 1; if ([U]::Tray() -ne [IntPtr]::Zero) { break } }
+    # The first one started this way tends to come up and leave again.
+    Start-Sleep 6
+    if ([U]::Tray() -ne [IntPtr]::Zero) { "shell up on try $try, rights $([User]::Level((Get-Process explorer)[0].Id))"; return }
+    "try ${try}: the shell did not stay"
+  }
+}
+Start-Shell
+$np2 = Start-App "notepad.exe"; Start-Sleep 2; $np2.Refresh(); $nh = $np2.MainWindowHandle; [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
+$p = Start-Wapples; "rights: Wapples $([User]::Level($p.Id)), Notepad $([User]::Level($np2.Id))"
+Check "standard user: runs" ((-not $p.HasExited) -and [User]::Level($p.Id) -eq 8192)
+Check "standard user: taskbar hidden" (-not [U]::Taskbar())
+Check "standard user: both edges reserved" ([U]::Work() -eq "0,30,$W,$($H - 81)")
+[U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1; $f = [U]::Frame($nh).Split(","); Click ([int]$f[2] - 115) ([int]$f[1] + 15); Start-Sleep 1
+Check "standard user: beads sit on the buttons" ([U]::IsIconic($nh))
+Click (Slot "Notepad") ($H - 40); Start-Sleep 1; Check "standard user: the dock brings the window back" (-not [U]::IsIconic($nh))
+Move-To 960 100; Start-Sleep 1; Shot "46-standard-user"
+
 # ---- Explorer crashes. For a while there is no shell at all, and then a new one
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 $other = New-Object System.Windows.Forms.Form; "a request for an edge meanwhile: $([U]::LeftBar($other.Handle, 120, $H))"; $other.Dispose()
@@ -265,13 +283,8 @@ Check "Explorer back: taskbar hidden again" (-not [U]::Taskbar())
 Check "Explorer back: edges reserved again" ([U]::Work() -eq "0,30,$W,$($H - 81)")
 "now: $(Memory $p)"
 
-# ---- Gone without a trace
 Stop-Wapples
-Check "exits when asked" $p.HasExited
-Check "taskbar back after quit" ([U]::Taskbar() -eq $tb0)
-"work area after quit: $([U]::Work())"; Check "work area back after quit" ([U]::Work() -eq $work0)
-Chord @(0x5B); Start-Sleep 2; Shot "48-after-quit"; "Start after quit: $(Front)"; Key 0x1B; Start-Sleep 1
-Check "nothing left running" ($null -eq (Get-Process wapples -ErrorAction SilentlyContinue))
+Check "standard user: hands back" ($p.HasExited -and [U]::Taskbar() -and [U]::Work() -eq $work0)
 
 # ---- Started before Explorer, as programs opened at login can be
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
@@ -282,5 +295,9 @@ Check "before Explorer: takes over once it is there" ((-not [U]::Taskbar()) -and
 Stop-Wapples
 "and after quitting: taskbar $([U]::Taskbar()), work area $([U]::Work())"
 Check "before Explorer: hands back" ([U]::Taskbar() -and [U]::Work() -eq $work0)
+
+"---- crashes Windows recorded"
+Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error", "Windows Error Reporting"; StartTime = $began } -ErrorAction SilentlyContinue |
+  Where-Object { $_.Message -match "explorer|wapples" } | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $(($_.Message -split "`n" | Where-Object { $_ -match 'Faulting application name|Faulting module name|Exception code|Fault offset|P[1-9]:' } | ForEach-Object Trim) -join ' | ')" }
 Finish
 exit $script:fail

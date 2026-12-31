@@ -186,7 +186,8 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
                     ),
                     row(
                         "Windows background settings",
-                        if kind >= 2 { "You use a slideshow or Spotlight. Turn it back on there after trying a built-in one." } else { "" },
+                        // Everything else is put back; Windows offers no way to switch this one on.
+                        if kind == 3 { "Windows Spotlight picks yours. Turn it back on there after trying a built-in one." } else { "" },
                         Ctl::Button("Open", Cmd::Open("ms-settings:personalization-background".into())),
                     ),
                 ],

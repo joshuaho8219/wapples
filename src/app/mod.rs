@@ -664,6 +664,7 @@ impl App {
             busy |= c.frame(cx, dt);
             if c.closing {
                 self.search = None;
+                cx.apps.evict_files();
                 cx.timers.cancel(Tick::CaretBlink);
                 cx.after(Tick::Trim, 1.0);
             }

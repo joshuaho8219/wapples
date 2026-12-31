@@ -275,6 +275,12 @@ impl Apps {
         self.asked.retain(|k| k.1 != size);
     }
 
+    /// Release icons of single files, which only ever appear in Search.
+    pub fn evict_files(&mut self) {
+        self.icons.retain(|k, _| !k.0.starts_with("file:"));
+        self.asked.retain(|k| !k.0.starts_with("file:"));
+    }
+
     pub fn has(&self, key: &str, size: u32) -> bool {
         self.icons.contains_key(&(key.to_string(), size))
     }
