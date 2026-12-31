@@ -1,0 +1,419 @@
+//! User settings, stored as readable JSON in `%APPDATA%\Wapples\settings.json`.
+//! Unknown or missing fields fall back to defaults, so old and hand-edited files keep working.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveGlass {
+    /// Refract the wallpaper, and switch to live screen content only while a window sits under the glass.
+    #[default]
+    Auto,
+    /// Never capture the screen; the glass always shows the wallpaper.
+    Off,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IconStyle {
+    /// Every icon sits on a matching rounded tile.
+    #[default]
+    Tiles,
+    /// Tiles with dark backgrounds.
+    Dark,
+    /// Single-tone icons on clear glass.
+    Clear,
+    /// The app's own icon, untouched.
+    Original,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FontChoice {
+    #[default]
+    Inter,
+    System,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CornerAction {
+    #[default]
+    None,
+    Overview,
+    Library,
+    Search,
+    ControlCenter,
+    ShowDesktop,
+    Lock,
+    DisplaySleep,
+}
+
+impl CornerAction {
+    pub const ALL: [(CornerAction, &'static str); 8] = [
+        (CornerAction::None, "Off"),
+        (CornerAction::Overview, "Overview"),
+        (CornerAction::Library, "Library"),
+        (CornerAction::Search, "Search"),
+        (CornerAction::ControlCenter, "Control Center"),
+        (CornerAction::ShowDesktop, "Show Desktop"),
+        (CornerAction::Lock, "Lock Screen"),
+        (CornerAction::DisplaySleep, "Turn Off Display"),
+    ];
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WebEngine {
+    #[default]
+    Bing,
+    Google,
+    DuckDuckGo,
+}
+
+impl WebEngine {
+    pub const ALL: [(WebEngine, &'static str); 3] = [(WebEngine::Bing, "Bing"), (WebEngine::Google, "Google"), (WebEngine::DuckDuckGo, "DuckDuckGo")];
+
+    pub fn url(self, q: &str) -> String {
+        let q = crate::logic::text::url_encode(q);
+        match self {
+            WebEngine::Bing => format!("https://www.bing.com/search?q={q}"),
+            WebEngine::Google => format!("https://www.google.com/search?q={q}"),
+            WebEngine::DuckDuckGo => format!("https://duckduckgo.com/?q={q}"),
+        }
+    }
+}
+
+/// A global shortcut. `mods` uses the `RegisterHotKey` bits: Alt 1, Ctrl 2, Shift 4, Win 8.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hotkey {
+    pub mods: u32,
+    pub key: u32,
+}
+
+impl Hotkey {
+    pub const OFF: Hotkey = Hotkey { mods: 0, key: 0 };
+    pub fn is_off(&self) -> bool {
+        self.key == 0
+    }
+    pub fn label(&self) -> String {
+        if self.is_off() {
+            return "Off".into();
+        }
+        let mut s = String::new();
+        for (bit, n) in [(2, "Ctrl"), (1, "Alt"), (4, "Shift"), (8, "Win")] {
+            if self.mods & bit != 0 {
+                s.push_str(n);
+                s.push_str(" + ");
+            }
+        }
+        s.push_str(&match self.key {
+            0x20 => "Space".to_string(),
+            0x25 => "Left".into(),
+            0x26 => "Up".into(),
+            0x27 => "Right".into(),
+            0x28 => "Down".into(),
+            0xC0 => "`".into(),
+            0x70..=0x87 => format!("F{}", self.key - 0x6F),
+            k @ (0x30..=0x39 | 0x41..=0x5A) => (k as u8 as char).to_string(),
+            k => format!("Key {k}"),
+        });
+        s
+    }
+}
+
+/// Something kept in the dock.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Pin {
+    pub name: String,
+    /// Executable, shortcut or folder to open.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    /// Application user model ID; the only identity packaged (Store) apps have.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub aumid: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Glass {
+    /// 0 = ultra clear, 1 = fully tinted. Drives every glass surface at once.
+    pub tint: f32,
+    /// Edge refraction strength, 0..1.
+    pub refraction: f32,
+    pub live: LiveGlass,
+    pub reduce_motion: bool,
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Glass { tint: 0.42, refraction: 0.6, live: LiveGlass::Auto, reduce_motion: false }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Dock {
+    pub enabled: bool,
+    pub icon_size: f32,
+    pub magnify: bool,
+    pub magnification: f32,
+    pub autohide: bool,
+    pub icons: IconStyle,
+    pub previews: bool,
+    /// Clicking the icon of the active app minimises it, as the Windows taskbar does.
+    pub click_minimizes: bool,
+    pub show_library: bool,
+    pub show_trash: bool,
+    /// `None` until the first run has imported the user's taskbar pins.
+    pub pins: Option<Vec<Pin>>,
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Dock {
+            enabled: true,
+            icon_size: 50.0,
+            magnify: true,
+            magnification: 1.45,
+            autohide: false,
+            icons: IconStyle::Tiles,
+            previews: true,
+            click_minimizes: true,
+            show_library: true,
+            show_trash: true,
+            pins: None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Bar {
+    pub enabled: bool,
+    /// Draw a glass strip behind the bar instead of leaving it clear.
+    pub background: bool,
+    pub app_menus: bool,
+    pub tray_icons: bool,
+    pub battery_percent: bool,
+    pub seconds: bool,
+    pub date: bool,
+    pub all_monitors: bool,
+}
+
+impl Default for Bar {
+    fn default() -> Self {
+        Bar { enabled: true, background: false, app_menus: true, tray_icons: true, battery_percent: false, seconds: false, date: true, all_monitors: true }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Windows {
+    /// Coloured beads drawn over the native minimise, maximise and close buttons.
+    pub beads: bool,
+    /// Ask the compositor for translucent title bars on classic windows.
+    pub glass_titles: bool,
+}
+
+impl Default for Windows {
+    fn default() -> Self {
+        Windows { beads: true, glass_titles: true }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Shortcuts {
+    pub search: Hotkey,
+    pub overview: Hotkey,
+    pub library: Hotkey,
+    pub control_center: Hotkey,
+    pub next_window: Hotkey,
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Shortcuts {
+            search: Hotkey { mods: 1, key: 0x20 },
+            overview: Hotkey { mods: 3, key: 0x26 },
+            library: Hotkey { mods: 3, key: 0x41 },
+            control_center: Hotkey { mods: 3, key: 0x43 },
+            next_window: Hotkey { mods: 1, key: 0xC0 },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Wallpaper {
+    /// Name of the built-in wallpaper in use, or empty when the user's own is showing.
+    pub theme: String,
+    /// The user's wallpaper from before Wapples changed it, restored on quit.
+    pub previous: Option<String>,
+}
+
+/// Windows state that must be put back on exit. Persisted so a crash cannot lose it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Restore {
+    /// `ABM_GETSTATE` value from before the taskbar was hidden.
+    pub taskbar_state: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub welcomed: bool,
+    pub appearance: Appearance,
+    pub font: FontChoice,
+    /// `None` follows the Windows accent colour.
+    pub accent: Option<u32>,
+    pub hide_taskbar: bool,
+    pub glass: Glass,
+    pub dock: Dock,
+    pub bar: Bar,
+    pub windows: Windows,
+    pub search_files: bool,
+    pub web_engine: WebEngine,
+    /// Press Space in File Explorer to preview the selected file.
+    pub peek: bool,
+    /// Top-left, top-right, bottom-left, bottom-right.
+    pub corners: [CornerAction; 4],
+    pub shortcuts: Shortcuts,
+    pub wallpaper: Wallpaper,
+    pub restore: Restore,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            welcomed: false,
+            appearance: Appearance::Auto,
+            font: FontChoice::Inter,
+            accent: None,
+            hide_taskbar: true,
+            glass: Glass::default(),
+            dock: Dock::default(),
+            bar: Bar::default(),
+            windows: Windows::default(),
+            search_files: true,
+            web_engine: WebEngine::default(),
+            peek: true,
+            corners: [CornerAction::None; 4],
+            shortcuts: Shortcuts::default(),
+            wallpaper: Wallpaper::default(),
+            restore: Restore::default(),
+        }
+    }
+}
+
+impl Settings {
+    /// Pull out-of-range values from hand-edited files back to something drawable.
+    pub fn sanitize(&mut self) {
+        let fix = |v: &mut f32, lo: f32, hi: f32, def: f32| {
+            *v = if v.is_finite() { v.clamp(lo, hi) } else { def };
+        };
+        fix(&mut self.glass.tint, 0.0, 1.0, 0.42);
+        fix(&mut self.glass.refraction, 0.0, 1.0, 0.6);
+        fix(&mut self.dock.icon_size, 28.0, 96.0, 50.0);
+        fix(&mut self.dock.magnification, 1.0, 2.2, 1.45);
+    }
+
+    pub fn parse(json: &str) -> Result<Settings, String> {
+        let mut s: Settings = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        s.sanitize();
+        Ok(s)
+    }
+
+    pub fn load(path: &Path) -> Settings {
+        match std::fs::read_to_string(path) {
+            Ok(t) => Settings::parse(&t).unwrap_or_else(|_| {
+                // Keep the unreadable file so nothing the user wrote is lost.
+                let _ = std::fs::rename(path, path.with_extension("json.bad"));
+                Settings::default()
+            }),
+            Err(_) => Settings::default(),
+        }
+    }
+
+    /// Write to a temporary file and swap it in, so a power cut never leaves half a file.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, path)
+    }
+}
+
+pub fn config_dir() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Wapples")
+}
+
+/// Regenerable files: compiled shaders, rendered wallpapers, the log.
+pub fn cache_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Wapples")
+}
+
+pub fn settings_path() -> PathBuf {
+    config_dir().join("settings.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips() {
+        let mut s = Settings { welcomed: true, accent: Some(0x3478f6), ..Default::default() };
+        s.dock.pins = Some(vec![Pin { name: "Terminal".into(), aumid: "X!App".into(), ..Default::default() }]);
+        s.corners[1] = CornerAction::ShowDesktop;
+        assert_eq!(Settings::parse(&serde_json::to_string(&s).unwrap()).unwrap(), s);
+    }
+
+    #[test]
+    fn partial_files_fill_in_defaults() {
+        let s = Settings::parse(r#"{"glass":{"tint":0.9},"unknown_future_key":1}"#).unwrap();
+        assert_eq!(s.glass.tint, 0.9);
+        assert_eq!(s.dock, Dock::default());
+    }
+
+    #[test]
+    fn out_of_range_values_are_pulled_back() {
+        let s = Settings::parse(r#"{"dock":{"icon_size":9000,"magnification":-4},"glass":{"tint":7}}"#).unwrap();
+        assert_eq!((s.dock.icon_size, s.dock.magnification, s.glass.tint), (96.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_aside() {
+        let d = std::env::temp_dir().join(format!("wapples-test-{}", std::process::id()));
+        let p = d.join("settings.json");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(&p, "{ not json").unwrap();
+        assert_eq!(Settings::load(&p), Settings::default());
+        assert!(d.join("settings.json.bad").exists());
+        Settings::default().save(&p).unwrap();
+        assert_eq!(Settings::load(&p), Settings::default());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn hotkey_labels() {
+        assert_eq!(Hotkey { mods: 1, key: 0x20 }.label(), "Alt + Space");
+        assert_eq!(Hotkey { mods: 3, key: 0x41 }.label(), "Ctrl + Alt + A");
+        assert_eq!(Hotkey::OFF.label(), "Off");
+    }
+}

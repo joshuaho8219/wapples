@@ -1,0 +1,207 @@
+//! The hidden top-level window that receives system-wide notifications. (A message-only window
+//! would miss broadcasts such as "TaskbarCreated" and display changes.)
+
+use super::win::*;
+use crate::event::{push, Ev};
+use crate::geom::IRect;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Power::*;
+use windows::Win32::System::RemoteDesktop::*;
+use windows::Win32::System::SystemServices::*;
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const CLASS: PCWSTR = w!("WapplesCore");
+pub const WM_WAKE: u32 = WM_APP + 1;
+
+struct Msgs {
+    taskbar_created: u32,
+    shell_hook: u32,
+    command: u32,
+}
+
+fn msgs() -> &'static Msgs {
+    static M: OnceLock<Msgs> = OnceLock::new();
+    M.get_or_init(|| unsafe {
+        Msgs { taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")), shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), command: RegisterWindowMessageW(w!("WapplesCommand")) }
+    })
+}
+
+thread_local! {
+    /// Where each window should appear to shrink to when it is minimised: its icon in the dock.
+    static MIN_RECTS: RefCell<HashMap<isize, IRect>> = RefCell::new(HashMap::new());
+}
+
+pub fn set_min_rects(m: HashMap<isize, IRect>) {
+    MIN_RECTS.with(|r| *r.borrow_mut() = m);
+}
+
+pub fn create() -> Result<HWND> {
+    unsafe {
+        let inst = crate::ui::window::instance();
+        let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: CLASS, ..Default::default() };
+        RegisterClassW(&wc);
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("Wapples"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)?;
+        // Let a second, non-elevated instance reach us even if this one runs as administrator.
+        let _ = ChangeWindowMessageFilterEx(h, msgs().command, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(h, msgs().taskbar_created, MSGFLT_ALLOW, None);
+        if !RegisterShellHookWindow(h).as_bool() {
+            crate::log!("shell hook unavailable");
+        }
+        for g in [GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING, GUID_POWER_SAVING_STATUS] {
+            let _ = RegisterPowerSettingNotification(h.into(), &g, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
+        let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
+        Ok(h)
+    }
+}
+
+/// Post a command to a running instance. Returns false if there is none.
+pub fn command(code: u32) -> bool {
+    unsafe {
+        let Ok(h) = FindWindowW(CLASS, None) else { return false };
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
+        PostMessageW(Some(h), msgs().command, WPARAM(code as usize), LPARAM(0)).is_ok()
+    }
+}
+
+/// Ask the main loop to collect worker replies. Callable from any thread.
+pub fn wake(core: isize) {
+    unsafe {
+        let _ = PostMessageW(Some(hw(core)), WM_WAKE, WPARAM(0), LPARAM(0));
+    }
+}
+
+unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let me = id(h);
+    let m = msgs();
+    match msg {
+        WM_WAKE => push(me, Ev::Wake),
+        WM_HOTKEY => push(me, Ev::Hotkey(wp.0 as i32)),
+        WM_DISPLAYCHANGE => push(me, Ev::DisplayChange),
+        WM_SETTINGCHANGE => {
+            let what = if lp.0 != 0 { PCWSTR(lp.0 as *const u16).to_string().unwrap_or_default() } else { String::new() };
+            push(me, Ev::SettingChange(if what.is_empty() { format!("#{}", wp.0) } else { what }));
+        }
+        WM_DWMCOLORIZATIONCOLORCHANGED => push(me, Ev::SettingChange("Accent".into())),
+        WM_POWERBROADCAST => {
+            push(me, Ev::Power(wp.0 as u32));
+            return LRESULT(1);
+        }
+        WM_WTSSESSION_CHANGE => match wp.0 as u32 {
+            WTS_SESSION_LOCK => push(me, Ev::SessionLock(true)),
+            WTS_SESSION_UNLOCK => push(me, Ev::SessionLock(false)),
+            _ => {}
+        },
+        WM_QUERYENDSESSION => return LRESULT(1),
+        WM_ENDSESSION if wp.0 != 0 => {
+            // Windows may end the process as soon as this returns, so restore here and now.
+            crate::sys::taskbar::restore_if_needed();
+            push(me, Ev::EndSession);
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            push(me, Ev::Close);
+            return LRESULT(0);
+        }
+        _ if msg == m.taskbar_created => push(me, Ev::TaskbarCreated),
+        _ if msg == m.command => push(me, Ev::Ipc(wp.0 as u32)),
+        _ if msg == m.shell_hook => {
+            const GETMINRECT: usize = 5;
+            if wp.0 == GETMINRECT && lp.0 != 0 {
+                #[repr(C)]
+                struct Info {
+                    hwnd: HWND,
+                    rc: RECT,
+                }
+                let info = &mut *(lp.0 as *mut Info);
+                if let Some(r) = MIN_RECTS.with(|m| m.borrow().get(&id(info.hwnd)).copied()) {
+                    info.rc = r.into();
+                    return LRESULT(1);
+                }
+                return LRESULT(0);
+            }
+            push(me, Ev::Shell { code: wp.0 as u32, hwnd: lp.0 });
+        }
+        _ => return DefWindowProcW(h, msg, wp, lp),
+    }
+    LRESULT(0)
+}
+
+// ---- WinEvents -------------------------------------------------------------------------------
+
+static CORE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+pub struct EventHooks {
+    fixed: Vec<HWINEVENTHOOK>,
+    /// Position changes of the active window's thread only. A global hook would wake us for
+    /// every mouse movement on the system.
+    follow: Option<(u32, HWINEVENTHOOK)>,
+    shell: Option<HWINEVENTHOOK>,
+}
+
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+    if obj == OBJID_WINDOW.0 && child == 0 && !h.is_invalid() {
+        push(CORE.load(std::sync::atomic::Ordering::Relaxed), Ev::WinEvent { event, hwnd: id(h) });
+    }
+}
+
+fn hook(lo: u32, hi: u32, pid: u32, tid: u32) -> HWINEVENTHOOK {
+    unsafe { SetWinEventHook(lo, hi, None, Some(on_event), pid, tid, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) }
+}
+
+impl EventHooks {
+    pub fn new(core: HWND) -> EventHooks {
+        CORE.store(id(core), std::sync::atomic::Ordering::Relaxed);
+        let fixed = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)];
+        EventHooks { fixed: fixed.iter().map(|&(a, b)| hook(a, b, 0, 0)).collect(), follow: None, shell: None }
+    }
+
+    pub fn follow(&mut self, h: HWND) {
+        let (_, tid) = window_pid(h);
+        if self.follow.as_ref().is_some_and(|f| f.0 == tid) {
+            return;
+        }
+        self.unfollow();
+        if tid != 0 {
+            self.follow = Some((tid, hook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, 0, tid)));
+        }
+    }
+
+    fn unfollow(&mut self) {
+        if let Some((_, k)) = self.follow.take() {
+            unsafe {
+                let _ = UnhookWinEvent(k);
+            }
+        }
+    }
+
+    /// Watch for Explorer showing its taskbar again.
+    pub fn watch_taskbar(&mut self) {
+        if let Some(k) = self.shell.take() {
+            unsafe {
+                let _ = UnhookWinEvent(k);
+            }
+        }
+        if let Some(t) = crate::sys::taskbar::explorer_tray() {
+            self.shell = Some(hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, 0, window_pid(t).1));
+        }
+    }
+}
+
+impl Drop for EventHooks {
+    fn drop(&mut self) {
+        self.unfollow();
+        for k in self.fixed.drain(..).chain(self.shell.take()) {
+            unsafe {
+                let _ = UnhookWinEvent(k);
+            }
+        }
+    }
+}

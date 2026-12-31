@@ -1,0 +1,263 @@
+//! Thin helpers over Win32.
+
+use crate::geom::{irect, IRect};
+use std::time::Instant;
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub fn hw(h: isize) -> HWND {
+    HWND(h as *mut _)
+}
+
+pub fn id(h: HWND) -> isize {
+    h.0 as isize
+}
+
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+pub fn from_wide(b: &[u16]) -> String {
+    String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())])
+}
+
+/// Seconds since the program started.
+pub fn now() -> f64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+impl From<RECT> for IRect {
+    fn from(r: RECT) -> IRect {
+        irect(r.left, r.top, r.right, r.bottom)
+    }
+}
+
+impl From<IRect> for RECT {
+    fn from(r: IRect) -> RECT {
+        RECT { left: r.l, top: r.t, right: r.r, bottom: r.b }
+    }
+}
+
+pub fn window_rect(h: HWND) -> IRect {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(h, &mut r);
+    }
+    r.into()
+}
+
+/// The visible frame, without the invisible resize borders `GetWindowRect` includes.
+pub fn frame_rect(h: HWND) -> IRect {
+    let mut r = RECT::default();
+    unsafe {
+        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, std::mem::size_of::<RECT>() as u32).is_ok() && r.right > r.left {
+            return r.into();
+        }
+    }
+    window_rect(h)
+}
+
+pub fn is_cloaked(h: HWND) -> bool {
+    let mut v = 0u32;
+    unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut _ as _, 4).is_ok() && v != 0 }
+}
+
+pub fn class_name(h: HWND) -> String {
+    let mut b = [0u16; 128];
+    let n = unsafe { GetClassNameW(h, &mut b) };
+    String::from_utf16_lossy(&b[..n.max(0) as usize])
+}
+
+/// Caption text. Uses the copy the window manager keeps, so a hung app cannot stall us.
+pub fn window_text(h: HWND) -> String {
+    let mut b = [0u16; 512];
+    let n = unsafe { InternalGetWindowText(h, &mut b) };
+    String::from_utf16_lossy(&b[..n.max(0) as usize])
+}
+
+pub fn window_pid(h: HWND) -> (u32, u32) {
+    let mut pid = 0;
+    let tid = unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    (pid, tid)
+}
+
+pub fn process_path(pid: u32) -> Option<String> {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut b = [0u16; 1024];
+        let mut n = b.len() as u32;
+        let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(p);
+        r.ok()?;
+        Some(String::from_utf16_lossy(&b[..n as usize]))
+    }
+}
+
+/// Look up a system function that may not exist on every Windows version.
+pub fn system_fn(dll: PCWSTR, name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
+    use windows::Win32::System::LibraryLoader::*;
+    unsafe { GetProcAddress(GetModuleHandleW(dll).ok()?, name) }
+}
+
+/// The application user model ID of a packaged process.
+pub fn process_aumid(pid: u32) -> Option<String> {
+    type Get = unsafe extern "system" fn(HANDLE, *mut u32, *mut u16) -> i32;
+    static GET: std::sync::OnceLock<Option<Get>> = std::sync::OnceLock::new();
+    let get = (*GET.get_or_init(|| system_fn(w!("kernel32.dll"), s!("GetApplicationUserModelId")).map(|f| unsafe { std::mem::transmute::<_, Get>(f) })))?;
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut b = [0u16; 256];
+        let mut n = b.len() as u32;
+        let r = get(p, &mut n, b.as_mut_ptr());
+        let _ = CloseHandle(p);
+        (r == 0).then(|| from_wide(&b))
+    }
+}
+
+pub fn style(h: HWND) -> u32 {
+    unsafe { GetWindowLongPtrW(h, GWL_STYLE) as u32 }
+}
+
+pub fn ex_style(h: HWND) -> u32 {
+    unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 }
+}
+
+/// Whether the window belongs on a taskbar: visible, on this desktop, and a real top-level app window.
+pub fn is_app_window(h: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() {
+            return false;
+        }
+        let ex = ex_style(h);
+        if ex & WS_EX_APPWINDOW.0 == 0 {
+            if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 {
+                return false;
+            }
+            if GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
+                return false;
+            }
+        }
+        if is_cloaked(h) || GetWindowTextLengthW(h) == 0 {
+            return false;
+        }
+        let c = class_name(h);
+        !matches!(c.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow")
+    }
+}
+
+/// Bring a window forward, restoring it first if it is minimised.
+pub fn activate(h: HWND) {
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindowAsync(h, SW_RESTORE);
+        }
+        if !SetForegroundWindow(h).as_bool() {
+            SwitchToThisWindow(h, true);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Monitor {
+    pub handle: isize,
+    pub rect: IRect,
+    pub work: IRect,
+    pub scale: f32,
+    pub primary: bool,
+    pub device: String,
+}
+
+pub fn monitors() -> Vec<Monitor> {
+    unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
+        (*(lp.0 as *mut Vec<HMONITOR>)).push(m);
+        true.into()
+    }
+    let mut hs: Vec<HMONITOR> = vec![];
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut hs as *mut _ as isize));
+    }
+    let mut out: Vec<Monitor> = hs.into_iter().filter_map(monitor_info).collect();
+    out.sort_by_key(|m| (!m.primary, m.rect.l, m.rect.t));
+    out
+}
+
+pub fn monitor_info(m: HMONITOR) -> Option<Monitor> {
+    unsafe {
+        let mut mi = MONITORINFOEXW::default();
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        GetMonitorInfoW(m, &mut mi as *mut _ as _).ok().ok()?;
+        let (mut dx, mut dy) = (96, 96);
+        let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        Some(Monitor {
+            handle: m.0 as isize,
+            rect: mi.monitorInfo.rcMonitor.into(),
+            work: mi.monitorInfo.rcWork.into(),
+            scale: dx as f32 / 96.0,
+            primary: mi.monitorInfo.dwFlags & 1 != 0,
+            device: from_wide(&mi.szDevice),
+        })
+    }
+}
+
+pub fn cursor() -> (i32, i32) {
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
+}
+
+pub fn key_down(vk: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(vk.0 as i32) < 0 }
+}
+
+/// Press a chord such as Win+A as if typed. Modifiers the user is physically holding are released
+/// first so they cannot change its meaning.
+pub fn send_chord(keys: &[VIRTUAL_KEY]) {
+    let ki = |vk: VIRTUAL_KEY, up: bool| {
+        let ext = matches!(vk, VK_LWIN | VK_RWIN | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_INSERT | VK_DELETE | VK_SNAPSHOT);
+        let mut flags = KEYBD_EVENT_FLAGS(0);
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        if ext {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+        }
+    };
+    let mut seq = vec![];
+    for m in [VK_LMENU, VK_RMENU, VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN] {
+        if unsafe { GetAsyncKeyState(m.0 as i32) } < 0 {
+            seq.push(ki(m, true));
+        }
+    }
+    seq.extend(keys.iter().map(|k| ki(*k, false)));
+    seq.extend(keys.iter().rev().map(|k| ki(*k, true)));
+    unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
+}
+
+/// Send a message to another program, giving up quickly if it is not responding.
+pub fn send_timeout(h: HWND, msg: u32, wp: usize, lp: isize, ms: u32) -> Option<usize> {
+    let mut r = 0usize;
+    let ok = unsafe { SendMessageTimeoutW(h, msg, WPARAM(wp), LPARAM(lp), SMTO_ABORTIFHUNG | SMTO_NORMAL, ms, Some(&mut r)) };
+    (ok.0 != 0).then_some(r)
+}
+
+pub fn os_build() -> u32 {
+    static B: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *B.get_or_init(|| crate::sys::reg::read_string(crate::sys::reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse().ok()).unwrap_or(0))
+}
+
+pub fn is_windows_11() -> bool {
+    os_build() >= 22000
+}

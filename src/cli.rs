@@ -1,0 +1,95 @@
+//! Start-up: command line, single instance, and process-wide setup.
+
+use crate::app::ipc;
+use crate::settings::{settings_path, Settings};
+use crate::sys::{core, taskbar};
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Console::*;
+use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::HiDpi::*;
+
+const HELP: &str = "\
+Wapples - a liquid-glass desktop for Windows
+
+  wapples              start (or bring up Settings if already running)
+  wapples --quit       stop, and put Windows back as it was
+  wapples --restore    put the taskbar back if something went wrong
+  wapples --settings   open Settings
+  wapples --search     open Search
+  wapples --library    open the app Library
+  wapples --overview   show all windows
+";
+
+pub fn main() -> i32 {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let first = args.first().map(String::as_str).unwrap_or("");
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    match first {
+        "--guardian" => {
+            if let Some(pid) = args.get(1).and_then(|p| p.parse().ok()) {
+                taskbar::guard(pid);
+            }
+            return 0;
+        }
+        "--restore" => {
+            // Works even if the saved state is gone.
+            if !taskbar::restore_if_needed() {
+                taskbar::show(None);
+            }
+            return 0;
+        }
+        "--help" | "-h" | "/?" => {
+            say(HELP);
+            return 0;
+        }
+        "--version" => {
+            say(concat!("wapples ", env!("CARGO_PKG_VERSION")));
+            return 0;
+        }
+        "--quit" => return !core::command(ipc::QUIT) as i32,
+        _ => {}
+    }
+    unsafe {
+        let _ = OleInitialize(None);
+    }
+    if first == "--shot" {
+        return match crate::shots::run(&args[1], &args[2]) {
+            Ok(()) => 0,
+            Err(e) => {
+                say(&format!("shot failed: {e:?}"));
+                1
+            }
+        };
+    }
+
+    let wanted = match first {
+        "--search" => ipc::SEARCH,
+        "--library" => ipc::LIBRARY,
+        "--overview" => ipc::OVERVIEW,
+        "--control" => ipc::CONTROL,
+        _ => ipc::SETTINGS,
+    };
+    let _lock = unsafe {
+        let m = CreateMutexW(None, true, w!("Local\\Wapples.Running"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            core::command(wanted);
+            return 0;
+        }
+        m
+    };
+    // A previous run may have ended without cleaning up.
+    taskbar::restore_if_needed();
+    crate::app::start(Settings::load(&settings_path()))
+}
+
+/// Print to the console that launched us, if there was one.
+fn say(s: &str) {
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+    println!("{s}");
+}

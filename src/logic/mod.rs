@@ -1,0 +1,12 @@
+//! Platform-independent logic. Everything here is unit-tested on any host.
+
+pub mod cal;
+pub mod calc;
+pub mod docklayout;
+pub mod fuzzy;
+pub mod grid;
+pub mod pixels;
+pub mod svgpath;
+pub mod text;
+pub mod tile;
+pub mod traywire;

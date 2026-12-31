@@ -1,0 +1,167 @@
+//! The payload `Shell_NotifyIcon` sends to the tray window through `WM_COPYDATA`.
+//!
+//! Every handle in it is 32 bits wide, on 32- and 64-bit Windows alike, because USER handles fit
+//! in 32 bits and the format is shared by both. Fields are read by offset with bounds checks:
+//! the bytes come from other processes, and older apps send shorter structures.
+
+pub const SIGNATURE: u32 = 0x3475_3423;
+
+pub const NIM_ADD: u32 = 0;
+pub const NIM_MODIFY: u32 = 1;
+pub const NIM_DELETE: u32 = 2;
+pub const NIM_SETFOCUS: u32 = 3;
+pub const NIM_SETVERSION: u32 = 4;
+
+pub const NIF_MESSAGE: u32 = 0x01;
+pub const NIF_ICON: u32 = 0x02;
+pub const NIF_TIP: u32 = 0x04;
+pub const NIF_STATE: u32 = 0x08;
+pub const NIF_GUID: u32 = 0x20;
+pub const NIS_HIDDEN: u32 = 0x01;
+
+const HEADER: usize = 8;
+const OFF_HWND: usize = 4;
+const OFF_ID: usize = 8;
+const OFF_FLAGS: usize = 12;
+const OFF_CALLBACK: usize = 16;
+const OFF_ICON: usize = 20;
+const OFF_TIP: usize = 24;
+const TIP_CHARS: usize = 128;
+const OFF_STATE: usize = OFF_TIP + TIP_CHARS * 2;
+const OFF_STATE_MASK: usize = OFF_STATE + 4;
+const OFF_INFO: usize = OFF_STATE_MASK + 4;
+const OFF_VERSION: usize = OFF_INFO + 256 * 2;
+const OFF_INFO_TITLE: usize = OFF_VERSION + 4;
+const OFF_INFO_FLAGS: usize = OFF_INFO_TITLE + 64 * 2;
+const OFF_GUID: usize = OFF_INFO_FLAGS + 4;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NotifyMessage {
+    pub op: u32,
+    pub hwnd: u32,
+    pub id: u32,
+    pub flags: u32,
+    pub callback: u32,
+    pub icon: u32,
+    pub tip: String,
+    pub state: u32,
+    pub state_mask: u32,
+    pub version: u32,
+    pub guid: Option<[u8; 16]>,
+}
+
+fn u32_at(b: &[u8], o: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
+}
+
+fn wide_at(b: &[u8], o: usize, chars: usize) -> String {
+    let end = (o + chars * 2).min(b.len());
+    let u: Vec<u16> = b.get(o..end).unwrap_or(&[]).chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+    String::from_utf16_lossy(&u)
+}
+
+pub fn parse(data: &[u8]) -> Option<NotifyMessage> {
+    if u32_at(data, 0)? != SIGNATURE {
+        return None;
+    }
+    let op = u32_at(data, 4)?;
+    if op > NIM_SETVERSION {
+        return None;
+    }
+    let all = &data[HEADER..];
+    // Trust the smaller of the declared and the delivered size.
+    let declared = u32_at(all, 0)? as usize;
+    let n = &all[..declared.min(all.len())];
+    let flags = u32_at(n, OFF_FLAGS)?;
+    Some(NotifyMessage {
+        op,
+        hwnd: u32_at(n, OFF_HWND)?,
+        id: u32_at(n, OFF_ID)?,
+        flags,
+        callback: u32_at(n, OFF_CALLBACK).unwrap_or(0),
+        icon: u32_at(n, OFF_ICON).unwrap_or(0),
+        tip: if flags & NIF_TIP != 0 { wide_at(n, OFF_TIP, TIP_CHARS) } else { String::new() },
+        state: u32_at(n, OFF_STATE).unwrap_or(0),
+        state_mask: u32_at(n, OFF_STATE_MASK).unwrap_or(0),
+        version: u32_at(n, OFF_VERSION).unwrap_or(0),
+        guid: if flags & NIF_GUID != 0 { n.get(OFF_GUID..OFF_GUID + 16).and_then(|g| g.try_into().ok()) } else { None },
+    })
+}
+
+/// The query behind `Shell_NotifyIconGetRect`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RectQuery {
+    /// 1 asks for the top-left corner, 2 for the bottom-right.
+    pub part: u32,
+    pub hwnd: u32,
+    pub id: u32,
+    pub guid: [u8; 16],
+}
+
+pub fn parse_rect_query(data: &[u8]) -> Option<RectQuery> {
+    if u32_at(data, 0)? != SIGNATURE {
+        return None;
+    }
+    Some(RectQuery { part: u32_at(data, 4)?, hwnd: u32_at(data, 16)?, id: u32_at(data, 20)?, guid: data.get(24..40)?.try_into().ok()? })
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn sample(op: u32, flags: u32, tip: &str, version: u32) -> Vec<u8> {
+        let mut n = vec![0u8; OFF_GUID + 16 + 4];
+        let len = n.len() as u32;
+        let mut put = |o: usize, v: u32| n[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        put(0, len);
+        put(OFF_HWND, 0x000A_0B0C);
+        put(OFF_ID, 7);
+        put(OFF_FLAGS, flags);
+        put(OFF_CALLBACK, 0x8001);
+        put(OFF_ICON, 0x0001_0203);
+        put(OFF_VERSION, version);
+        for (i, c) in tip.encode_utf16().enumerate() {
+            n[OFF_TIP + i * 2..OFF_TIP + i * 2 + 2].copy_from_slice(&c.to_le_bytes());
+        }
+        n[OFF_GUID..OFF_GUID + 16].copy_from_slice(&[9; 16]);
+        let mut d = SIGNATURE.to_le_bytes().to_vec();
+        d.extend(op.to_le_bytes());
+        d.extend(n);
+        d
+    }
+
+    #[test]
+    fn structure_matches_the_documented_size() {
+        // sizeof(NOTIFYICONDATAW) with 32-bit handles is 956 bytes.
+        assert_eq!(OFF_GUID + 16 + 4, 956);
+    }
+
+    #[test]
+    fn reads_an_added_icon() {
+        let m = parse(&sample(NIM_ADD, NIF_MESSAGE | NIF_ICON | NIF_TIP, "Sync is up to date", 0)).unwrap();
+        assert_eq!((m.op, m.hwnd, m.id, m.callback, m.icon), (NIM_ADD, 0x000A_0B0C, 7, 0x8001, 0x0001_0203));
+        assert_eq!(m.tip, "Sync is up to date");
+        assert_eq!(m.guid, None);
+        assert_eq!(parse(&sample(NIM_ADD, NIF_GUID, "", 0)).unwrap().guid, Some([9; 16]));
+        assert_eq!(parse(&sample(NIM_SETVERSION, 0, "", 4)).unwrap().version, 4);
+    }
+
+    #[test]
+    fn survives_hostile_input() {
+        let good = sample(NIM_ADD, NIF_TIP | NIF_GUID, "x", 0);
+        for len in 0..good.len() {
+            let _ = parse(&good[..len]);
+            let _ = parse_rect_query(&good[..len]);
+        }
+        let mut bad = good.clone();
+        bad[0] ^= 1;
+        assert!(parse(&bad).is_none(), "wrong signature");
+        let mut lying = good.clone();
+        lying[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse(&lying).is_some(), "an oversized cbSize is clamped, not trusted");
+        let mut short = good;
+        short[8..12].copy_from_slice(&30u32.to_le_bytes());
+        let m = parse(&short).unwrap();
+        assert_eq!((m.version, m.guid), (0, None), "fields past the declared size are ignored");
+    }
+}

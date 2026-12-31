@@ -1,0 +1,229 @@
+//! App identity, names and icons.
+//!
+//! A key names an app the same way however it is met: `id:<AUMID>` for packaged apps and web
+//! apps, `exe:<path>` for ordinary programs, plus a few `wapples:` built-ins.
+
+use super::shell::{IconSource, InstalledApp};
+use super::win::*;
+use super::work::{Job, Workers};
+use crate::gfx::{image, Gpu};
+use crate::logic::pixels::Pixels;
+use crate::settings::{IconStyle, Pin};
+use std::collections::{HashMap, HashSet};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+
+pub const LIBRARY: &str = "wapples:library";
+pub const TRASH: &str = "wapples:trash";
+pub const SETTINGS: &str = "wapples:settings";
+
+#[derive(Clone, Debug, Default)]
+pub struct App {
+    pub name: String,
+    pub path: String,
+    pub aumid: String,
+    /// A window to borrow an icon from if nothing better exists.
+    pub window: isize,
+}
+
+pub struct Icon {
+    pub bmp: ID2D1Bitmap1,
+    /// Tile size in pixels, without the shadow margin.
+    pub size: u32,
+}
+
+#[derive(Default)]
+pub struct Apps {
+    map: HashMap<String, App>,
+    icons: HashMap<(String, u32), Icon>,
+    asked: HashSet<(String, u32)>,
+    named: HashSet<String>,
+    pub installed: Vec<InstalledApp>,
+    by_exe: HashMap<String, usize>,
+    by_id: HashMap<String, usize>,
+    pub indexed: bool,
+}
+
+pub fn exe_key(path: &str) -> String {
+    format!("exe:{}", path.to_lowercase())
+}
+
+pub fn id_key(aumid: &str) -> String {
+    format!("id:{}", aumid.to_lowercase())
+}
+
+/// Packaged apps and installed web apps have an identity of their own; an ordinary program's
+/// AUMID is just another name for its executable.
+fn is_own_identity(aumid: &str) -> bool {
+    aumid.contains('!') || aumid.contains("_crx_") || aumid.contains("._crx")
+}
+
+impl Apps {
+    pub fn set_installed(&mut self, v: Vec<InstalledApp>) {
+        self.by_exe = v.iter().enumerate().filter(|(_, a)| !a.exe.is_empty()).map(|(i, a)| (a.exe.to_lowercase(), i)).collect();
+        self.by_id = v.iter().enumerate().map(|(i, a)| (a.id.to_lowercase(), i)).collect();
+        self.installed = v;
+        self.indexed = true;
+        // Start-menu names are localised and friendlier than what executables call themselves.
+        for (key, app) in &mut self.map {
+            let i = key.strip_prefix("exe:").and_then(|e| self.by_exe.get(e)).or_else(|| key.strip_prefix("id:").and_then(|e| self.by_id.get(e)));
+            if let Some(&i) = i {
+                app.name = self.installed[i].name.clone();
+            }
+        }
+    }
+
+    pub fn installed_key(a: &InstalledApp) -> String {
+        if a.exe.is_empty() || is_own_identity(&a.id) {
+            id_key(&a.id)
+        } else {
+            exe_key(&a.exe)
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<&App> {
+        self.map.get(key)
+    }
+
+    pub fn name(&self, key: &str) -> String {
+        match key {
+            LIBRARY => "Library".into(),
+            TRASH => "Recycle Bin".into(),
+            SETTINGS => "Wapples Settings".into(),
+            _ => self.map.get(key).map(|a| a.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| key.rsplit(['\\', ':']).next().unwrap_or(key).trim_end_matches(".exe").to_string()),
+        }
+    }
+
+    pub fn set_name(&mut self, key: &str, name: String) {
+        if let Some(a) = self.map.get_mut(key) {
+            a.name = name;
+        }
+    }
+
+    pub fn register(&mut self, key: &str, app: App) {
+        let e = self.map.entry(key.to_string()).or_default();
+        if e.name.is_empty() {
+            e.name = app.name;
+        }
+        if e.path.is_empty() {
+            e.path = app.path;
+        }
+        if e.aumid.is_empty() {
+            e.aumid = app.aumid;
+        }
+        if app.window != 0 {
+            e.window = app.window;
+        }
+    }
+
+    pub fn register_installed(&mut self, a: &InstalledApp) -> String {
+        let key = Self::installed_key(a);
+        self.register(&key, App { name: a.name.clone(), path: a.exe.clone(), aumid: a.id.clone(), window: 0 });
+        key
+    }
+
+    pub fn register_pin(&mut self, p: &Pin) -> String {
+        let key = if !p.aumid.is_empty() && (is_own_identity(&p.aumid) || p.path.is_empty()) { id_key(&p.aumid) } else { exe_key(&p.path) };
+        self.register(&key, App { name: p.name.clone(), path: p.path.clone(), aumid: p.aumid.clone(), window: 0 });
+        key
+    }
+
+    pub fn pin_for(&self, key: &str) -> Option<Pin> {
+        self.map.get(key).map(|a| Pin { name: a.name.clone(), path: a.path.clone(), aumid: a.aumid.clone() })
+    }
+
+    /// Work out which app a window belongs to.
+    pub fn identify(&mut self, h: HWND, pid: u32, work: &Workers) -> String {
+        let explicit = super::shell::window_aumid(h);
+        let aumid = explicit.filter(|a| is_own_identity(a)).or_else(|| process_aumid(pid));
+        let exe = process_path(pid).unwrap_or_default();
+        let key = match &aumid {
+            Some(a) => id_key(a),
+            None if !exe.is_empty() => exe_key(&exe),
+            None => format!("pid:{pid}"),
+        };
+        let mut name = String::new();
+        let hit = key.strip_prefix("exe:").and_then(|e| self.by_exe.get(e)).or_else(|| key.strip_prefix("id:").and_then(|e| self.by_id.get(e)));
+        if let Some(&i) = hit {
+            name = self.installed[i].name.clone();
+        } else if exe.to_lowercase().ends_with(r"\explorer.exe") {
+            name = "File Explorer".into();
+        } else if aumid.is_none() && !exe.is_empty() && self.named.insert(key.clone()) {
+            work.send(Job::Name { key: key.clone(), path: exe.clone() });
+        } else if aumid.is_some() {
+            // A Store app before the index is ready: its window title is the best name available.
+            name = window_text(h);
+        }
+        self.register(&key, App { name, path: exe, aumid: aumid.unwrap_or_default(), window: id(h) });
+        key
+    }
+
+    fn sources(&self, key: &str) -> Vec<IconSource> {
+        let mut v = vec![];
+        if let Some(a) = self.map.get(key) {
+            if !a.aumid.is_empty() {
+                v.push(IconSource::Item(format!(r"shell:AppsFolder\{}", a.aumid)));
+            }
+            if !a.path.is_empty() {
+                v.push(IconSource::Item(a.path.clone()));
+            }
+            if a.window != 0 {
+                v.push(IconSource::Window(a.window));
+            }
+        } else if let Some(p) = key.strip_prefix("file:") {
+            v.push(IconSource::Item(p.to_string()));
+        }
+        v
+    }
+
+    /// The icon at (or near) `size` pixels, requesting it in the background if needed.
+    pub fn icon(&mut self, key: &str, sizes: &[u32], want: u32, style: IconStyle, dark: bool, work: &Workers) -> Option<&Icon> {
+        let missing: Vec<u32> = sizes.iter().copied().filter(|s| !self.icons.contains_key(&(key.to_string(), *s)) && !self.asked.contains(&(key.to_string(), *s))).collect();
+        if !missing.is_empty() {
+            for s in &missing {
+                self.asked.insert((key.to_string(), *s));
+            }
+            work.send(Job::Icon { key: key.to_string(), sources: self.sources(key), sizes: missing, style, dark });
+        }
+        // The smallest version that does not need enlarging, else the biggest there is.
+        let mut have: Vec<u32> = sizes.iter().copied().filter(|s| self.icons.contains_key(&(key.to_string(), *s))).collect();
+        have.sort_unstable();
+        let pick = have.iter().copied().find(|s| *s >= want).or(have.last().copied())?;
+        self.icons.get(&(key.to_string(), pick))
+    }
+
+    pub fn loaded(&mut self, gpu: &Gpu, key: &str, tiles: &[Pixels]) {
+        for t in tiles {
+            // Undo canvas_size(): the tile is the canvas minus its margins.
+            let size = (1..=t.w).rev().find(|n| crate::logic::tile::canvas_size(*n) == t.w).unwrap_or(t.w);
+            if let Ok(bmp) = image::to_bitmap(t, gpu) {
+                self.icons.insert((key.to_string(), size), Icon { bmp, size });
+            }
+        }
+    }
+
+    /// Forget every rendered icon, after a style or theme change or a GPU reset.
+    pub fn drop_icons(&mut self) {
+        self.icons.clear();
+        self.asked.clear();
+    }
+
+    /// Release icons of one size, once the panel that used them has closed.
+    pub fn evict(&mut self, size: u32) {
+        self.icons.retain(|k, _| k.1 != size);
+        self.asked.retain(|k| k.1 != size);
+    }
+
+    pub fn loaded_count(&self) -> usize {
+        self.icons.len()
+    }
+
+    pub fn has(&self, key: &str, size: u32) -> bool {
+        self.icons.contains_key(&(key.to_string(), size))
+    }
+
+    pub fn put(&mut self, key: &str, size: u32, bmp: ID2D1Bitmap1) {
+        self.icons.insert((key.to_string(), size), Icon { bmp, size });
+        self.asked.insert((key.to_string(), size));
+    }
+}
