@@ -39,11 +39,10 @@ jobs:
           git clone -q --depth 1 --filter=blob:none --sparse https://github.com/microsoft/Windows-driver-samples idd
           git -C idd sparse-checkout set video/IndirectDisplay
           Push-Location idd
-          (Get-ChildItem -File).Name -join ", "
-          Get-Content packages.config
           nuget restore packages.config -PackagesDirectory packages -Verbosity quiet
-          (Get-ChildItem packages -Directory).Name -join ", "
           Pop-Location
+          $tools = Get-ChildItem idd\packages -Recurse -Include stampinf.exe, inf2cat.exe, signtool.exe, infverif.exe, makecert.exe | Where-Object FullName -NotMatch "arm" | ForEach-Object DirectoryName | Sort-Object -Unique
+          $tools; $env:PATH = ($tools -join ";") + ";" + $env:PATH
           $msb = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
           & $msb idd\video\IndirectDisplay\IddSampleDriver.sln /p:Configuration=Release /p:Platform=x64 /m /v:minimal
           Get-ChildItem idd\video\IndirectDisplay -Recurse -Include *.dll, *.inf, *.cat, *.cer, *.exe | ForEach-Object FullName
