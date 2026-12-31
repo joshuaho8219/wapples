@@ -88,6 +88,13 @@ pub fn parse(data: &[u8]) -> Option<NotifyMessage> {
     })
 }
 
+/// True for the volume, network and battery icons Windows itself registers. The menu bar has its own.
+pub fn is_builtin_status(guid: &Option<[u8; 16]>) -> bool {
+    // {7820AE73..75-23E3-4229-82C1-E41CB67D5B9C}, in memory order.
+    const REST: [u8; 15] = [0xAE, 0x20, 0x78, 0xE3, 0x23, 0x29, 0x42, 0x82, 0xC1, 0xE4, 0x1C, 0xB6, 0x7D, 0x5B, 0x9C];
+    guid.is_some_and(|g| (0x73..=0x75).contains(&g[0]) && g[1..] == REST)
+}
+
 /// The query behind `Shell_NotifyIconGetRect`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RectQuery {
@@ -187,6 +194,14 @@ pub mod tests {
         assert_eq!(m.guid, None);
         assert_eq!(parse(&sample(NIM_ADD, NIF_GUID, "", 0)).unwrap().guid, Some([9; 16]));
         assert_eq!(parse(&sample(NIM_SETVERSION, 0, "", 4)).unwrap().version, 4);
+    }
+
+    #[test]
+    fn recognises_windows_own_status_icons() {
+        let id = |n: u8| Some([n, 0xAE, 0x20, 0x78, 0xE3, 0x23, 0x29, 0x42, 0x82, 0xC1, 0xE4, 0x1C, 0xB6, 0x7D, 0x5B, 0x9C]);
+        assert!([0x73, 0x74, 0x75].into_iter().all(|n| is_builtin_status(&id(n))));
+        assert!(!is_builtin_status(&id(0x78)), "Safely Remove Hardware stays");
+        assert!(!is_builtin_status(&None) && !is_builtin_status(&Some([0x73; 16])));
     }
 
     #[test]

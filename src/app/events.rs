@@ -1,0 +1,418 @@
+//! Reacting to input, system notifications, worker replies and timers.
+
+use super::*;
+
+impl App {
+    pub(super) fn replies(&mut self) {
+        while let Some(r) = self.cx.work.poll() {
+            let cx = &mut self.cx;
+            match r {
+                Reply::Apps(v) => {
+                    cx.apps.set_installed(v);
+                    self.dock.sync(cx);
+                    if let Some(l) = &mut self.library {
+                        l.filter(cx);
+                    }
+                    if let Some(x) = &mut self.search {
+                        x.rank(cx);
+                    }
+                    self.relayout_bars();
+                }
+                Reply::Pins(mut v) => {
+                    if cx.cfg.dock.pins.is_none() {
+                        if v.is_empty() {
+                            v = default_pins();
+                        }
+                        cx.cfg.dock.pins = Some(v);
+                        cx.save_soon();
+                        self.live = None;
+                        self.dock.end_live();
+                        self.dock.setup(cx);
+                    }
+                }
+                Reply::Icon { key, tiles } => {
+                    let gpu = cx.gpu.clone();
+                    cx.apps.loaded(&gpu, &key, &tiles);
+                    self.dock.redraw();
+                    if let Some(x) = &mut self.search {
+                        x.redraw();
+                    }
+                    if let Some(x) = &mut self.library {
+                        x.redraw();
+                    }
+                    if let Some(x) = &mut self.overview {
+                        x.redraw();
+                    }
+                }
+                Reply::Name { key, name } => {
+                    cx.apps.set_name(&key, name);
+                    self.relayout_bars();
+                }
+                Reply::Trash(n) => {
+                    if n != cx.status.trash_items {
+                        cx.status.trash_items = n;
+                        self.dock.redraw();
+                    }
+                }
+                Reply::Wallpaper(v) => cx.back.arrived(v),
+                Reply::Brightness(b) => {
+                    // Ignore a late read-back while the slider is being dragged.
+                    if cx.status.brightness.is_none() || b.is_none() {
+                        cx.status.brightness = b;
+                        self.status_changed();
+                    }
+                }
+                Reply::Radios(r) => {
+                    cx.status.radios = r;
+                    self.status_changed();
+                }
+                Reply::Media(m) => {
+                    if m != cx.status.media {
+                        cx.status.media = m;
+                        self.status_changed();
+                    }
+                }
+                Reply::AudioChanged => {
+                    let v = cx.status.audio.as_ref().and_then(|a| a.get());
+                    if v != cx.status.volume {
+                        cx.status.volume = v;
+                        self.status_changed();
+                    }
+                }
+                Reply::AudioDeviceChanged => {
+                    if let Some(a) = &mut cx.status.audio {
+                        a.rebind();
+                    }
+                    cx.status.volume = cx.status.audio.as_ref().and_then(|a| a.get());
+                    self.status_changed();
+                }
+                Reply::NetworkChanged => {
+                    cx.status.network = status::network();
+                    self.status_changed();
+                }
+                Reply::Files { gen, hits } => {
+                    if let Some(x) = &mut self.search {
+                        x.got_files(cx, gen, hits);
+                    }
+                }
+                Reply::Preview { gen, content } => {
+                    if self.peeking.as_ref().is_some_and(|p| p.1 == gen) {
+                        let path = self.peeking.as_ref().unwrap().0.clone();
+                        let first = self.peek.take().is_none();
+                        self.peek = Peek::new(cx, path, content, first);
+                    }
+                }
+                Reply::LiveFrame => {
+                    self.dock.live_frame(cx);
+                    if let Some(l) = &self.live {
+                        l.consumed();
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn event(&mut self, h: isize, ev: Ev) {
+        if h != id(self.cx.core) {
+            if matches!(ev, Ev::Down(..)) {
+                self.clicked_elsewhere(h);
+            }
+            if self.menu.owns(h) {
+                self.menu.event(&mut self.cx, h, &ev);
+            } else if self.dock.owns(h) {
+                self.dock.event(&mut self.cx, h, &ev);
+            } else if let Some(b) = self.bars.iter_mut().find(|b| b.owns(h)) {
+                b.event(&mut self.cx, &ev, self.menu.owner);
+            } else if self.control.as_ref().is_some_and(|c| c.owns(h)) {
+                if self.control.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.control = None;
+                }
+            } else if self.calendar.as_ref().is_some_and(|c| c.owns(h)) {
+                if self.calendar.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.calendar = None;
+                }
+            } else if self.previews.as_ref().is_some_and(|c| c.owns(h)) {
+                if self.previews.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.previews = None;
+                }
+            } else if self.peek.as_ref().is_some_and(|c| c.owns(h)) {
+                if self.peek.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.peek = None;
+                    self.peeking = None;
+                }
+            } else if let Some(s) = self.search.as_mut().filter(|s| s.owns(h)) {
+                s.event(&mut self.cx, &ev);
+            } else if let Some(l) = self.library.as_mut().filter(|l| l.owns(h)) {
+                // Opening a context menu over the Library is not leaving it.
+                if !(matches!(ev, Ev::Active(false)) && self.menu.is_open()) {
+                    l.event(&mut self.cx, &ev);
+                }
+            } else if let Some(o) = self.overview.as_mut().filter(|o| o.owns(h)) {
+                o.event(&mut self.cx, h, &ev);
+            } else if self.prefs.as_ref().is_some_and(|p| p.owns(h)) {
+                if self.prefs.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.prefs = None;
+                    self.cx.after(Tick::Trim, 1.0);
+                }
+            } else if matches!(ev, Ev::Move(..)) && self.corners.iter().any(|c| c.0.id() == h) && !self.cx.timers.pending(Tick::HotCorner) {
+                self.cx.after(Tick::HotCorner, 0.14);
+            }
+            return;
+        }
+        match ev {
+            Ev::Wake => self.replies(),
+            Ev::Shell { code, hwnd } => {
+                const FLASH: u32 = 0x8006;
+                if code == FLASH {
+                    if let Some(k) = self.cx.desk.find(hwnd).map(|w| w.key.clone()) {
+                        self.dock.bounce(&self.cx, &k, 3);
+                    }
+                }
+                if !self.cx.timers.pending(Tick::WindowsChanged) {
+                    self.cx.after(Tick::WindowsChanged, 0.04);
+                }
+            }
+            Ev::WinEvent { event, hwnd } => self.win_event(event, hwnd),
+            Ev::Hotkey(KEY_SPACE) => {
+                if self.peek.take().is_some() {
+                    self.peeking = None;
+                } else {
+                    self.start_peek();
+                }
+            }
+            Ev::Hotkey(i) => {
+                let control = self.bars.first().map(Bar::anchor_control);
+                match i - KEY_BASE {
+                    0 => self.cx.cmd(Cmd::Search),
+                    1 => self.cx.cmd(Cmd::Overview),
+                    2 => self.cx.cmd(Cmd::Library),
+                    3 => self.cx.cmds.extend(control.map(Cmd::Control)),
+                    _ => self.cx.cmd(Cmd::NextWindow),
+                }
+            }
+            Ev::AppBar { which, code, on } => {
+                const POSCHANGED: u32 = 1;
+                const FULLSCREEN: u32 = 2;
+                if code == POSCHANGED {
+                    if self.dock.appbar_code() == Some(which) {
+                        self.dock.reapply_bar();
+                    }
+                    for b in self.bars.iter_mut().filter(|b| b.appbar_code() == Some(which)) {
+                        b.reapply();
+                    }
+                } else if code == FULLSCREEN {
+                    let _ = on;
+                    self.check_fullscreen();
+                }
+            }
+            Ev::Tray(m) => {
+                if self.cx.tray.as_mut().is_some_and(|t| t.apply(&m)) && !self.cx.timers.pending(Tick::TrayIcons) {
+                    // Programs often update their icon in bursts.
+                    self.cx.after(Tick::TrayIcons, 0.06);
+                }
+            }
+            Ev::TaskbarCreated => {
+                // Explorer restarted: hide its new taskbar and claim our edges again.
+                if self.cx.now - self.own_announce > 3.0 {
+                    self.cx.after(Tick::TaskbarRecheck, 0.5);
+                }
+            }
+            Ev::DisplayChange => self.cx.after(Tick::DisplaySettled, 0.4),
+            Ev::SettingChange(what) => self.setting_changed(&what),
+            Ev::Power(_) => {
+                let b = status::battery();
+                if b != self.cx.status.battery {
+                    self.cx.status.battery = b;
+                    self.status_changed();
+                }
+                // The clock may have slept through several minutes.
+                self.cx.after(Tick::Clock, 0.0);
+            }
+            Ev::SessionLock(on) => self.locked = on,
+            Ev::OutsideClick(..) => {
+                // Clicking another file in Explorer moves the preview along instead of closing it.
+                let fg = unsafe { GetForegroundWindow() };
+                if self.peek.is_some() && !self.menu.is_open() && explorer::is_explorer(fg) {
+                    self.cx.after(Tick::Peek, 0.12);
+                } else {
+                    self.close_panels();
+                }
+            }
+            Ev::GrabbedKey(vk) => {
+                if self.menu.is_open() {
+                    self.menu.key(&mut self.cx, vk);
+                } else {
+                    self.close_panels();
+                }
+            }
+            Ev::Ipc(c) => match c {
+                ipc::SETTINGS => self.cx.cmd(Cmd::Settings("Glass")),
+                ipc::QUIT => self.cx.cmd(Cmd::Quit),
+                ipc::SEARCH => self.cx.cmd(Cmd::Search),
+                ipc::LIBRARY => self.cx.cmd(Cmd::Library),
+                ipc::OVERVIEW => self.cx.cmd(Cmd::Overview),
+                ipc::CONTROL => {
+                    if let Some(a) = self.bars.first().map(Bar::anchor_control) {
+                        self.cx.cmd(Cmd::Control(a));
+                    }
+                }
+                _ => {}
+            },
+            Ev::Close | Ev::EndSession => self.quit = true,
+            _ => {}
+        }
+    }
+
+    pub(super) fn win_event(&mut self, event: u32, hwnd: isize) {
+        match event {
+            EVENT_OBJECT_SHOW => {
+                if self.cx.cfg.hide_taskbar && taskbar::all_trays().iter().any(|t| id(*t) == hwnd) {
+                    taskbar::rehide();
+                    if let Some(t) = &self.cx.tray {
+                        t.stay_first();
+                    }
+                }
+            }
+            EVENT_SYSTEM_FOREGROUND => {
+                self.cx.after(Tick::WindowsChanged, 0.0);
+            }
+            EVENT_OBJECT_FOCUS | EVENT_OBJECT_SELECTION => {
+                self.check_space();
+                if self.peek.is_some() {
+                    self.cx.after(Tick::Peek, 0.08);
+                }
+            }
+            EVENT_OBJECT_LOCATIONCHANGE if hwnd == self.cx.desk.active => {
+                self.beads.follow(&self.cx, hwnd);
+                if !self.cx.timers.pending(Tick::Overlap) {
+                    self.cx.after(Tick::Overlap, 0.15);
+                }
+            }
+            EVENT_OBJECT_LOCATIONCHANGE => {}
+            _ => {
+                if !self.cx.timers.pending(Tick::WindowsChanged) {
+                    self.cx.after(Tick::WindowsChanged, 0.05);
+                }
+            }
+        }
+    }
+
+    pub(super) fn setting_changed(&mut self, what: &str) {
+        let wallpaper = what == format!("#{}", SPI_SETDESKWALLPAPER.0) || what.eq_ignore_ascii_case("Policy") || what.contains("Wallpaper");
+        if matches!(what, "ImmersiveColorSet" | "Accent" | "WindowsThemeElement") && self.read_theme() {
+            self.theme_changed();
+            // Built-in wallpapers have a version for each mode.
+            let t = self.cx.cfg.wallpaper.theme.clone();
+            self.use_wallpaper(&t);
+        }
+        if what == "intl" {
+            self.relayout_bars();
+        }
+        if wallpaper || what == "ImmersiveColorSet" {
+            self.cx.after(Tick::Backdrop, 0.6);
+        }
+    }
+
+    pub(super) fn timer(&mut self, t: Tick) {
+        let cx = &mut self.cx;
+        match t {
+            Tick::WindowsChanged => self.refresh_windows(),
+            Tick::Clock => {
+                let st = clock::local();
+                cx.after(Tick::Clock, clock::until_next(&st, cx.cfg.bar.seconds));
+                self.relayout_bars();
+                if let Some(c) = &mut self.calendar {
+                    c.redraw();
+                }
+            }
+            Tick::BarTip => {
+                for b in &mut self.bars {
+                    b.show_tip(cx);
+                }
+            }
+            Tick::TrayIcons => {
+                if let Some(t) = &mut cx.tray {
+                    t.prune();
+                }
+                self.relayout_bars();
+            }
+            Tick::MediaPoll => {
+                if self.control.is_some() {
+                    cx.work.send(Job::Media(services::MediaCmd::Query));
+                    cx.after(Tick::MediaPoll, 2.0);
+                }
+            }
+            Tick::TrashPoll => cx.work.send(Job::TrashInfo),
+            Tick::DockLabel => self.dock.timer_menu(cx),
+            Tick::DockHide => self.dock.timer_hide(cx),
+            Tick::PreviewOpen => self.dock.timer_preview(cx),
+            Tick::PreviewClose => self.previews = None,
+            Tick::Peek => {
+                if self.peek.is_some() {
+                    self.start_peek();
+                }
+            }
+            Tick::Apply => self.apply_settings(),
+            Tick::CaretBlink => {
+                if let Some(x) = &mut self.search {
+                    x.blink(cx);
+                } else if let Some(x) = &mut self.library {
+                    x.blink(cx);
+                }
+            }
+            Tick::SearchFiles => {
+                if let Some(x) = &self.search {
+                    x.ask_files(cx);
+                }
+            }
+            Tick::HotCorner => {
+                let (x, y) = cursor();
+                if let Some(a) = self.corners.iter().find(|c| c.0.rect.contains(x, y)).map(|c| c.1) {
+                    self.corner_action(a);
+                }
+            }
+            Tick::Trim => {
+                if self.idle() {
+                    self.cx.gpu.trim();
+                }
+            }
+            Tick::SubmenuOpen => self.menu.timer(cx),
+            Tick::SaveSettings => self.save(),
+            Tick::IndexApps => cx.work.send(Job::IndexApps),
+            Tick::Backdrop => cx.reload_backdrops(),
+            Tick::LiveStop => self.stop_live(),
+            Tick::Overlap => {
+                self.check_fullscreen();
+                self.update_live();
+                self.beads.sync(&mut self.cx);
+            }
+            Tick::TaskbarRecheck => {
+                if cx.cfg.hide_taskbar {
+                    if cx.cfg.restore.taskbar_state.is_none() {
+                        self.take_over();
+                    } else {
+                        taskbar::hide();
+                        self.hooks.watch_taskbar();
+                    }
+                    if let Some(t) = &self.cx.tray {
+                        t.stay_first();
+                    }
+                }
+                self.dock.register_bar();
+                self.bars.iter_mut().for_each(Bar::register);
+                self.refresh_windows();
+            }
+            Tick::BeadsSync => self.beads.sync(cx),
+            Tick::DisplaySettled => {
+                cx.monitors = monitors();
+                if !cx.monitors.is_empty() {
+                    self.setup_all();
+                    self.setup_corners();
+                    self.cx.reload_backdrops();
+                    let t = self.cx.cfg.wallpaper.theme.clone();
+                    self.use_wallpaper(&t);
+                }
+            }
+        }
+    }
+}

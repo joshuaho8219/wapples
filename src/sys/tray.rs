@@ -202,7 +202,7 @@ impl TrayHost {
     }
 
     pub fn visible(&self) -> impl Iterator<Item = &TrayIcon> {
-        self.icons.iter().filter(|i| !i.hidden && i.image.is_some())
+        self.icons.iter().filter(|i| !i.hidden && i.image.is_some() && !wire::is_builtin_status(&i.guid))
     }
 }
 

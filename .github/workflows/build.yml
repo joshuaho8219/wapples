@@ -3,7 +3,7 @@ name: build
 on:
   push:
     branches: [main, "claude/**"]
-    paths: ["src/**", "assets/**", "tests/windows/desktop.ps1", "Cargo.*", "build.rs", ".github/workflows/build.yml"]
+    paths: ["src/**", "assets/**", "tests/windows/**", "Cargo.*", "build.rs", ".github/workflows/build.yml"]
   workflow_dispatch:
 
 permissions:
@@ -14,23 +14,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --lib
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Cache cargo
-        uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
             target
           key: win-${{ hashFiles('Cargo.lock') }}
-      - name: Unit tests
-        run: cargo test --lib
-      - name: Build
-        run: cargo build --release
-      - name: Run on the desktop
+      - run: cargo build --release
+      - uses: actions/cache/save@v4
+        # Save straight after building, so a failed desktop check does not throw the work away.
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: win-${{ hashFiles('Cargo.lock') }}
+      - name: Run on a real desktop
         shell: pwsh
         run: ./tests/windows/desktop.ps1 -Exe target/release/wapples.exe -Out shots
       - uses: actions/upload-artifact@v4

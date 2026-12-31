@@ -14,7 +14,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const W: f32 = 800.0;
-const H: f32 = 640.0;
+/// Preferred height; shorter displays get a shorter window and the page scrolls.
+const TALL: f32 = 640.0;
 const EDGE: f32 = 34.0;
 const SIDE: f32 = 208.0;
 const HEAD: f32 = 54.0;
@@ -87,7 +88,7 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
             ]),
             g("Appearance", vec![
                 row("Theme", "", Ctl::Segment { names: &["Auto", "Light", "Dark"], get: |s| s.appearance as usize, set: |s, i| s.appearance = [Appearance::Auto, Appearance::Light, Appearance::Dark][i] }),
-                row("Accent colour", "", Ctl::Accent),
+                row("Accent color", "", Ctl::Accent),
                 row("Typeface", "", Ctl::Segment { names: &["Inter", "Segoe"], get: |s| s.font as usize, set: |s, i| s.font = [FontChoice::Inter, FontChoice::System][i] }),
                 row("Reduce motion", "Panels appear at once instead of flowing into place.", Ctl::Toggle(|s| s.glass.reduce_motion, |s, v| s.glass.reduce_motion = v)),
             ]),
@@ -105,11 +106,11 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
                 row("Magnification", "", Ctl::Slider { get: |s| s.dock.magnification, set: |s, v| s.dock.magnification = v, lo: 1.1, hi: 2.0, ends: ("Less", "More") }),
             ]),
             g("Icons", vec![row("Style", "", Ctl::Segment { names: &["Tiles", "Dark", "Clear", "Original"], get: |s| s.dock.icons as usize, set: |s, i| s.dock.icons = [IconStyle::Tiles, IconStyle::Dark, IconStyle::Clear, IconStyle::Original][i] })]),
-            g("Behaviour", vec![
+            g("Behavior", vec![
                 row("Show the dock", "", Ctl::Toggle(|s| s.dock.enabled, |s, v| s.dock.enabled = v)),
                 row("Hide until needed", "Slides away, and returns when you touch the bottom edge.", Ctl::Toggle(|s| s.dock.autohide, |s, v| s.dock.autohide = v)),
                 row("Window previews on hover", "", Ctl::Toggle(|s| s.dock.previews, |s, v| s.dock.previews = v)),
-                row("Click the active app to minimise it", "As the Windows taskbar does.", Ctl::Toggle(|s| s.dock.click_minimizes, |s, v| s.dock.click_minimizes = v)),
+                row("Click the active app to minimize it", "As the Windows taskbar does.", Ctl::Toggle(|s| s.dock.click_minimizes, |s, v| s.dock.click_minimizes = v)),
                 row("Show Library", "", Ctl::Toggle(|s| s.dock.show_library, |s, v| s.dock.show_library = v)),
                 row("Show Recycle Bin", "", Ctl::Toggle(|s| s.dock.show_trash, |s, v| s.dock.show_trash = v)),
             ]),
@@ -130,7 +131,7 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
             let corner = |name: &str, i: usize| row(name, "", Ctl::Popup { names: names.clone(), get: |s, i| CornerAction::ALL.iter().position(|c| c.0 == s.corners[i]).unwrap_or(0), set: SET[i], slot: i });
             vec![
                 g("Title bars", vec![
-                    row("Coloured window buttons", "Drawn over the real ones, which keep working, Snap Layouts included.", Ctl::Toggle(|s| s.windows.beads, |s, v| s.windows.beads = v)),
+                    row("Colored window buttons", "Drawn over the real ones, which keep working, Snap Layouts included.", Ctl::Toggle(|s| s.windows.beads, |s, v| s.windows.beads = v)),
                     row("Translucent title bars", "For classic windows, on Windows 11.", Ctl::Toggle(|s| s.windows.glass_titles, |s, v| s.windows.glass_titles = v)),
                 ]),
                 g("Files", vec![row("Peek with Space", "Preview the selected file in File Explorer.", Ctl::Toggle(|s| s.peek, |s, v| s.peek = v))]),
@@ -185,6 +186,7 @@ enum Hit {
 
 pub struct Prefs {
     win: Window,
+    h: f32,
     plate: Option<Plate>,
     stamp: u32,
     page: String,
@@ -207,10 +209,11 @@ impl Prefs {
         let m = cx.focus_monitor();
         let k = m.scale;
         let e = (EDGE * k) as i32;
-        let (pw, ph) = ((W * k) as i32 + e * 2, (H * k) as i32 + e * 2);
+        let h = TALL.min(m.work.h() as f32 / k - 24.0).max(320.0);
+        let (pw, ph) = ((W * k) as i32 + e * 2, (h * k) as i32 + e * 2);
         let (x, y) = (m.work.l + (m.work.w() - pw) / 2, m.work.t + (m.work.h() - ph) / 2);
         let win = Window::new(&cx.gpu, Kind::App, "Wapples Settings", irect(x, y, x + pw, y + ph), k).ok()?;
-        let mut p = Prefs { win, plate: None, stamp: u32::MAX, page: String::new(), groups: vec![], hits: vec![], hover: None, press: None, rebinding: None, scroll: 0.0, total: 0.0, thumbs: vec![], beads: None, active: true, dirty: true };
+        let mut p = Prefs { win, h, plate: None, stamp: u32::MAX, page: String::new(), groups: vec![], hits: vec![], hover: None, press: None, rebinding: None, scroll: 0.0, total: 0.0, thumbs: vec![], beads: None, active: true, dirty: true };
         p.goto(cx, page);
         p.set_drag();
         p.frame(cx);
@@ -308,7 +311,7 @@ impl Prefs {
                 }
             }
             Ev::Wheel(d, ..) => {
-                self.scroll = (self.scroll - d * 64.0).clamp(0.0, (self.total - (H - HEAD)).max(0.0));
+                self.scroll = (self.scroll - d * 64.0).clamp(0.0, (self.total - (self.h - HEAD - 8.0)).max(0.0));
                 self.dirty = true;
             }
             Ev::Key { vk, down: true } => {
@@ -330,7 +333,7 @@ impl Prefs {
                 // Dragged onto a display with a different scale.
                 let k = d as f32 / 96.0;
                 let o = self.win.rect;
-                let (w, h) = (((W + EDGE * 2.0) * k) as i32, ((H + EDGE * 2.0) * k) as i32);
+                let (w, h) = (((W + EDGE * 2.0) * k) as i32, ((self.h + EDGE * 2.0) * k) as i32);
                 if let Err(e) = self.win.move_to(&cx.gpu, irect(o.l, o.t, o.l + w, o.t + h), k) {
                     crate::log!("settings resize: {e}");
                 }
@@ -453,7 +456,7 @@ impl Prefs {
                 Some(p)
             });
         }
-        let all = rect(EDGE, EDGE, W, H);
+        let all = rect(EDGE, EDGE, W, self.h);
         cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(all, 24.0)], |l| {
             l.amount = l.amount.max(0.40);
             l.frost = 1.0;
@@ -486,7 +489,7 @@ impl Prefs {
         c.symbol(Sym::Logo, rect(EDGE + 20.0, EDGE + 16.0, 25.0, 25.0), side_ink);
         c.text("Wapples", rect(EDGE + 53.0, EDGE + 14.0, 120.0, 28.0), Style::new(15.0).semi(), side_ink);
 
-        let sheet = rect(EDGE + SIDE, EDGE + 7.0, W - SIDE - 7.0, H - 14.0);
+        let sheet = rect(EDGE + SIDE, EDGE + 7.0, W - SIDE - 7.0, self.h - 14.0);
         c.fill_round(sheet, 18.0, page_bg);
         let title = if self.page == "Welcome" { "Welcome to Wapples" } else { &self.page };
         c.text(title, rect(sheet.x + 24.0, sheet.y, 340.0, HEAD - 4.0), Style::new(18.0).semi(), ink);

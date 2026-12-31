@@ -92,13 +92,13 @@ Key 0x1B; Start-Sleep -Milliseconds 600
 Check "taskbar hidden" (-not [U]::Taskbar())
 "work area now: $([U]::Work())"
 Check "both edges reserved" ([U]::Work() -eq "0,30,$W,$($H - 81)")
-$form = New-Object System.Windows.Forms.Form; $h = $form.Handle
-$strip = [U]::LeftBar($h, 120, $H); Start-Sleep 1; [System.Windows.Forms.Application]::DoEvents()
+$form = New-Object System.Windows.Forms.Form; $fh = $form.Handle
+$strip = [U]::LeftBar($fh, 120, $H); Start-Sleep 1; [System.Windows.Forms.Application]::DoEvents()
 "another program's bar: got $strip, work area $([U]::Work()), taskbar reported at $([U]::TaskbarPos())"
 Check "another program can reserve an edge" ([U]::Work() -eq "120,30,$W,$($H - 81)")
 Check "its answer comes back" ($strip.StartsWith("0,") -and $strip -like "*,120,*")
 Check "programs are pointed at the menu bar" ([U]::TaskbarPos() -eq "1:0,0,$W,30")
-[U]::Remove($h); Start-Sleep 1
+[U]::Remove($fh); Start-Sleep 1
 Check "and give it back" ([U]::Work() -eq "0,30,$W,$($H - 81)")
 
 # Idle cost
@@ -133,7 +133,7 @@ foreach ($dx in 90, 110, 124, 130) { Move-To ($cx + $dx) ($H - 40); Start-Sleep 
 Start-Sleep 1.6; Shot "12-previews"; Move-To ([int]($W / 2)) 400; Start-Sleep 1
 
 # Peek at a file selected in File Explorer
-$t = Join-Path $env:TEMP "peek-test"; New-Item -ItemType Directory -Force $t | Out-Null
+$t = "$env:USERPROFILE\Documents\peek-test"; New-Item -ItemType Directory -Force $t | Out-Null
 "Peek test`r`n`r`nThis file is selected in File Explorer, and Space shows what is inside." | Set-Content "$t/notes.txt"
 Start-Process explorer.exe "/select,`"$t\notes.txt`""; Start-Sleep 4
 Key 0x20; Start-Sleep 1.5; Shot "13-peek"; Key 0x1B; Start-Sleep -Milliseconds 500
