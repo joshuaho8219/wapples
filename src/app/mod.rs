@@ -180,8 +180,7 @@ impl App {
     fn take_over(&mut self) {
         if self.cx.cfg.hide_taskbar {
             if taskbar::explorer_tray().is_none() {
-                // Started before Explorer, as can happen at login. Reading its settings now would
-                // record the wrong thing to restore later.
+                // Started before Explorer, as can happen at login.
                 self.cx.after(Tick::TaskbarRecheck, 1.0);
                 return;
             }
@@ -199,6 +198,10 @@ impl App {
     }
 
     fn hand_back(&mut self) {
+        if taskbar::explorer_tray().is_none() {
+            // Nothing to give it back to. The guardian does so when Explorer returns.
+            return;
+        }
         let st = self.cx.cfg.restore.taskbar_state.take();
         if st.is_some() {
             taskbar::show(st);

@@ -64,8 +64,16 @@ pub fn set_bar(r: IRect) {
     BAR.set(r);
 }
 
-/// Run something that must find Explorer's tray window rather than ours, by stepping behind it.
-pub fn direct<T>(f: impl FnOnce() -> T) -> T {
+thread_local! {
+    /// Set while asking Explorer for something on our own behalf.
+    static ASKING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run something that must reach Explorer's tray window rather than ours, by stepping behind it.
+/// Does nothing while Explorer is not running, as after a crash or early at login: the request
+/// would arrive at our own window, which would pass it on to itself without end.
+pub fn direct<T>(f: impl FnOnce() -> T) -> Option<T> {
+    super::taskbar::explorer_tray()?;
     let h = hw(HOST.load(Relaxed));
     let place = |after: HWND| unsafe {
         if !h.is_invalid() {
@@ -73,9 +81,11 @@ pub fn direct<T>(f: impl FnOnce() -> T) -> T {
         }
     };
     place(HWND_BOTTOM);
+    let before = ASKING.replace(true);
     let r = f();
+    ASKING.set(before);
     place(HWND_TOPMOST);
-    r
+    Some(r)
 }
 
 /// Another program wants to reserve a screen edge or query the taskbar. Its request cannot simply be
@@ -96,7 +106,7 @@ fn serve_appbar(q: &wire::AppBarRequest) -> isize {
         d.rc = bar.into();
         1
     } else {
-        direct(|| unsafe { SHAppBarMessage(q.message, &mut d) })
+        direct(|| unsafe { SHAppBarMessage(q.message, &mut d) }).unwrap_or(0)
     };
     if q.shared != 0 {
         unsafe {
@@ -300,6 +310,8 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         let cd = &*(lp.0 as *const COPYDATASTRUCT);
         let bytes = if cd.lpData.is_null() { &[][..] } else { std::slice::from_raw_parts(cd.lpData as *const u8, cd.cbData as usize) };
         match cd.dwData {
+            // Our own request, back at our door: Explorer went away a moment ago.
+            0 if ASKING.get() => return LRESULT(0),
             0 => {
                 if let Some(q) = wire::parse_appbar(bytes) {
                     return LRESULT(serve_appbar(&q));

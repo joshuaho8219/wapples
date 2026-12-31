@@ -76,11 +76,14 @@ fn wmi() -> Result<Obj> {
 fn panel_brightness(set: Option<f32>) -> Result<f32> {
     let w = wmi()?;
     if let Some(v) = set {
+        // Without a built-in panel there is simply nothing to visit, which is not reported as an error.
+        let mut done = false;
         w.obj("ExecQuery", &[s("SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE")])?.each(|m| {
             m.call("WmiSetBrightness", &[VARIANT::from(0i32), VARIANT::from((v * 100.0).round() as i32)])?;
+            done = true;
             Ok(false)
         })?;
-        return Ok(v);
+        return if done { Ok(v) } else { Err(ERROR_NOT_SUPPORTED.into()) };
     }
     let mut out = None;
     w.obj("ExecQuery", &[s("SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active=TRUE")])?.each(|m| {

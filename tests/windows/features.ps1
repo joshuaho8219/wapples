@@ -73,13 +73,16 @@ public static class Desktop {
 # ---- A standard user's desktop
 Set-ItemProperty "HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon" AutoRestartShell 0
 function Start-Shell {
-  Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
-  [User]::Start("$env:SystemRoot\explorer.exe") | Out-Null
-  foreach ($i in 1..20) { Start-Sleep 1; if ([U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "Progman", $null) -ne [IntPtr]::Zero -and (Get-Process explorer -ErrorAction SilentlyContinue)) { break } }
-  Start-Sleep 4
+  Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+  foreach ($try in 1..5) {
+    # The last resort is an ordinary shell, so the rest can still be tested.
+    $id = if ($try -lt 5) { [User]::Start("$env:SystemRoot\explorer.exe") } else { (Start-Process explorer.exe -PassThru).Id }
+    foreach ($i in 1..12) { Start-Sleep 1; if ([U]::Tray() -ne [IntPtr]::Zero) { "shell up on try $try after $i s, rights $([User]::Level((Get-Process explorer)[0].Id))"; Start-Sleep 4; return } }
+    "try ${try}: no shell; explorer processes: $((Get-Process explorer -ErrorAction SilentlyContinue).Id -join ', ') (started $id)"
+  }
 }
 Start-Shell
-"rights: this script $([User]::Level($PID)), the shell $([User]::Level((Get-Process explorer | Select-Object -First 1).Id))"
+"rights: this script $([User]::Level($PID))"
 $work0 = [U]::Work(); $tb0 = [U]::Taskbar()
 "taskbar visible before: $tb0  work area: $work0"
 function Start-Wapples { $id = [User]::Start("`"$Exe`""); Start-Sleep 7; Get-Process -Id $id }
@@ -156,12 +159,13 @@ Chord 0x5B, 0x44; Start-Sleep 1.5; $d = Front; "after Win+D: $d"; Check "Windows
 Chord 0x5B, 0x44; Start-Sleep 1
 
 # A notification from another program. The WinRT types need Windows PowerShell.
-function Old-PowerShell($code) { powershell.exe -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) }
+function Old-PowerShell($code) { powershell.exe -NoProfile -OutputFormat Text -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ProgressPreference = 'SilentlyContinue'; $code"))) }
 Old-PowerShell @'
 $m = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-$x = $m::GetTemplateContent(1)
-$x.GetElementsByTagName("text")[0].AppendChild($x.CreateTextNode("Lunch is ready")) | Out-Null
-$m::CreateToastNotifier("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe").Show([Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime]::new($x))
+$x = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]::new()
+$x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>Lunch is ready</text><text>From another program</text></binding></visual></toast>")
+$t = [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime]::new($x)
+$m::CreateToastNotifier("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe").Show($t)
 '@
 Start-Sleep 1.5; Shot "29-toast"
 
@@ -246,12 +250,15 @@ Check "the Windows taskbar can be shown alongside" ([U]::Taskbar())
 Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Milliseconds 70 }; Key 0x0D; Start-Sleep 3
 Check "and hidden again" ((-not [U]::Taskbar()) -and [U]::Work() -eq "0,30,$W,$($H - 81)")
 
-# ---- Explorer restarts, as it does after a crash or an update
-Start-Shell; Start-Sleep 4
-$p.Refresh(); "after a shell restart: taskbar $([U]::Taskbar()), work area $([U]::Work()), running $(-not $p.HasExited)"; Shot "46-shell-restarted"
-Check "shell restart: still running" (-not $p.HasExited)
-Check "shell restart: taskbar hidden again" (-not [U]::Taskbar())
-Check "shell restart: edges reserved again" ([U]::Work() -eq "0,30,$W,$($H - 81)")
+# ---- Explorer crashes. For a while there is no shell at all, and then a new one
+Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+$other = New-Object System.Windows.Forms.Form; "a request for an edge meanwhile: $([U]::LeftBar($other.Handle, 120, $H))"; $other.Dispose()
+& $Exe --settings | Out-Null; Start-Sleep 2; Shot "46-no-shell"; Key 0x1B; Start-Sleep 0.5
+$p.Refresh(); Check "Explorer gone: still running" (-not $p.HasExited)
+Start-Shell; Start-Sleep 2
+"with a new shell: taskbar $([U]::Taskbar()), work area $([U]::Work())"; Shot "47-new-shell"
+Check "Explorer back: taskbar hidden again" (-not [U]::Taskbar())
+Check "Explorer back: edges reserved again" ([U]::Work() -eq "0,30,$W,$($H - 81)")
 "now: $(Memory $p)"
 
 # ---- Gone without a trace
@@ -259,7 +266,17 @@ Stop-Wapples
 Check "exits when asked" $p.HasExited
 Check "taskbar back after quit" ([U]::Taskbar() -eq $tb0)
 "work area after quit: $([U]::Work())"; Check "work area back after quit" ([U]::Work() -eq $work0)
-Chord @(0x5B); Start-Sleep 2; Shot "47-after-quit"; "Start after quit: $(Front)"; Key 0x1B
+Chord @(0x5B); Start-Sleep 2; Shot "48-after-quit"; "Start after quit: $(Front)"; Key 0x1B; Start-Sleep 1
 Check "nothing left running" ($null -eq (Get-Process wapples -ErrorAction SilentlyContinue))
+
+# ---- Started before Explorer, as programs opened at login can be
+Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+$p = Start-Wapples; Check "before Explorer: starts all the same" (-not $p.HasExited)
+Start-Shell; Start-Sleep 3
+"then: taskbar $([U]::Taskbar()), work area $([U]::Work())"
+Check "before Explorer: takes over once it is there" ((-not [U]::Taskbar()) -and [U]::Work() -eq "0,30,$W,$($H - 81)")
+Stop-Wapples
+"and after quitting: taskbar $([U]::Taskbar()), work area $([U]::Work())"
+Check "before Explorer: hands back" ([U]::Taskbar() -and [U]::Work() -eq $work0)
 Finish
 exit $script:fail

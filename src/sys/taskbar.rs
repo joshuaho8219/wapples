@@ -38,7 +38,7 @@ fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
 
-fn state() -> u32 {
+fn state() -> Option<u32> {
     super::tray::direct(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) as u32 })
 }
 
@@ -48,17 +48,16 @@ fn set_state(s: u32) {
     super::tray::direct(|| unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) });
 }
 
-/// Hide the taskbar, remembering in `saved` how it was set up. The caller persists `saved`
-/// before relying on it.
+/// Note in `saved` how the taskbar is set up. The caller stores that safely before hiding it.
 pub fn remember(saved: &mut Option<u32>) {
     if saved.is_none() {
-        *saved = Some(state());
+        *saved = state();
     }
 }
 
 pub fn hide() {
-    if state() & ABS_AUTOHIDE == 0 {
-        set_state(state() | ABS_AUTOHIDE);
+    if let Some(s) = state().filter(|s| s & ABS_AUTOHIDE == 0) {
+        set_state(s | ABS_AUTOHIDE);
     }
     rehide();
 }
@@ -117,20 +116,33 @@ pub fn spawn_guardian() {
 /// Body of the guardian process.
 pub fn guard(pid: u32) {
     unsafe {
-        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
-            restore_if_needed(Some(pid));
-            return;
-        };
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        WaitForSingleObject(p, INFINITE);
-        let _ = CloseHandle(p);
+        if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            WaitForSingleObject(p, INFINITE);
+            let _ = CloseHandle(p);
+        }
     }
+    await_explorer();
     restore_if_needed(Some(pid));
+}
+
+/// Wait a while for Explorer, which may have gone down together with us.
+fn await_explorer() {
+    for _ in 0..120 {
+        if explorer_tray().is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
 }
 
 /// Put the taskbar back if the saved state says it still needs it. `whose` limits this to state
 /// left by one particular process.
 pub fn restore_if_needed(whose: Option<u32>) -> bool {
+    if explorer_tray().is_none() {
+        // Keep the note for when there is a taskbar to restore.
+        return false;
+    }
     let path = crate::settings::settings_path();
     let mut s = crate::settings::Settings::load(&path);
     let Some(st) = s.restore.claim(whose) else { return false };

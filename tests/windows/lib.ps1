@@ -1,5 +1,6 @@
 # Shared by the desktop tests: input, windows, screenshots and results.
 $ErrorActionPreference = "Continue"
+$PSStyle.OutputRendering = "PlainText"
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Exe = (Resolve-Path $Exe).Path
 $Out = (Resolve-Path $Out).Path
@@ -44,11 +45,13 @@ public static class U {
   public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
   public static string Text(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
   public static string Owner(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); try { return System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { return "?"; } }
-  public static bool Taskbar() {
+  // Explorer's taskbar, as opposed to the window that stands in for it.
+  public static IntPtr Tray() {
     IntPtr h = IntPtr.Zero;
-    while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero) if (Owner(h).ToLower() == "explorer") return IsWindowVisible(h);
-    return false;
+    while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero) if (Owner(h).ToLower() == "explorer") return h;
+    return IntPtr.Zero;
   }
+  public static bool Taskbar() { IntPtr h = Tray(); return h != IntPtr.Zero && IsWindowVisible(h); }
   // One of Wapples' own surfaces, by name.
   public static bool Shown(string name) {
     IntPtr h = IntPtr.Zero;

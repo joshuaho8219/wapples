@@ -409,6 +409,11 @@ impl App {
                 self.beads.sync(&mut self.cx);
             }
             Tick::TaskbarRecheck => {
+                if taskbar::explorer_tray().is_none() {
+                    // Still on its way up, or being replaced by something that never will be.
+                    cx.after(Tick::TaskbarRecheck, if cx.now < 90.0 { 1.0 } else { 15.0 });
+                    return;
+                }
                 if cx.cfg.hide_taskbar {
                     if cx.cfg.restore.taskbar_state.is_none() {
                         self.take_over();
@@ -419,6 +424,8 @@ impl App {
                     if let Some(t) = &self.cx.tray {
                         t.stay_first();
                     }
+                } else {
+                    self.hand_back();
                 }
                 self.dock.register_bar();
                 self.bars.iter_mut().for_each(Bar::register);

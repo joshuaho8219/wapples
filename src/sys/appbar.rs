@@ -44,7 +44,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 fn send(msg: u32, d: &mut APPBARDATA) -> usize {
-    super::tray::direct(|| unsafe { SHAppBarMessage(msg, d) })
+    super::tray::direct(|| unsafe { SHAppBarMessage(msg, d) }).unwrap_or(0)
 }
 
 impl AppBar {

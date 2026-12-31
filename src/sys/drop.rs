@@ -19,6 +19,15 @@ struct Sink {
 const FORMAT: FORMATETC =
     FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
 
+/// "Link" tells the source its files stay where they are. Browsers and archives only offer a copy.
+fn effect(offered: DROPEFFECT) -> DROPEFFECT {
+    if offered & DROPEFFECT_LINK != DROPEFFECT_NONE {
+        DROPEFFECT_LINK
+    } else {
+        offered & DROPEFFECT_COPY
+    }
+}
+
 fn local(h: isize, p: &POINTL) -> (i32, i32) {
     let mut q = POINT { x: p.x, y: p.y };
     unsafe {
@@ -55,8 +64,7 @@ impl IDropTarget_Impl for Sink_Impl {
             let (x, y) = local(self.hwnd, pt);
             push(self.hwnd, Ev::DragOver(x, y));
         }
-        // "Link" tells the source its files stay where they are.
-        unsafe { *fx = if self.has_files.get() { *fx & DROPEFFECT_LINK } else { DROPEFFECT_NONE } };
+        unsafe { *fx = if self.has_files.get() { effect(*fx) } else { DROPEFFECT_NONE } };
         Ok(())
     }
     fn DragLeave(&self) -> Result<()> {
@@ -67,7 +75,7 @@ impl IDropTarget_Impl for Sink_Impl {
         let v = d.as_ref().map(files).unwrap_or_default();
         let (x, y) = local(self.hwnd, pt);
         push(self.hwnd, if v.is_empty() { Ev::DragLeave } else { Ev::Drop(x, y, v) });
-        unsafe { *fx = *fx & DROPEFFECT_LINK };
+        unsafe { *fx = effect(*fx) };
         Ok(())
     }
 }

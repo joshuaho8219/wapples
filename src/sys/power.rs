@@ -27,7 +27,8 @@ pub fn exit_windows(how: Exit) {
         let flags = match how {
             Exit::LogOut => EWX_LOGOFF,
             Exit::Restart => EWX_REBOOT,
-            Exit::ShutDown => EWX_HYBRID_SHUTDOWN | EWX_SHUTDOWN,
+            // Hybrid is what the Start menu does. Where fast startup is off, only the last flag cuts the power.
+            Exit::ShutDown => EWX_HYBRID_SHUTDOWN | EWX_SHUTDOWN | EWX_POWEROFF,
         };
         if let Err(e) = ExitWindowsEx(flags, SHTDN_REASON_FLAG_PLANNED) {
             crate::log!("sign out or shut down failed: {e}");
