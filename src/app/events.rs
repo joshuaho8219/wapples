@@ -224,9 +224,14 @@ impl App {
                 }
             }
             Ev::Tray(m) => {
-                if self.cx.tray.as_mut().is_some_and(|t| t.apply(&m)) && !self.cx.timers.pending(Tick::TrayIcons) {
-                    // Programs often update their icon in bursts.
-                    self.cx.after(Tick::TrayIcons, 0.06);
+                // Programs often update their icon in bursts, and some never stop.
+                let next = match self.cx.tray.as_mut().map_or(News::Nothing, |t| t.apply(&m)) {
+                    News::Nothing => None,
+                    News::Picture => Some((Tick::TrayPictures, 0.25)),
+                    News::Icons => Some((Tick::TrayIcons, 0.06)),
+                };
+                if let Some((t, secs)) = next.filter(|n| !self.cx.timers.pending(n.0)) {
+                    self.cx.after(t, secs);
                 }
             }
             Ev::Button { hwnd, change } => {
@@ -380,6 +385,7 @@ impl App {
                 }
                 self.relayout_bars();
             }
+            Tick::TrayPictures => self.bars.iter_mut().for_each(|b| b.repaint_tray(cx)),
             Tick::MediaPoll => {
                 if self.control.is_some() {
                     cx.work.send(Job::Media(services::MediaCmd::Query));

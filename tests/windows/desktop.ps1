@@ -41,6 +41,9 @@ Move-To ([int]($W / 2)) ([int]($H / 2)); Start-Sleep 3
 $p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 10; $p.Refresh(); $c1 = $p.TotalProcessorTime
 "idle: $([math]::Round(($c1 - $c0).TotalMilliseconds, 1)) ms CPU in 10 s; private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB; threads $($p.Threads.Count); handles $($p.HandleCount)"
 Check "idle CPU under 0.5% of a core" (($c1 - $c0).TotalMilliseconds -lt 50)
+# Task Manager sends a new tray icon every second, which must not disturb anything else up there
+$x = Cell "File"; $p0 = Pixel $x 6; Move-To $x 14; Start-Sleep -Milliseconds 500; $p1 = Pixel $x 6; Start-Sleep 3; $p2 = Pixel $x 6; "a menu title: $p0, under the pointer: $p1, 3 s later: $p2"
+Check "a menu title stays lit while icons change" ($p1 -ne $p0 -and $p2 -eq $p1); Move-To ([int]($W / 2)) ([int]($H / 2)); Start-Sleep -Milliseconds 500
 
 # ---- Does it behave? Outcomes, not pixels.
 $np = $apps[2]; $nh = Window-Of $np; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1

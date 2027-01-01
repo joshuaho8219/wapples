@@ -145,6 +145,7 @@ pub enum Tick {
     MediaPoll,
     HotCorner,
     TrayIcons,
+    TrayPictures,
     BarTip,
     Apply,
     Peek,

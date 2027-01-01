@@ -41,6 +41,16 @@ impl TrayIcon {
     }
 }
 
+/// What a message from another program means for the menu bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum News {
+    Nothing,
+    /// An icon looks different.
+    Picture,
+    /// There are other icons than before.
+    Icons,
+}
+
 pub struct TrayHost {
     hwnd: HWND,
     pub icons: Vec<TrayIcon>,
@@ -181,8 +191,8 @@ impl TrayHost {
         }
     }
 
-    /// Apply a message. Returns true if anything visible changed.
-    pub fn apply(&mut self, m: &NotifyMessage) -> bool {
+    /// Apply a message, and say what it changes in the menu bar.
+    pub fn apply(&mut self, m: &NotifyMessage) -> News {
         let pic = PICTURES.with(|p| {
             let mut p = p.borrow_mut();
             p.iter().position(|x| x.0 == m.hwnd && x.1 == m.id).map(|i| p.remove(i).2)
@@ -206,7 +216,7 @@ impl TrayHost {
                     self.icons.len() - 1
                 });
                 let ic = &mut self.icons[i];
-                let before = (ic.stamp, ic.hidden, ic.tip.clone());
+                let (stamp, before) = (ic.stamp, (ic.hwnd, ic.id, ic.hidden, ic.image.is_some()));
                 ic.hwnd = m.hwnd;
                 ic.id = m.id;
                 if m.flags & wire::NIF_MESSAGE != 0 {
@@ -222,16 +232,26 @@ impl TrayHost {
                     ic.image = pic;
                     ic.stamp += 1;
                 }
-                at.is_none() || before != (ic.stamp, ic.hidden, ic.tip.clone())
+                if at.is_none() || before != (ic.hwnd, ic.id, ic.hidden, ic.image.is_some()) {
+                    News::Icons
+                } else if stamp != ic.stamp {
+                    News::Picture
+                } else {
+                    // Tips are read when one is about to be shown.
+                    News::Nothing
+                }
             }
-            wire::NIM_DELETE => at.map(|i| self.icons.remove(i)).is_some(),
+            wire::NIM_DELETE => at.map_or(News::Nothing, |i| {
+                self.icons.remove(i);
+                News::Icons
+            }),
             wire::NIM_SETVERSION => {
                 if let Some(i) = at {
                     self.icons[i].version = m.version;
                 }
-                false
+                News::Nothing
             }
-            _ => false,
+            _ => News::Nothing,
         }
     }
 

@@ -242,6 +242,9 @@ function Test-Tray($when) {
   if ($at[0] -eq 0) { Click $at[1] $at[2] }
   foreach ($i in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
   Check "tray${when}: a click reaches the program" ($script:clicks -gt 0)
+  $ni.Icon = [System.Drawing.SystemIcons]::Error; foreach ($i in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+  $at = [U]::TrayAt($fw.GetValue($ni).Handle, [uint32]$fi.GetValue($ni)); $c = (Pixel ($at[1] - 5) $at[2]).Split(","); "its new icon at $($at -join ','): $c"
+  Check "tray${when}: a changed icon shows" ([int]$c[0] -gt [int]$c[2] + 60)
   $ni.Dispose(); Move-To 960 500; Start-Sleep 1
 }
 

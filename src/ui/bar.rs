@@ -304,10 +304,19 @@ impl Bar {
                 .collect();
             crate::log!("bar cells: {}", v.join("; "));
         }
+        let under = self.hover.and_then(|i| self.cells.get(i)).map(|c| c.what);
         self.cells = cells;
-        self.hover = None;
+        self.hover = under.and_then(|w| self.cells.iter().position(|c| c.what == w));
         self.dirty = true;
         self.sync_tray_images(cx);
+    }
+
+    /// Some of the other programs' icons look different, but they are all where they were.
+    pub fn repaint_tray(&mut self, cx: &Ctx) {
+        if self.cells.iter().any(|c| matches!(c.what, What::Tray(_))) {
+            self.sync_tray_images(cx);
+            self.dirty = true;
+        }
     }
 
     fn sync_tray_images(&mut self, cx: &Ctx) {

@@ -12,7 +12,7 @@ use crate::settings::*;
 use crate::sys::appbar::AppBar;
 use crate::sys::core::EventHooks;
 use crate::sys::desktop as sys_desktop;
-use crate::sys::tray::TrayHost;
+use crate::sys::tray::{News, TrayHost};
 use crate::sys::win::*;
 use crate::sys::work::{Job, Reply};
 use crate::sys::*;
