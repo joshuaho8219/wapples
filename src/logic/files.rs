@@ -66,6 +66,11 @@ pub fn extension(path: &str) -> String {
     split_name(path.rsplit(['\\', '/']).next().unwrap_or(path)).1.to_lowercase()
 }
 
+/// The same without the dot, such as "jpg".
+pub fn ending(path: &str) -> String {
+    extension(path).trim_start_matches('.').to_string()
+}
+
 pub fn file_name(path: &str) -> &str {
     path.trim_end_matches('\\').rsplit('\\').next().unwrap_or(path)
 }

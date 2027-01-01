@@ -141,6 +141,30 @@ pub fn show_built_in(path: &Path) {
     }
 }
 
+/// A picture of the user's own, on every display.
+pub fn show_picture(path: &str) {
+    let p = path.to_string();
+    let all = limited(move || unsafe {
+        let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
+        dw.SetWallpaper(None, &HSTRING::from(p))
+    });
+    if !all.is_some_and(|r| r.is_ok()) {
+        set_wallpaper(Path::new(path));
+    }
+}
+
+/// How pictures fit, as Windows counts the ways.
+pub fn fit() -> i32 {
+    let f = limited(|| unsafe { CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL)?.GetPosition() });
+    f.and_then(|r| r.ok()).unwrap_or(DWPOS_FILL).0
+}
+
+pub fn set_fit(n: i32) {
+    limited(move || unsafe {
+        CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL)?.SetPosition(DESKTOP_WALLPAPER_POSITION(n))
+    });
+}
+
 /// A path to this picture that stays good once another wallpaper has been set.
 ///
 /// After "Set as desktop background", and during a slide show, the path Windows reports is a cache

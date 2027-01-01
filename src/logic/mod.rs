@@ -1,18 +1,28 @@
 //! Platform-independent logic. Everything here is unit-tested on any host.
 
+pub mod accel;
+pub mod alarms;
 pub mod appid;
+pub mod arrange;
 pub mod art;
 pub mod cal;
 pub mod calc;
 pub mod desk;
+pub mod doc;
 pub mod docklayout;
+pub mod edits;
+pub mod encoding;
 pub mod files;
 pub mod framing;
 pub mod fuzzy;
 pub mod grid;
 pub mod icons;
+pub mod ours;
 pub mod pace;
+pub mod panes;
 pub mod pixels;
+pub mod pocket;
+pub mod subs;
 pub mod svgpath;
 pub mod symbols;
 pub mod taskbutton;

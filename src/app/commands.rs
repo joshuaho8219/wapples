@@ -29,6 +29,10 @@ impl App {
 
     /// Open a file, a folder or an address. Folders go to the Finder, if it is in charge of them.
     fn open(&self, t: &str) {
+        // What is on the disk is looked at by the Finder, or below.
+        if !folder::is_path(t) && crate::apps::open(t) {
+            return;
+        }
         let shell_folder = t.starts_with("shell:") && !t.contains(r"AppsFolder\");
         let on_disk = folder::is_path(t) || t.starts_with("::");
         if self.finder_on() && shell_folder {
@@ -38,7 +42,12 @@ impl App {
         } else if t.starts_with("::") {
             shell::open(&format!("shell:{t}"), None, None);
         } else {
-            shell::open(t, None, None);
+            let t = t.to_string();
+            std::thread::spawn(move || {
+                if !crate::apps::open(&t) {
+                    shell::open(&t, None, None);
+                }
+            });
         }
     }
 
@@ -59,6 +68,9 @@ impl App {
         if self.is_finder(key) {
             crate::finder::show("", false);
             return;
+        }
+        if let Some(o) = crate::logic::ours::by_key(key) {
+            return crate::apps::show(o.id, "");
         }
         let Some(a) = self.cx.apps.get(key) else { return };
         if key.starts_with("id:") {
@@ -267,18 +279,15 @@ impl App {
             Cmd::ClosePreviews => self.previews = None,
             Cmd::Settings(page) => {
                 self.close_panels();
-                match &mut self.prefs {
-                    Some(p) => {
-                        p.goto(&self.cx, page);
-                        p.front();
-                    }
-                    None => self.prefs = Prefs::new(&mut self.cx, page),
+                // It reads them from the file.
+                if self.cx.timers.pending(Tick::SaveSettings) {
+                    self.save();
                 }
+                crate::apps::show("settings", page);
             }
-            Cmd::About => cx.cmd(Cmd::Settings("General")),
-            Cmd::CloseSettings => self.prefs = None,
-            Cmd::Edit(f, i) => {
-                f(&mut cx.cfg, i);
+            Cmd::About => cx.cmd(Cmd::Settings("wapples")),
+            Cmd::DesktopSize(n) => {
+                cx.cfg.desktop.size = n as f32;
                 cx.cmd(Cmd::Apply);
             }
             Cmd::ResetSettings => {
@@ -290,7 +299,12 @@ impl App {
                 cx.cmd(Cmd::Apply);
             }
             Cmd::SetWallpaper(id) => {
-                if id.is_empty() {
+                if let Some(p) = id.strip_prefix("file:") {
+                    // The user's own from now on, so there is nothing else to go back to.
+                    wall::show_picture(p);
+                    self.cx.cfg.wallpaper = Default::default();
+                    self.cx.save_soon();
+                } else if id.is_empty() {
                     wall::restore(&self.cx.cfg.wallpaper);
                     self.cx.cfg.wallpaper = Default::default();
                     self.cx.save_soon();
@@ -298,9 +312,6 @@ impl App {
                     self.use_wallpaper(&id);
                 }
                 self.applied = self.cx.cfg.clone();
-                if let Some(p) = &mut self.prefs {
-                    p.refresh(&self.cx);
-                }
             }
             Cmd::CloseMenu => self.menu.close(cx),
             Cmd::Control(a) => {
@@ -367,6 +378,8 @@ impl App {
                 }
             }
             Cmd::Quit => self.quit = true,
+            // These are for the apps.
+            Cmd::Pick(..) | Cmd::Another(_) | Cmd::Shut | Cmd::Full(_) | Cmd::Choose(_) => {}
         }
     }
 }

@@ -537,7 +537,7 @@ impl FileWindow {
                 if !to.is_empty() && std::path::Path::new(&to).is_dir() {
                     self.go(cx, sh, &to);
                 } else {
-                    shell::open(&e.path, None, None);
+                    super::open(&e.path);
                 }
             } else {
                 // Inside an archive or on a phone, only the shell knows how.
@@ -1372,7 +1372,10 @@ impl Drop for FileWindow {
 /// Programs to offer for a file, if it is of a kind that has any.
 pub fn openers_of(e: &Entry) -> Vec<(String, String)> {
     if matches!(e.class, Class::Document | Class::Visual) {
-        folder::openers(&e.path)
+        // Ours first.
+        let mut v: Vec<(String, String)> = crate::apps::able(&e.path).iter().map(|o| (o.name.into(), o.key())).collect();
+        v.extend(folder::openers(&e.path));
+        v
     } else {
         vec![]
     }

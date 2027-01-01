@@ -20,6 +20,32 @@ pub fn to_bitmap(px: &Pixels, gpu: &Gpu) -> Result<ID2D1Bitmap1> {
     unsafe { gpu.dc.CreateBitmap(D2D_SIZE_U { width: px.w, height: px.h }, Some(px.data.as_ptr() as _), px.w * 4, &props) }
 }
 
+/// The same as an icon for a window.
+pub fn to_hicon(px: &Pixels) -> Option<HICON> {
+    let (w, h) = (px.w as i32, px.h as i32);
+    unsafe {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let color = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        std::ptr::copy_nonoverlapping(px.data.as_ptr(), bits as *mut u8, px.data.len());
+        let mask = CreateBitmap(w, h, 1, 1, None);
+        let icon = CreateIconIndirect(&ICONINFO { fIcon: true.into(), hbmMask: mask, hbmColor: color, ..Default::default() }).ok();
+        let _ = DeleteObject(color.into());
+        let _ = DeleteObject(mask.into());
+        icon
+    }
+}
+
 pub fn wic_factory() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }

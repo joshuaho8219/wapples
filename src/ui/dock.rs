@@ -855,7 +855,11 @@ impl Dock {
                 }
                 jump = Some((key.clone(), v.len(), cx.now));
                 v.push(Item::new(if e.windows > 0 { "New Window" } else { "Open" }, Cmd::NewWindow(key.clone())));
-                if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty() && !a.aumid.contains('!')) {
+                if let Some(o) = crate::logic::ours::by_key(&key) {
+                    if let Some(k) = cx.apps.original(&key) {
+                        v.push(Item::new(format!("Open Windows’ {}", o.of), Cmd::Launch(k)));
+                    }
+                } else if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty() && !a.aumid.contains('!')) {
                     v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", a.path), vec![])));
                     v.push(Item::new("Show in Finder", Cmd::Reveal(a.path.clone())));
                 }
@@ -881,12 +885,13 @@ impl Dock {
                 v.push(Item::new("Open Launchpad", Cmd::Library));
                 v.push(Item::new("Search", Cmd::Search));
                 v.push(Item::separator());
-                v.push(Item::new("Dock Settings…", Cmd::Settings("Dock")));
+                v.push(Item::new("Dock Settings…", Cmd::Settings("desktop")));
             }
             _ => {
-                v.push(Item::new("Dock Settings…", Cmd::Settings("Dock")));
+                v.push(Item::new("Dock Settings…", Cmd::Settings("desktop")));
                 v.push(Item::new("Overview", Cmd::Overview));
-                v.push(Item::new("Task Manager", Cmd::Open("taskmgr.exe".into())));
+                let ours = crate::apps::stands_in(&cx.cfg, "activity");
+                v.push(Item::new(if ours { "Activity Monitor" } else { "Task Manager" }, Cmd::Open("taskmgr.exe".into())));
             }
         }
         // Let a frame without the label reach the screen first: the menu's glass samples it.

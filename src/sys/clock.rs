@@ -16,6 +16,20 @@ pub fn date(st: &SYSTEMTIME, pattern: &str) -> String {
     from_wide(&b)
 }
 
+/// The date in words, such as "Friday, January 1, 2027".
+pub fn long_date(st: &SYSTEMTIME) -> String {
+    let mut b = [0u16; 128];
+    unsafe { GetDateFormatEx(PCWSTR::null(), DATE_LONGDATE, Some(st), PCWSTR::null(), Some(&mut b), PCWSTR::null()) };
+    from_wide(&b)
+}
+
+/// The date in figures, the way the user has it everywhere else.
+pub fn short_date(st: &SYSTEMTIME) -> String {
+    let mut b = [0u16; 96];
+    unsafe { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(st), PCWSTR::null(), Some(&mut b), PCWSTR::null()) };
+    from_wide(&b)
+}
+
 pub fn time(st: &SYSTEMTIME, seconds: bool) -> String {
     let mut b = [0u16; 64];
     unsafe {

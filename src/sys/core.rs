@@ -51,6 +51,41 @@ pub fn create_finder() -> Result<HWND> {
     make(FINDER_CLASS)
 }
 
+/// The hidden window of one of our other apps.
+pub fn create_app(id: &str) -> Result<HWND> {
+    make(PCWSTR(app_class(id).as_ptr()))
+}
+
+fn app_class(id: &str) -> HSTRING {
+    HSTRING::from(format!("{}{id}.Core", crate::ui::window::APP))
+}
+
+/// Hand a request to a running app of ours. Returns false if it is not running.
+pub fn ask_app(id: &str, code: u32, text: &str, front: bool) -> bool {
+    ask(PCWSTR(app_class(id).as_ptr()), code, text, front)
+}
+
+/// The processes that are apps of ours, all of which run from one file.
+pub fn app_pids() -> Vec<(u32, &'static str, crate::logic::icons::Icon)> {
+    use crate::logic::icons::Icon;
+    let pid = |class: PCWSTR| unsafe { FindWindowW(class, None).ok().map(|h| window_pid(h).0) };
+    let mut v: Vec<_> =
+        crate::logic::ours::ALL.iter().filter_map(|o| Some((pid(PCWSTR(app_class(o.id).as_ptr()))?, o.name, o.icon))).collect();
+    v.extend(pid(FINDER_CLASS).map(|p| (p, "Finder", Icon::Finder)));
+    v
+}
+
+/// Ask all of them to close their windows, as far as nothing would be lost.
+pub fn close_apps() {
+    for o in &crate::logic::ours::ALL {
+        unsafe {
+            if let Ok(h) = FindWindowW(&app_class(o.id), None) {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
 fn make(class: PCWSTR) -> Result<HWND> {
     unsafe {
         let inst = crate::ui::window::instance();
@@ -149,6 +184,13 @@ pub fn command(code: u32) -> bool {
     }
 }
 
+/// Say that one of the shortcuts in `hotkeys` was pressed.
+pub fn pressed(core: isize, which: u32) {
+    unsafe {
+        let _ = PostMessageW(Some(hw(core)), msgs().command, WPARAM((crate::app::ipc::PRESSED + which) as usize), LPARAM(0));
+    }
+}
+
 /// Ask the main loop to collect worker replies. Callable from any thread.
 pub fn wake(core: isize) {
     unsafe {
@@ -189,9 +231,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         },
         WM_QUERYENDSESSION => return LRESULT(1),
         WM_ENDSESSION if wp.0 != 0 => {
-            // Windows may end the process as soon as this returns, so restore here and now.
-            crate::sys::taskbar::restore_if_needed(None);
+            // Windows may end the process as soon as this returns, so everything is done here and now.
+            if class_name(h) == "WapplesCore" {
+                crate::sys::taskbar::restore_if_needed(None);
+            }
             push(me, Ev::EndSession);
+            crate::ui::window::pump_now();
             return LRESULT(0);
         }
         WM_CLOSE => {

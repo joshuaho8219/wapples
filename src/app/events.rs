@@ -162,11 +162,6 @@ impl App {
                 }
             } else if let Some(o) = self.overview.as_mut().filter(|o| o.owns(h)) {
                 o.event(&mut self.cx, h, &ev);
-            } else if self.prefs.as_ref().is_some_and(|p| p.owns(h)) {
-                if self.prefs.as_mut().unwrap().event(&mut self.cx, &ev) {
-                    self.prefs = None;
-                    self.cx.after(Tick::Trim, 1.0);
-                }
             } else if matches!(ev, Ev::Move(..)) && self.corners.iter().any(|c| c.0.id() == h) && !self.cx.timers.pending(Tick::HotCorner) {
                 self.cx.after(Tick::HotCorner, 0.14);
             }
@@ -255,6 +250,10 @@ impl App {
             Ev::DisplayChange => self.cx.after(Tick::DisplaySettled, 0.4),
             Ev::SettingChange(what) => self.setting_changed(&what),
             Ev::Power(_) => {
+                // It may have slept until after an alarm.
+                if self.cx.timers.pending(Tick::Alarm) {
+                    self.cx.after(Tick::Alarm, 1.0);
+                }
                 let b = status::battery();
                 if b != self.cx.status.battery {
                     self.cx.status.battery = b;
@@ -287,7 +286,10 @@ impl App {
                 }
             }
             Ev::Ipc(c) => match c {
-                ipc::SETTINGS => self.cx.cmd(Cmd::Settings("Glass")),
+                c if c == ipc::PRESSED + hotkeys::SETTINGS => self.cx.cmd(Cmd::Settings("general")),
+                c if c == ipc::PRESSED + hotkeys::ACTIVITY => crate::apps::show("activity", ""),
+                c if c == ipc::PRESSED + hotkeys::PICTURE => crate::apps::show("screenshot", "part"),
+                ipc::SETTINGS => self.cx.cmd(Cmd::Settings("general")),
                 ipc::QUIT => self.cx.cmd(Cmd::Quit),
                 ipc::SEARCH => self.cx.cmd(Cmd::Search),
                 ipc::LIBRARY => self.cx.cmd(Cmd::Library),
@@ -299,6 +301,19 @@ impl App {
                 }
                 _ => {}
             },
+            Ev::Request(ipc::PATCH, p) => {
+                if self.cx.cfg.follow(&p) {
+                    self.cx.cmd(Cmd::Apply);
+                }
+            }
+            Ev::Request(ipc::WALLPAPER, what) => self.cx.cmd(Cmd::SetWallpaper(what)),
+            Ev::Request(ipc::ALARMS, _) => self.plan_alarm(),
+            Ev::Request(ipc::CAPTURE, _) => {
+                self.stop_live();
+                self.cx.after(Tick::WindowsChanged, 2.0);
+            }
+            Ev::Request(ipc::RESET, _) => self.cx.cmd(Cmd::ResetSettings),
+            Ev::Request(ipc::QUIT, _) => self.cx.cmd(Cmd::Quit),
             Ev::Request(ipc::PIN, aumid) => {
                 let cx = &mut self.cx;
                 let Some(k) = cx.apps.register_id(&aumid) else { return };
@@ -353,6 +368,7 @@ impl App {
             // "Show desktop icons" may have been switched on or off.
             self.cx.after(Tick::Desktop, 0.3);
             self.claim_win_e();
+            self.choose_apps();
         }
         if what == "intl" {
             self.relayout_bars();
@@ -424,6 +440,7 @@ impl App {
                     self.corner_action(a);
                 }
             }
+            Tick::Alarm => self.plan_alarm(),
             Tick::Trim => {
                 if self.idle() {
                     self.cx.gpu.trim();
@@ -506,7 +523,7 @@ impl App {
                 }
             }
             // These belong to the Finder.
-            Tick::FilesReload | Tick::FilesFind | Tick::FilesRename => {}
+            Tick::FilesReload | Tick::FilesFind | Tick::FilesRename | Tick::Again => {}
         }
     }
 }

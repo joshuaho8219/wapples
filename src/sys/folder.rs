@@ -652,6 +652,10 @@ pub fn openers(path: &str) -> Vec<(String, String)> {
 
 /// Open a file with one of those.
 pub fn open_with(path: &str, program: &str) -> Result<()> {
+    if let Some(o) = crate::logic::ours::by_key(program) {
+        crate::apps::show(o.id, path);
+        return Ok(());
+    }
     unsafe {
         let en = SHAssocEnumHandlers(&HSTRING::from(extension(path)), ASSOC_FILTER_RECOMMENDED)?;
         loop {

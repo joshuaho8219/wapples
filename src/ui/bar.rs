@@ -7,7 +7,6 @@ use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::files::SortBy;
 use crate::logic::framing::STRIP;
-use crate::logic::icons;
 use crate::logic::text::duration;
 use crate::sys::appbar::{AppBar, Edge};
 use crate::sys::win::Monitor;
@@ -78,8 +77,6 @@ pub struct Bar {
     tray_open: bool,
     tray_bmps: HashMap<(u32, u32), (u32, ID2D1Bitmap1)>,
     tip: Option<Window>,
-    /// The orange that opens the system menu, and the size in pixels it was drawn at.
-    orange: Option<(u32, ID2D1Bitmap1)>,
     suspended: bool,
     dirty: bool,
 }
@@ -116,7 +113,6 @@ impl Bar {
             tray_open: false,
             tray_bmps: HashMap::new(),
             tip: None,
-            orange: None,
             suspended: false,
             dirty: true,
         };
@@ -538,6 +534,7 @@ impl Bar {
         let hwnd = win.map_or(0, |w| w.hwnd);
         let key = win.map(|w| w.key.clone()).unwrap_or_default();
         let name = if key.is_empty() { ground_name(cx) } else { cx.apps.name(&key) };
+        let ours = |id: &str| crate::apps::stands_in(&cx.cfg, id);
         let keys = |label: &str, hint: &str, k: &[VIRTUAL_KEY]| Item::new(label, Cmd::Keys(k.to_vec())).key(hint);
         let ctrl = |label: &str, hint: &str, k: VIRTUAL_KEY| keys(label, hint, &[VK_LCONTROL, k]);
         let any = hwnd != 0;
@@ -577,18 +574,23 @@ impl Bar {
                 f("Sort by Kind", FileCmd::Sort(SortBy::Kind)),
                 Item::separator(),
                 f("Refresh", FileCmd::Refresh).key("F5"),
-                Item::new("Icon Size…", Cmd::Settings("Windows")),
+                Item::new("Icon Size…", Cmd::Settings("desktop")),
             ],
             What::Logo => vec![
                 Item::new("About This PC", Cmd::Open("ms-settings:about".into())),
                 Item::separator(),
-                Item::new("Windows Settings…", Cmd::Open("ms-settings:".into())).key("Win+I"),
-                Item::new("Wapples Settings…", Cmd::Settings("Glass")),
+                if ours("settings") {
+                    Item::new("System Settings…", Cmd::Settings("general")).key("Win+I")
+                } else {
+                    Item::new("Windows Settings…", Cmd::Open("ms-settings:".into())).key("Win+I")
+                },
+                Item::new("Wapples Settings…", Cmd::Settings("wapples")),
                 Item::new("Microsoft Store", Cmd::Open("ms-windows-store:".into())),
                 Item::separator(),
                 keys("Start Menu", "Win", &[VK_LWIN]),
                 keys("Virtual Desktops", "Win+Tab", &[VK_LWIN, VK_TAB]),
-                Item::new("Task Manager…", Cmd::Open("taskmgr.exe".into())).key("Ctrl+Shift+Esc"),
+                Item::new(if ours("activity") { "Activity Monitor…" } else { "Task Manager…" }, Cmd::Open("taskmgr.exe".into()))
+                    .key("Ctrl+Shift+Esc"),
                 Item::new("Show Windows Taskbar", Cmd::ShowTaskbar(cx.cfg.hide_taskbar)).checked(!cx.cfg.hide_taskbar),
                 Item::separator(),
                 Item::new("Sleep", Cmd::Sleep),
@@ -758,7 +760,7 @@ impl Bar {
                 };
                 let mut v = vec![Item::header(format!("{}%  ·  {state}", b.percent)), Item::separator()];
                 v.push(Item::new("Energy Saver…", Cmd::Open("ms-settings:batterysaver".into())).checked(b.saver));
-                v.push(Item::new("Show Percentage", Cmd::Settings("Menu Bar")).checked(cx.cfg.bar.battery_percent));
+                v.push(Item::new("Show Percentage", Cmd::Settings("menubar")).checked(cx.cfg.bar.battery_percent));
                 v.push(Item::new("Power Settings…", Cmd::Open("ms-settings:powersleep".into())));
                 v
             }
@@ -823,10 +825,6 @@ impl Bar {
         } else {
             s.clear(&gpu);
         }
-        let px = (FRUIT * k).round() as u32;
-        if self.orange.as_ref().is_none_or(|o| o.0 != px) {
-            self.orange = image::to_bitmap(&icons::orange(px), &gpu).ok().map(|b| (px, b));
-        }
         let c = s.canvas(&gpu);
         if !cx.cfg.bar.background {
             // A whisper of contrast behind the text; barely visible, but it keeps thin type legible.
@@ -843,11 +841,7 @@ impl Bar {
             }
             let mid = |s: f32| Rect::from_center(r.cx(), h * 0.5, s, s).snap(k);
             match cell.what {
-                What::Logo => {
-                    if let Some((_, b)) = &self.orange {
-                        c.bitmap(b, mid(FRUIT), 1.0);
-                    }
-                }
+                What::Logo => c.symbol(if k < 1.25 { Sym::OrangeSmall } else { Sym::Orange }, mid(FRUIT), ink),
                 What::App => c.text(&cell.text, r, BOLD, ink),
                 What::Clock => c.text(&cell.text, r, CLOCK, ink),
                 What::Search => c.symbol(Sym::Search, mid(16.5), ink),

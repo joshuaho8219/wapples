@@ -4,6 +4,7 @@
 //! every other app's icon gets too. Folders, documents and the bin stand free, without a tile.
 
 use super::art::{down, Art, Mask, Paint};
+use super::ours;
 use super::pixels::Pixels;
 use super::symbols::Sym;
 use super::tile;
@@ -41,10 +42,12 @@ pub enum Icon {
     Keyboard,
     Remote,
     Help,
+    Preview,
+    Player,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 29] = [
+    pub const ALL: [Icon; 31] = [
         Icon::Finder,
         Icon::Launchpad,
         Icon::Settings,
@@ -74,6 +77,8 @@ impl Icon {
         Icon::Keyboard,
         Icon::Remote,
         Icon::Help,
+        Icon::Preview,
+        Icon::Player,
     ];
 }
 
@@ -107,6 +112,7 @@ pub fn drawn(key: &str, style: IconStyle) -> Option<Drawn> {
         FILES => Icon::Finder,
         TRASH => return Some(Drawn::Bin { full: false }),
         TRASH_FULL => return Some(Drawn::Bin { full: true }),
+        _ if ours::by_key(key).is_some() => ours::by_key(key)?.icon,
         _ if style == IconStyle::Original => return None,
         _ => stand_in(key)?,
     }))
@@ -180,6 +186,7 @@ pub fn nickname(key: &str) -> Option<&'static str> {
         TRASH | TRASH_FULL => "Trash",
         SETTINGS => "Wapples Settings",
         FILES => "Finder",
+        _ if ours::by_key(key).is_some() => ours::by_key(key)?.name,
         _ => match stand_in(key)? {
             Icon::Finder => "Finder",
             Icon::Settings => "System Settings",
@@ -220,6 +227,8 @@ pub fn app(icon: Icon, size: u32, look: Look) -> Pixels {
             fruit(&mut a, 50.0, 54.0, 31.0);
         }
         Icon::Notes => notes(&mut a, look),
+        Icon::Preview => preview(&mut a, look),
+        Icon::Player => player(&mut a, look),
         Icon::Terminal => {
             ground(&mut a, look, 0x3d4049, 0x16171b, 0x34363e, 0x111215);
             if !bare {
@@ -471,6 +480,53 @@ fn settings(a: &mut Art, look: Look) {
         .without(&a.circle(50.0, 50.0, 4.2));
     a.fill(&spokes, down(28.0, hex(t), 70.0, hex(b)));
     a.inner(&ring, 0.0, 1.2, 0.8, WHITE.alpha(0.35));
+}
+
+/// A picture, and a glass to look at it with.
+fn preview(a: &mut Art, look: Look) {
+    ground(a, look, 0xcfe9ff, 0x86c1f2, 0x33507a, 0x1b2a45);
+    let bare = look == Look::Bare;
+    if !bare {
+        let sun = a.circle(27.0, 27.0, 8.5);
+        a.shadow(&sun, 0.0, 5.0, hex(0xfff3c4).alpha(0.9));
+        a.fill(&sun, hex(0xfff6d6));
+        let far = a.path("M-5 76L24 46L41 62L66 38L105 74V105H-5z");
+        a.fill(&far, down(38.0, hex(0x7fb4c9), 105.0, hex(0x4f8fa8)));
+        let near = a.path("M-5 88C18 70 34 72 52 80S88 90 105 76V105H-5z");
+        a.fill(&near, down(70.0, hex(0x7cc46a), 105.0, hex(0x3d8f4b)));
+    }
+    let handle = a.stroke("M69.500 69.500L87 87", 10.5);
+    a.shadow(&handle, 1.6, 2.2, BLACK.alpha(0.34));
+    a.fill(
+        &handle,
+        if bare {
+            WHITE.into()
+        } else {
+            Paint::Linear((74.0, 82.0), (82.0, 74.0), vec![(0.0, hex(0x23262e)), (0.5, hex(0x5b6170)), (1.0, hex(0x2c3039))])
+        },
+    );
+    let glass = a.circle(54.0, 54.0, 22.0);
+    a.fill(&glass, WHITE.alpha(0.26));
+    let ring = a.circle(54.0, 54.0, 25.0).without(&a.circle(54.0, 54.0, 19.5));
+    a.shadow(&ring, 1.4, 2.0, BLACK.alpha(0.30));
+    a.fill(&ring, if bare { WHITE.into() } else { down(29.0, hex(0xfdfdfe), 79.0, hex(0xb9c0cc)) });
+    let shine = a.stroke("M41.500 50A14 14 0 0 1 51 40.500", 3.2);
+    a.fill(&shine, WHITE.alpha(0.85));
+}
+
+/// Something to play.
+fn player(a: &mut Art, look: Look) {
+    ground(a, look, 0xfdfdfe, 0xdfe5ee, 0x343842, 0x17191e);
+    let bare = look == Look::Bare;
+    let ring = a.circle(50.0, 50.0, 34.0).without(&a.circle(50.0, 50.0, 24.5));
+    a.shadow(&ring, 1.4, 2.4, hex(0x0b3f9a).alpha(0.30));
+    a.fill(&ring, if bare { WHITE.into() } else { down(16.0, hex(0x4cc2ff), 84.0, hex(0x1560e0)) });
+    a.inner(&ring, 0.0, 1.4, 1.2, WHITE.alpha(0.45));
+    let play = a.path(
+        "M43.500 37.600v24.800a2.600 2.600 0 0 0 4 2.200l19.200-12.400a2.600 2.600 0 0 0 0-4.400L47.500 35.400a2.600 2.600 0 0 0-4 2.200z",
+    );
+    a.shadow(&play, 1.0, 1.6, hex(0x0b3f9a).alpha(0.30));
+    a.fill(&play, if bare { WHITE.into() } else { down(35.0, hex(0x3aaeff), 65.0, hex(0x1a66e6)) });
 }
 
 fn notes(a: &mut Art, look: Look) {

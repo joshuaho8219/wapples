@@ -87,10 +87,19 @@ pub enum Cmd {
     SetWallpaper(String),
     /// Settings were edited; apply and save them.
     Apply,
-    /// Store a choice made from a popup in Settings.
-    Edit(fn(&mut Settings, usize), usize),
+    /// How large the icons on the desktop are to be, in DIPs.
+    DesktopSize(usize),
+    /// A choice from a menu that one of our apps opened: which menu, and which line of it.
+    Pick(u64, usize),
+    /// Another window of the same app, for a file or for nothing in particular.
+    Another(String),
+    /// Close the app's window in use.
+    Shut,
+    /// Let one of an app's windows fill the whole screen, or end that.
+    Full(isize),
+    /// Let the user choose a file, for the window that asks.
+    Choose(crate::sys::dialogs::Ask),
     ResetSettings,
-    CloseSettings,
     Quit,
 }
 

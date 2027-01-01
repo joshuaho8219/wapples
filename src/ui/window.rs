@@ -1,6 +1,6 @@
 //! Window creation and message translation shared by every surface.
 
-use crate::event::{push, Btn, Ev};
+use crate::event::{push, push_held, Btn, Ev};
 use crate::geom::IRect;
 use crate::gfx::surface::Dib;
 use crate::gfx::{Gpu, Surface};
@@ -29,11 +29,11 @@ pub enum Kind {
     Focus,
     /// Invisible; exists to catch the pointer.
     Sensor,
-    /// An ordinary window with a taskbar presence.
-    App,
-    /// The same, and one that Windows can size, snap and maximise. Only the top of its frame is ours
-    /// to draw; the other edges are there, but invisible.
+    /// An ordinary window, which Windows can size, snap and maximise. Only the top of its frame is
+    /// ours to draw; the other edges are there, but invisible.
     Frame,
+    /// The same, but of a size that only its program changes.
+    Fixed,
     /// Lies over the desktop, behind everything else, and stays there even while it has the keyboard.
     /// There is nothing to see of it.
     Ground,
@@ -51,14 +51,18 @@ pub struct Window {
 const CLASS: PCWSTR = w!("WapplesSurface");
 /// Windows of the Finder, which belong to another process and count as an app of their own.
 pub const FINDER: PCWSTR = w!("WapplesFinder");
+/// The start of the same for each of our other apps, followed by what it is called inside the program.
+pub const APP: &str = "WapplesApp.";
 /// The sheets that lie over the desktop.
 pub const GROUND: PCWSTR = w!("WapplesDesktop");
 /// Sent by the shell when a folder being watched has changed.
 pub const WM_CHANGED: u32 = WM_APP + 7;
 
 thread_local! {
-    /// Client-pixel strips that drag the window, per window.
-    static DRAG: RefCell<HashMap<isize, Vec<IRect>>> = RefCell::new(HashMap::new());
+    /// Client-pixel areas that drag the window, and what within them does not, per window.
+    static DRAG: RefCell<HashMap<isize, (Vec<IRect>, Vec<IRect>)>> = RefCell::new(HashMap::new());
+    /// The class of windows with a frame, in an app other than the Finder.
+    static FRAMED: RefCell<Option<HSTRING>> = const { RefCell::new(None) };
     static TRACKING: Cell<isize> = const { Cell::new(0) };
     /// Pointer shapes other than the arrow, per window.
     static CURSOR: RefCell<HashMap<isize, PCWSTR>> = RefCell::new(HashMap::new());
@@ -69,15 +73,28 @@ thread_local! {
     /// resized, so that there is something to see in the meantime.
     static PUMP: Cell<Option<fn()>> = const { Cell::new(None) };
     static SMALLEST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+    static LARGEST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
 }
 
 pub fn set_pump(f: fn()) {
     PUMP.set(Some(f));
 }
 
+/// Have the main loop take one turn right now.
+pub fn pump_now() {
+    if let Some(f) = PUMP.get() {
+        f();
+    }
+}
+
 /// The least a `Frame` window can be made, in DIPs.
 pub fn set_smallest(w: i32, h: i32) {
     SMALLEST.set((w, h));
+}
+
+/// The most, where nothing is for no limit.
+pub fn set_largest(w: i32, h: i32) {
+    LARGEST.set((w, h));
 }
 
 /// Choose the pointer shown over a window from now on.
@@ -91,7 +108,17 @@ pub fn set_cursor(h: HWND, shape: PCWSTR) {
 }
 
 pub fn set_drag_regions(h: HWND, r: Vec<IRect>) {
-    DRAG.with(|d| d.borrow_mut().insert(id(h), r));
+    set_drag_area(h, r, vec![]);
+}
+
+/// Let a window be moved by `r`, except for `but`.
+pub fn set_drag_area(h: HWND, r: Vec<IRect>, but: Vec<IRect>) {
+    DRAG.with(|d| d.borrow_mut().insert(id(h), (r, but)));
+}
+
+fn drags(h: isize, x: i32, y: i32) -> bool {
+    let within = |v: &[IRect]| v.iter().any(|r| r.contains(x, y));
+    DRAG.with(|d| d.borrow().get(&h).is_some_and(|(r, but)| within(r) && !within(but)))
 }
 
 pub fn instance() -> HINSTANCE {
@@ -117,6 +144,25 @@ pub fn register() {
     }
 }
 
+/// Give the framed windows of this process a class of their own, by which others tell the app.
+pub fn register_app(name: &str) {
+    let class = HSTRING::from(format!("{APP}{name}"));
+    unsafe {
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(wndproc),
+            hInstance: instance(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            lpszClassName: PCWSTR(class.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+    }
+    FRAMED.with(|f| *f.borrow_mut() = Some(class));
+}
+
 impl Window {
     pub fn new(gpu: &Gpu, kind: Kind, title: &str, rect: IRect, scale: f32) -> Result<Window> {
         let comp = gpu.dcomp.is_some();
@@ -125,21 +171,27 @@ impl Window {
             Kind::Panel => WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             Kind::Sensor => WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
             Kind::Focus => WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            Kind::App | Kind::Frame => WS_EX_APPWINDOW,
+            Kind::Frame | Kind::Fixed => WS_EX_APPWINDOW,
             Kind::Ground => WS_EX_TOOLWINDOW,
         };
         if kind != Kind::Sensor {
             ex |= if comp { WS_EX_NOREDIRECTIONBITMAP } else { WS_EX_LAYERED };
         }
         let style = match kind {
-            Kind::App => WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
             Kind::Frame => WS_OVERLAPPEDWINDOW,
+            Kind::Fixed => WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             _ => WS_POPUP,
         };
+        let framed = matches!(kind, Kind::Frame | Kind::Fixed);
+        let own = FRAMED.with(|f| f.borrow().clone());
         unsafe {
             let hwnd = CreateWindowExW(
                 ex,
-                if kind == Kind::Frame { FINDER } else { CLASS },
+                match &own {
+                    Some(c) if framed => PCWSTR(c.as_ptr()),
+                    None if framed => FINDER,
+                    _ => CLASS,
+                },
                 &HSTRING::from(title),
                 style,
                 rect.l,
@@ -159,7 +211,7 @@ impl Window {
             }
             // We draw our own shape, shadow and motion.
             let off = 1i32;
-            if kind == Kind::Frame {
+            if framed {
                 let none = DWMNCRP_DISABLED.0;
                 let _ = DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, &none as *const _ as _, 4);
             } else {
@@ -168,7 +220,7 @@ impl Window {
             let square = DWMWCP_DONOTROUND.0;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &square as *const _ as _, 4);
             let mut w = Window { hwnd, kind, rect, scale, surface: None, visible: false };
-            if kind == Kind::Frame {
+            if framed {
                 // The part inside the invisible edges is all that is ever drawn on.
                 w.rect = client_rect(hwnd);
             }
@@ -309,7 +361,7 @@ impl Window {
     pub fn show(&mut self) {
         if !self.visible {
             self.visible = true;
-            let how = if matches!(self.kind, Kind::Focus | Kind::App | Kind::Frame) { SW_SHOW } else { SW_SHOWNOACTIVATE };
+            let how = if matches!(self.kind, Kind::Focus | Kind::Frame | Kind::Fixed) { SW_SHOW } else { SW_SHOWNOACTIVATE };
             unsafe {
                 let _ = ShowWindow(self.hwnd, how);
             }
@@ -375,6 +427,9 @@ fn border(h: HWND) -> i32 {
         // Without a compositor, a window's picture covers its frame as well, so it has none.
         return 0;
     }
+    if style(h) & WS_THICKFRAME.0 == 0 {
+        return 0;
+    }
     unsafe {
         let d = GetDpiForWindow(h);
         GetSystemMetricsForDpi(SM_CXSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d)
@@ -391,8 +446,9 @@ pub fn pump() {
 unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     let hid = id(h);
     match msg {
-        WM_NCCALCSIZE if wp.0 != 0 => {
-            let r = &mut (*(lp.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+        WM_NCCALCSIZE => {
+            // Asked the short way while the window is being made.
+            let r = if wp.0 != 0 { &mut (*(lp.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0] } else { &mut *(lp.0 as *mut RECT) };
             let b = border(h);
             r.left += b;
             r.right -= b;
@@ -411,11 +467,11 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             let (sx, sy) = xy(lp);
             let mut p = POINT { x: sx, y: sy };
             let _ = ScreenToClient(h, &mut p);
-            if p.y < border(h) / 2 + 1 && !IsZoomed(h).as_bool() {
+            let sizes = style(h) & WS_THICKFRAME.0 != 0 && !IsZoomed(h).as_bool();
+            if p.y < border(h) / 2 + 1 && sizes {
                 return Some(LRESULT(HTTOP as isize));
             }
-            let drag = DRAG.with(|d| d.borrow().get(&hid).is_some_and(|v| v.iter().any(|r| r.contains(p.x, p.y))));
-            Some(LRESULT(if drag { HTCAPTION } else { HTCLIENT } as isize))
+            Some(LRESULT(if drags(hid, p.x, p.y) { HTCAPTION } else { HTCLIENT } as isize))
         }
         WM_NCPAINT => Some(LRESULT(0)),
         WM_NCACTIVATE => Some(LRESULT(1)),
@@ -423,6 +479,14 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             let (w, k) = (SMALLEST.get(), GetDpiForWindow(h) as f32 / 96.0);
             let m = &mut *(lp.0 as *mut MINMAXINFO);
             m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32, y: (w.1 as f32 * k) as i32 };
+            let most = LARGEST.get();
+            // The edges around it count as well.
+            if most.0 > 0 {
+                m.ptMaxTrackSize.x = (most.0 as f32 * k) as i32 + 2 * border(h);
+            }
+            if most.1 > 0 {
+                m.ptMaxTrackSize.y = (most.1 as f32 * k) as i32 + border(h);
+            }
             Some(LRESULT(0))
         }
         WM_WINDOWPOSCHANGED => {
@@ -472,11 +536,16 @@ fn xy(lp: LPARAM) -> (i32, i32) {
     ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32)
 }
 
+/// Queue something done with a key or a button, and what was held down with it.
+fn press(h: isize, ev: Ev) {
+    push_held(h, ev, Some(held_now()));
+}
+
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let kind = GetWindowLongPtrW(h, GWLP_USERDATA) as u8;
     let is = |k: Kind| kind == k as u8;
     let hid = id(h);
-    if is(Kind::Frame) {
+    if is(Kind::Frame) || is(Kind::Fixed) {
         if let Some(r) = frame_message(h, msg, wp, lp) {
             return r;
         }
@@ -486,7 +555,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let cs = &*(lp.0 as *const CREATESTRUCTW);
             SetWindowLongPtrW(h, GWLP_USERDATA, cs.lpCreateParams as isize);
         }
-        WM_MOUSEACTIVATE if !is(Kind::Focus) && !is(Kind::App) && !is(Kind::Frame) && !is(Kind::Ground) => {
+        WM_MOUSEACTIVATE if ![Kind::Focus, Kind::Frame, Kind::Fixed, Kind::Ground].into_iter().any(is) => {
             return LRESULT(MA_NOACTIVATE as isize)
         }
         WM_WINDOWPOSCHANGING if is(Kind::Ground) => {
@@ -508,13 +577,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = ValidateRect(Some(h), None);
             push(hid, Ev::Paint);
             return LRESULT(0);
-        }
-        WM_NCHITTEST if is(Kind::App) => {
-            let (sx, sy) = xy(lp);
-            let mut p = POINT { x: sx, y: sy };
-            let _ = ScreenToClient(h, &mut p);
-            let drag = DRAG.with(|d| d.borrow().get(&hid).is_some_and(|v| v.iter().any(|r| r.contains(p.x, p.y))));
-            return LRESULT(if drag { HTCAPTION } else { HTCLIENT } as isize);
         }
         WM_MOUSEMOVE => {
             if TRACKING.get() != hid {
@@ -541,26 +603,26 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
             SetCapture(h);
             let (x, y) = xy(lp);
-            push(hid, Ev::Down(button(msg), x, y));
+            press(hid, Ev::Down(button(msg), x, y));
             return LRESULT(0);
         }
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
             let _ = ReleaseCapture();
             let (x, y) = xy(lp);
-            push(hid, Ev::Up(button(msg), x, y));
+            press(hid, Ev::Up(button(msg), x, y));
             return LRESULT(0);
         }
         WM_XBUTTONUP => {
             let (x, y) = xy(lp);
-            push(hid, Ev::Up(if wp.0 >> 16 & 0xffff == 1 { Btn::Back } else { Btn::Ahead }, x, y));
+            press(hid, Ev::Up(if wp.0 >> 16 & 0xffff == 1 { Btn::Back } else { Btn::Ahead }, x, y));
             return LRESULT(1);
         }
         WM_LBUTTONDBLCLK => {
             // The second press of a double click still counts as a press.
             SetCapture(h);
             let (x, y) = xy(lp);
-            push(hid, Ev::Down(Btn::Left, x, y));
-            push(hid, Ev::Double(x, y));
+            press(hid, Ev::Down(Btn::Left, x, y));
+            press(hid, Ev::Double(x, y));
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
@@ -568,17 +630,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let mut p = POINT { x: sx, y: sy };
             let _ = ScreenToClient(h, &mut p);
             let d = ((wp.0 >> 16) & 0xffff) as i16 as f32 / 120.0;
-            push(hid, Ev::Wheel(d, p.x, p.y));
+            press(hid, Ev::Wheel(d, p.x, p.y));
             return LRESULT(0);
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
-            push(hid, Ev::Key { vk: wp.0 as u32, down: true });
+            press(hid, Ev::Key { vk: wp.0 as u32, down: true });
             if msg == WM_KEYDOWN {
                 return LRESULT(0);
             }
         }
         WM_KEYUP => {
-            push(hid, Ev::Key { vk: wp.0 as u32, down: false });
+            press(hid, Ev::Key { vk: wp.0 as u32, down: false });
             return LRESULT(0);
         }
         WM_CHAR => {
@@ -588,23 +650,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 0xD800..=0xDBFF => HIGH.set(u),
                 0xDC00..=0xDFFF => {
                     if let Some(Ok(c)) = char::decode_utf16([HIGH.replace(0), u]).next() {
-                        push(hid, Ev::Char(c));
+                        press(hid, Ev::Char(c));
                     }
                 }
                 _ => {
                     if let Some(c) = char::from_u32(u as u32).filter(|c| !c.is_control()) {
-                        push(hid, Ev::Char(c));
+                        press(hid, Ev::Char(c));
                     }
                 }
             }
             return LRESULT(0);
-        }
-        WM_MOVE if is(Kind::App) => {
-            let r = window_rect(h);
-            // Minimising reports a position far off screen.
-            if !IsIconic(h).as_bool() {
-                push(hid, Ev::Moved(r.l, r.t));
-            }
         }
         WM_ACTIVATE => push(hid, Ev::Active(wp.0 & 0xffff != 0)),
         WM_DPICHANGED => {

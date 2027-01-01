@@ -840,7 +840,7 @@ impl Layer {
             Ev::Wheel(d, ..) if key_down(VK_CONTROL) => {
                 if let Some(w) = &self.want {
                     let to = (w.icon + d.signum() * 8.0).clamp(40.0, 112.0) as usize;
-                    self.ask(Cmd::Edit(|s, v| s.desktop.size = v as f32, to));
+                    self.ask(Cmd::DesktopSize(to));
                 }
             }
             Ev::Char(c) => self.char(c),
@@ -1097,7 +1097,7 @@ impl Layer {
                 f("Paste", FileCmd::Paste).key("Ctrl+V"),
                 f("Open in Terminal", FileCmd::Terminal),
                 Item::separator(),
-                Item::new("Change Wallpaper…", Cmd::Settings("Wallpaper")),
+                Item::new("Change Wallpaper…", Cmd::Settings("wallpaper")),
                 Item::new("Display Settings…", Cmd::Open("ms-settings:display".into())),
                 Item::separator(),
                 f("Clean Up", FileCmd::Tidy),

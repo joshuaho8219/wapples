@@ -100,9 +100,9 @@ Key 0x1B; Start-Sleep -Milliseconds 200; Key 0x1B; Start-Sleep -Milliseconds 500
 & $Exe --overview | Out-Null; Start-Sleep 1.6; Shot "10-overview"; Key 0x1B; Start-Sleep -Milliseconds 700
 [U]::MoveWindow($nh, 60, 560, 440, 300, $true) | Out-Null; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1; $d = Dot $nh 0
 & $Exe --search | Out-Null; Start-Sleep 1; $c0 = Pixel $d[0] $d[1]; Key 0x1B; Start-Sleep -Milliseconds 500
-& $Exe --settings | Out-Null; Start-Sleep 1.5; $c1 = Pixel $d[0] $d[1]; Shot "11-settings"; "Notepad's red button with Search open: $c0, with Settings open: $c1"
+& $Exe --settings | Out-Null; Start-Sleep 3; $c1 = Pixel $d[0] $d[1]; Shot "11-settings"; "Notepad's red button with Search open: $c0, with Settings open: $c1"
 $a, $b = foreach ($c in $c0, $c1) { $v = $c.Split(","); [int]$v[0] - [int]$v[2] }; Check "one window looks active at a time" ($a -gt 80 -and [math]::Abs($b) -lt 30)
-Key 0x1B; Start-Sleep -Milliseconds 500; [U]::MoveWindow($nh, 680, 300, 900, 560, $true) | Out-Null; Start-Sleep -Milliseconds 500
+Close-Settings; [U]::MoveWindow($nh, 680, 300, 900, 560, $true) | Out-Null; Start-Sleep -Milliseconds 500
 
 # Hover a running app for live previews
 Move-To $cx ($H - 40); Start-Sleep -Milliseconds 200

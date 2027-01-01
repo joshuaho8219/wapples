@@ -5,6 +5,7 @@ use crate::ctx::*;
 use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
+use crate::logic::panes;
 use crate::logic::{calc, fuzzy};
 use crate::sys::services::FileHit;
 use crate::sys::work::Job;
@@ -193,7 +194,8 @@ impl Search {
                     score: 2000,
                 });
             }
-            for (i, a) in cx.apps.installed.iter().enumerate() {
+            for i in cx.apps.listed() {
+                let a = &cx.apps.installed[i];
                 let s = fuzzy::score(&q, &a.name).max(fuzzy::score(&q, &a.also).filter(|_| !a.also.is_empty()));
                 if let Some(s) = s {
                     let key = cx.apps.keys[i].clone();
@@ -220,7 +222,20 @@ impl Search {
                     });
                 }
             }
-            for (name, words, uri) in PAGES {
+            // Pages that System Settings has are found there, by what is on them.
+            let ours = crate::apps::stands_in(&cx.cfg, "settings");
+            if ours {
+                for (i, (p, name)) in panes::search(&q).into_iter().take(4).enumerate() {
+                    v.push(Hit {
+                        title: name.into(),
+                        detail: format!("System Settings  ·  {}", p.name),
+                        look: Look::Symbol(p.sym, hex(p.color)),
+                        act: Act::Do(Cmd::Settings(p.id)),
+                        score: fuzzy::score(&q, name).unwrap_or(420) - 20 - i as i32,
+                    });
+                }
+            }
+            for (name, words, uri) in PAGES.iter().filter(|p| !ours || panes::by_link(p.2).is_none()) {
                 let s = fuzzy::score(&q, name)
                     .or_else(|| words.split(' ').filter_map(|w| fuzzy::score(&q, w).filter(|s| *s > 700)).max().map(|s| s - 330));
                 if let Some(s) = s.filter(|s| *s > 330) {
@@ -233,7 +248,7 @@ impl Search {
                     });
                 }
             }
-            for (name, sym, cmd) in actions() {
+            for (name, sym, cmd) in actions(&cx.cfg) {
                 if let Some(s) = fuzzy::score(&q, name).filter(|s| *s > 450) {
                     v.push(Hit {
                         title: name.into(),
@@ -363,7 +378,7 @@ impl Search {
                     self.run(cx, i, false);
                 } else if let Some(i) = (0..SIDE.len()).find(|i| self.side.target > 0.5 && self.side_rect(*i).contains(x, y)) {
                     self.closing = true;
-                    cx.cmd([Cmd::Library, Cmd::Overview, Cmd::Settings("Glass")][i].clone());
+                    cx.cmd([Cmd::Library, Cmd::Overview, Cmd::Settings("general")][i].clone());
                 } else if !rect(EDGE, EDGE, W, self.height.value).contains(x, y) {
                     self.closing = true;
                 }
@@ -492,8 +507,8 @@ fn key_down_ctrl() -> bool {
     crate::sys::win::key_down(VK_CONTROL)
 }
 
-fn actions() -> Vec<(&'static str, Sym, Cmd)> {
-    vec![
+fn actions(cfg: &crate::settings::Settings) -> Vec<(&'static str, Sym, Cmd)> {
+    let mut v = vec![
         ("Lock Screen", Sym::Lock, Cmd::Lock),
         ("Sleep", Sym::Moon, Cmd::Sleep),
         ("Restart Computer", Sym::Restart, Cmd::Restart),
@@ -506,7 +521,15 @@ fn actions() -> Vec<(&'static str, Sym, Cmd)> {
         ("Empty Trash", Sym::Trash, Cmd::EmptyTrash),
         ("Capture Screen", Sym::Capture, Cmd::Keys(vec![VK_LWIN, VK_LSHIFT, VK_S])),
         ("Clipboard History", Sym::File, Cmd::Keys(vec![VK_LWIN, VK_V])),
-        ("Wapples Settings", Sym::Droplet, Cmd::Settings("Glass")),
+        ("Wapples Settings", Sym::Droplet, Cmd::Settings("wapples")),
         ("Quit Wapples", Sym::Close, Cmd::Quit),
-    ]
+    ];
+    // Ours is among the apps, and found by the same words.
+    if crate::apps::stands_in(cfg, "activity") {
+        v.retain(|a| a.0 != "Task Manager");
+    }
+    if crate::apps::stands_in(cfg, "screenshot") {
+        v.retain(|a| a.0 != "Capture Screen");
+    }
+    v
 }

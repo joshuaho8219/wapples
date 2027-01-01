@@ -37,6 +37,8 @@ pub use work::{Ask, Tell, Workers};
 /// What another process can ask for.
 const OPEN: u32 = 1;
 const SELECT: u32 = 2;
+/// Settings that everything shares have changed.
+pub const RELOAD: u32 = 9;
 const RUN: u32 = 3;
 
 /// Something to do in a Finder window, from a menu or a key.
@@ -189,7 +191,7 @@ pub fn open(path: &str) {
         } else if path.starts_with("::") {
             // Other parts of the shell go by a number, which has to be marked as such.
             shell::open(&format!("shell:{path}"), None, None);
-        } else {
+        } else if !crate::apps::open(&path) {
             shell::open(&path, None, None);
         }
         CoUninitialize();
@@ -451,19 +453,14 @@ impl Host {
         }
         match ev {
             Ev::Wake => self.replies(),
+            Ev::Request(RELOAD, _) => self.reload(),
             Ev::Request(what, path) => self.request(what, &path),
             Ev::DisplayChange => {
                 self.cx.monitors = monitors();
                 self.cx.after(Tick::Backdrop, 0.5);
             }
             Ev::SettingChange(_) => {
-                // Settings shared with the rest of Wapples may have changed along with Windows' own.
-                self.cx.cfg = Settings::load(&settings_path());
-                self.cx.gpu.set_font(self.cx.cfg.font);
-                self.wins.iter_mut().for_each(|w| w.see_cap(&self.cx));
-                if self.cx.read_theme() {
-                    self.wins.iter_mut().for_each(|w| w.dirty = true);
-                }
+                self.reload();
                 self.cx.after(Tick::Backdrop, 0.6);
             }
             Ev::OutsideClick(..) => {
@@ -482,6 +479,16 @@ impl Host {
                 self.until = 0.0;
             }
             _ => {}
+        }
+    }
+
+    /// Settings shared with the rest of Wapples, or Windows' own, have changed.
+    fn reload(&mut self) {
+        self.cx.cfg = Settings::load(&settings_path());
+        self.cx.gpu.set_font(self.cx.cfg.font);
+        self.wins.iter_mut().for_each(|w| w.see_cap(&self.cx));
+        if self.cx.read_theme() {
+            self.wins.iter_mut().for_each(|w| w.dirty = true);
         }
     }
 
@@ -660,7 +667,7 @@ impl Host {
             Cmd::Menu(rq) => self.menu.open(cx, rq),
             Cmd::CloseMenu => self.menu.close(cx),
             Cmd::Open(p) => {
-                shell::open(&p, None, None);
+                open(&p);
                 (self.peek, self.peeking) = (None, None);
             }
             Cmd::OpenWith(k, _) => {

@@ -226,6 +226,7 @@ function Chord([int[]]$vks) {
   [array]::Reverse($vks); foreach ($k in $vks) { [U]::keybd_event($k, 0, 2 + (& $ext $k), [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
 }
 function Close-It($h) { $r = [IntPtr]::Zero; [U]::SendMessageTimeout($h, 0x10, [IntPtr]::Zero, $null, 2, 2000, [ref]$r) | Out-Null; Start-Sleep 1 }
+function Close-Settings { $h = [U]::Find("WapplesApp.settings"); if ($h -ne [IntPtr]::Zero) { Close-It $h } else { Write-Host "System Settings is not open" } }
 function Write-Keys($s) { [System.Windows.Forms.SendKeys]::SendWait($s) }
 function Double($x, $y) { Click $x $y; Start-Sleep -Milliseconds 60; Click $x $y }
 # Middle of a file's picture, as last written to the log by the desktop or the Finder

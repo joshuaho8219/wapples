@@ -8,6 +8,7 @@ use super::win::*;
 use super::work::{Job, Workers};
 use crate::gfx::{image, Gpu};
 use crate::logic::icons;
+use crate::logic::ours::{self, Ours};
 use crate::logic::pixels::Pixels;
 use crate::settings::{IconStyle, Pin};
 use std::collections::{HashMap, HashSet};
@@ -46,6 +47,8 @@ pub struct Apps {
     by_exe: HashMap<String, usize>,
     by_id: HashMap<String, usize>,
     pub indexed: bool,
+    /// Which of our own apps stand in for those of Windows', by name.
+    stand_ins: HashSet<&'static str>,
 }
 
 pub fn exe_key(path: &str) -> String {
@@ -63,7 +66,34 @@ fn is_own_identity(aumid: &str) -> bool {
 }
 
 impl Apps {
-    pub fn set_installed(&mut self, v: Vec<InstalledApp>) {
+    /// Choose which of our own apps stand in for those of Windows'. Returns whether that is a change.
+    pub fn stand_in(&mut self, on: impl Fn(&str) -> bool) -> bool {
+        let v: HashSet<&'static str> = ours::ALL.iter().map(|o| o.id).filter(|id| on(id)).collect();
+        v != std::mem::replace(&mut self.stand_ins, v.clone())
+    }
+
+    /// Our own app in place of the one of Windows' with this key, if there is one and it is in use.
+    fn instead(&self, key: &str) -> Option<&'static Ours> {
+        ours::instead_of(key).filter(|o| self.stand_ins.contains(o.id))
+    }
+
+    /// Everything to choose from, by its place in `installed`: ours, and all that they do not replace.
+    pub fn listed(&self) -> Vec<usize> {
+        let keep = |k: &String| ours::by_key(k).map_or(self.instead(k).is_none(), |o| self.stand_ins.contains(o.id));
+        (0..self.keys.len()).filter(|i| keep(&self.keys[*i])).collect()
+    }
+
+    /// The app of Windows' that one of ours replaces, as long as it is there.
+    pub fn original(&mut self, key: &str) -> Option<String> {
+        let o = ours::by_key(key)?;
+        let i = self.keys.iter().position(|k| ours::instead_of(k) == Some(o))?;
+        Some(self.register_installed(i))
+    }
+
+    pub fn set_installed(&mut self, mut v: Vec<InstalledApp>) {
+        // Ours are in the same list, and found by what Windows calls theirs as well.
+        v.extend(ours::ALL.iter().map(|o| InstalledApp { name: o.name.into(), id: o.key(), also: o.of.into(), ..Default::default() }));
+        v.sort_by_key(|a| a.name.to_lowercase());
         // Several entries can share one program, such as the many command prompts that are all
         // cmd.exe. The entry named after the program itself stands for it; the rest keep their own ID.
         self.by_exe.clear();
@@ -80,7 +110,9 @@ impl Apps {
             .iter()
             .enumerate()
             .map(|(i, a)| {
-                if a.exe.is_empty() || is_own_identity(&a.id) || self.by_exe.get(&a.exe.to_lowercase()) != Some(&i) {
+                if ours::by_key(&a.id).is_some() {
+                    a.id.clone()
+                } else if a.exe.is_empty() || is_own_identity(&a.id) || self.by_exe.get(&a.exe.to_lowercase()) != Some(&i) {
                     id_key(&a.id)
                 } else {
                     exe_key(&a.exe)
@@ -139,9 +171,19 @@ impl Apps {
     }
 
     pub fn register_installed(&mut self, i: usize) -> String {
+        if let Some(o) = ours::by_key(&self.keys[i]) {
+            return self.register_ours(o);
+        }
         let (key, a) = (self.keys[i].clone(), self.installed[i].clone());
         self.register(&key, App { name: a.name, path: a.exe, aumid: a.id, ..Default::default() });
         key
+    }
+
+    /// One of our own apps, which runs from the same file as everything else.
+    pub fn register_ours(&mut self, o: &Ours) -> String {
+        let path = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        self.register(&o.key(), App { name: o.name.into(), path, args: format!("--app {}", o.id), ..Default::default() });
+        o.key()
     }
 
     /// The key of an installed app, from the name it has under `shell:AppsFolder`.
@@ -155,7 +197,14 @@ impl Apps {
         if !p.aumid.is_empty() {
             self.alias.insert(p.aumid.to_lowercase(), key.clone());
         }
+        if let Some(o) = p.args.strip_prefix("--app ").and_then(ours::by_id).filter(|_| p.path.to_lowercase().ends_with(r"\wapples.exe")) {
+            return self.register_ours(o);
+        }
         self.register(&key, App { name: p.name.clone(), path: p.path.clone(), args: p.args.clone(), aumid: p.aumid.clone(), window: 0 });
+        // What is in the dock since before then goes along.
+        if let Some(o) = self.instead(&key) {
+            return self.register_ours(o);
+        }
         key
     }
 
@@ -186,6 +235,11 @@ impl Apps {
             let key = exe_key(&path);
             self.register(&key, App { name: "Finder".into(), path, window: id(h), ..Default::default() });
             return key;
+        }
+        if let Some(o) = our_app(h) {
+            self.register_ours(o);
+            self.register(&o.key(), App { window: id(h), ..Default::default() });
+            return o.key();
         }
         let explicit = super::shell::window_aumid(h);
         // A pinned shortcut may start this app through a launcher; its identity ties the two together.

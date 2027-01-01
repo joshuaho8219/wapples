@@ -26,7 +26,6 @@ use crate::ui::library::Library;
 use crate::ui::menu::Menu;
 use crate::ui::overview::Overview;
 use crate::ui::peek::Peek;
-use crate::ui::prefs::Prefs;
 use crate::ui::previews::Previews;
 use crate::ui::search::Search;
 use crate::ui::window::{Kind, Window};
@@ -47,6 +46,17 @@ pub mod ipc {
     pub const CONTROL: u32 = 6;
     /// Sent with the name of an app to keep in the dock.
     pub const PIN: u32 = 7;
+    /// Changes to settings, as `Settings::patch` writes them.
+    pub const PATCH: u32 = 8;
+    /// A built-in wallpaper by its name, "file:" and a path, or nothing for what there was before.
+    pub const WALLPAPER: u32 = 9;
+    pub const RESET: u32 = 10;
+    /// An alarm or a timer was set or changed.
+    pub const ALARMS: u32 = 11;
+    /// A picture of the screen is about to be taken, with everything of ours on it.
+    pub const CAPTURE: u32 = 12;
+    /// One of the shortcuts of Windows' own that lead to an app of ours, and which one.
+    pub const PRESSED: u32 = 100;
 }
 
 const KEY_BASE: i32 = 100;
@@ -66,7 +76,6 @@ pub struct App {
     peek: Option<Peek>,
     /// File being loaded for Peek, and the request number expected back.
     peeking: Option<(String, u32)>,
-    prefs: Option<Prefs>,
     frames: Option<Frames>,
     /// Mac-style icons on the desktop.
     desktop: Option<Desktop>,
@@ -99,6 +108,9 @@ pub struct App {
     /// When a built-in wallpaper was last asked for. It takes a moment to appear.
     wall_set: f64,
     settings_file: std::path::PathBuf,
+    /// Shortcuts of Windows' own that are watched for, and which.
+    hotkeys: Option<hotkeys::Keys>,
+    wanted: u32,
 }
 
 impl App {
@@ -129,7 +141,6 @@ impl App {
             previews: None,
             peek: None,
             peeking: None,
-            prefs: None,
             frames: None,
             desktop: None,
             edges_known: false,
@@ -151,7 +162,10 @@ impl App {
             closed_by_click: -1.0,
             wall_set: -10.0,
             settings_file: settings_path(),
+            hotkeys: None,
+            wanted: 0,
         };
+        app.choose_apps();
         app.cx.read_theme();
         app.take_over();
         app.claim_win_e();
@@ -169,6 +183,7 @@ impl App {
         app.sync_frames();
         app.cx.after(Tick::IndexApps, 1.5);
         app.cx.after(Tick::Trim, 6.0);
+        app.cx.after(Tick::Alarm, 2.0);
         if !app.cx.cfg.wallpaper.theme.is_empty() {
             let t = app.cx.cfg.wallpaper.theme.clone();
             app.use_wallpaper(&t);
@@ -176,7 +191,7 @@ impl App {
         if !app.cx.cfg.welcomed {
             app.cx.cfg.welcomed = true;
             app.cx.save_soon();
-            app.cx.cmd(Cmd::Settings("Welcome"));
+            app.cx.cmd(Cmd::Settings("welcome"));
         }
         Ok(app)
     }
@@ -271,6 +286,7 @@ impl App {
 
     fn shutdown(&mut self) {
         core::close_finder();
+        core::close_apps();
         win_e::release();
         if let Some(mut d) = self.desktop.take() {
             self.leaving = d.stop();
@@ -279,7 +295,6 @@ impl App {
         self.search = None;
         self.library = None;
         self.overview = None;
-        self.prefs = None;
         self.corners.clear();
         self.unregister_keys();
         self.stop_live();
@@ -303,6 +318,40 @@ impl App {
         self.cx.timers.cancel(Tick::SaveSettings);
         if let Err(e) = self.cx.cfg.save(&self.settings_file) {
             crate::log!("saving settings: {e}");
+        }
+        if !self.quit {
+            crate::apps::reload();
+        }
+    }
+
+    /// Have our own apps stand in for Windows', as far as that is wanted.
+    fn choose_apps(&mut self) {
+        let cfg = &self.cx.cfg;
+        if self.cx.apps.stand_in(|id| crate::apps::stands_in(cfg, id)) && self.edges_known {
+            self.dock.setup(&mut self.cx);
+        }
+        let cfg = &self.cx.cfg;
+        let all = [("settings", hotkeys::SETTINGS), ("activity", hotkeys::ACTIVITY), ("screenshot", hotkeys::PICTURE)];
+        let wanted = all.iter().filter(|k| cfg.keys && crate::apps::stands_in(cfg, k.0)).map(|k| k.1).sum();
+        if wanted != self.wanted {
+            (self.wanted, self.hotkeys) = (wanted, None);
+            self.hotkeys = hotkeys::Keys::start(id(self.cx.core), wanted);
+        }
+    }
+
+    /// Let the Clock ring if something is due, and find out when to do so next.
+    fn plan_alarm(&mut self) {
+        use crate::apps::clock;
+        let now = clock::moment();
+        match clock::load().next(now) {
+            Some((t, _)) if t <= now.utc => {
+                crate::apps::show("clock", "ring");
+                // It tells us what comes next once it has dealt with this.
+                self.cx.after(Tick::Alarm, 20.0);
+            }
+            // Looked at now and then in between, because the clock may have been set.
+            Some((t, _)) => self.cx.after(Tick::Alarm, ((t - now.utc) as f64 / 1000.0 + 0.05).min(600.0)),
+            None => self.cx.timers.cancel(Tick::Alarm),
         }
     }
 
@@ -353,8 +402,8 @@ impl App {
             return;
         }
         let f = self.frames.get_or_insert_with(|| Frames::start(cx.gpu.caption(), cx.work.tx.clone(), id(cx.core)));
-        // The Finder says where it is right below.
-        let title = |w: &desk::Win| if is_finder(hw(w.hwnd)) { String::new() } else { w.title.clone() };
+        // Our own windows say what they are about right below.
+        let title = |w: &desk::Win| if is_ours(hw(w.hwnd)) { String::new() } else { w.title.clone() };
         f.want(Wanted {
             on: true,
             wins: cx.desk.wins.iter().filter(|w| w.key != apps::SETTINGS).map(|w| (w.hwnd, title(w))).collect(),
@@ -551,9 +600,6 @@ impl App {
             *w = Default::default();
             self.applied.wallpaper = Default::default();
             self.cx.save_soon();
-            if let Some(p) = &mut self.prefs {
-                p.refresh(&self.cx);
-            }
         }
     }
 
@@ -621,6 +667,9 @@ impl App {
             self.sync_frames();
             self.cx.after(Tick::Edges, 1.0);
         }
+        if new.originals != old.originals || new.keys != old.keys {
+            self.choose_apps();
+        }
         if (&new.desktop, &new.dock, &new.bar, &new.windows, &new.accent) != (&old.desktop, &old.dock, &old.bar, &old.windows, &old.accent)
         {
             // Once the edges of the screen have settled.
@@ -628,9 +677,6 @@ impl App {
         }
         self.check_space();
         self.applied = self.cx.cfg.clone();
-        if let Some(p) = &mut self.prefs {
-            p.refresh(&self.cx);
-        }
     }
 
     /// Any click on the dock or bar dismisses what is open, as it would anywhere else.
@@ -743,9 +789,6 @@ impl App {
         for b in &mut self.bars {
             b.theme_changed();
         }
-        if let Some(p) = &mut self.prefs {
-            p.theme_changed();
-        }
         self.sync_frames();
         if let Some(f) = &self.frames {
             f.font(self.cx.gpu.caption());
@@ -795,9 +838,6 @@ impl App {
                 cx.after(Tick::Trim, 1.0);
             }
         }
-        if let Some(p) = &mut self.prefs {
-            p.frame(cx);
-        }
         if let Some(c) = &mut self.library {
             busy |= c.frame(cx, dt);
             if c.closing {
@@ -817,7 +857,7 @@ impl App {
     }
 
     fn idle(&self) -> bool {
-        self.search.is_none() && self.library.is_none() && self.overview.is_none() && self.prefs.is_none() && !self.menu.is_open()
+        self.search.is_none() && self.library.is_none() && self.overview.is_none() && !self.menu.is_open()
     }
 
     pub fn run(mut self) {

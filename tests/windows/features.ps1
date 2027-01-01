@@ -230,7 +230,7 @@ Click (Slot "Notepad") ($H - 60); Start-Sleep 1; Check "150%: dock clicks land" 
 & $Exe --control | Out-Null; Start-Sleep 1.6; Shot "41-scaled-control"; Key 0x1B; Start-Sleep 0.6
 & $Exe --search | Out-Null; Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait("not"); Start-Sleep 1.2; Shot "42-scaled-search"; Key 0x1B; Start-Sleep 0.2; Key 0x1B; Start-Sleep 0.5
 & $Exe --library | Out-Null; Start-Sleep 3; Shot "43-scaled-library"; Key 0x1B; Start-Sleep 0.6
-& $Exe --settings | Out-Null; Start-Sleep 1.5; Shot "44-scaled-settings"; Key 0x1B; Start-Sleep 0.6
+& $Exe --settings | Out-Null; Start-Sleep 3; Shot "44-scaled-settings"; Close-Settings
 [U]::SpiSet(0x9F, 0, [IntPtr]::Zero, 1) | Out-Null; Start-Sleep 5; "back at 100%: work area $([U]::Work())"
 Check "back at 100%: edges follow" ([U]::Work() -eq "0,58,$W,$($H - 81)")
 
@@ -281,7 +281,7 @@ $fw = [U]::Find("WapplesFinder"); if ($fw -ne [IntPtr]::Zero) { Start-Sleep 1; S
 # ---- Explorer crashes. For a while there is no shell at all, and then a new one
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 $other = New-Object System.Windows.Forms.Form; "a request for an edge meanwhile: $([U]::LeftBar($other.Handle, 120, $H))"; $other.Dispose()
-& $Exe --settings | Out-Null; Start-Sleep 2; Shot "46-no-shell"; Key 0x1B; Start-Sleep 0.5
+& $Exe --settings | Out-Null; Start-Sleep 3; Shot "46-no-shell"; Close-Settings
 $p.Refresh(); Check "Explorer gone: still running" (-not $p.HasExited)
 Start-Shell; Start-Sleep 2
 "with a new shell: taskbar $([U]::Taskbar()), work area $([U]::Work())"; Shot "47-new-shell"

@@ -101,9 +101,9 @@ impl Library {
         let q = self.field.text.trim().to_string();
         let hits: Vec<(i32, usize)> = cx
             .apps
-            .installed
-            .iter()
-            .enumerate()
+            .listed()
+            .into_iter()
+            .map(|i| (i, &cx.apps.installed[i]))
             .filter_map(|(i, a)| fuzzy::score(&q, &a.name).max(fuzzy::score(&q, &a.also).filter(|_| !a.also.is_empty())).map(|s| (s, i)))
             .collect();
         let mut v: Vec<(i32, String, String)> =

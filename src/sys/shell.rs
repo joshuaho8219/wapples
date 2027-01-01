@@ -29,7 +29,7 @@ pub struct InstalledApp {
     pub also: String,
 }
 
-pub(super) unsafe fn take(p: PWSTR) -> String {
+pub(crate) unsafe fn take(p: PWSTR) -> String {
     let s = p.to_string().unwrap_or_default();
     CoTaskMemFree(Some(p.0 as _));
     s
@@ -240,6 +240,22 @@ pub fn read_shortcut(path: &str) -> Option<Shortcut> {
     }
 }
 
+/// Put a shortcut to something in a folder.
+pub fn make_shortcut(target: &str, dir: &str) -> bool {
+    let name = Path::new(target).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let run = || -> Result<()> {
+        unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            l.SetPath(&HSTRING::from(target))?;
+            if let Some(d) = Path::new(target).parent() {
+                l.SetWorkingDirectory(&HSTRING::from(d))?;
+            }
+            l.cast::<IPersistFile>()?.Save(&HSTRING::from(Path::new(dir).join(format!("{name}.lnk")).as_path()), true)
+        }
+    };
+    run().is_ok()
+}
+
 /// The user's existing taskbar pins, as the starting point for the dock.
 pub fn taskbar_pins() -> Vec<Pin> {
     let Some(dir) = std::env::var_os("APPDATA") else { return vec![] };
@@ -269,6 +285,71 @@ pub fn window_aumid(h: HWND) -> Option<String> {
         let st: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
         prop_string(&st, &PKEY_AppUserModel_ID)
     }
+}
+
+/// Some of the words that a file carries, by what Windows calls them.
+pub fn texts<const N: usize>(path: &str, keys: [&str; N]) -> [Option<String>; N] {
+    let st = unsafe { SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(&HSTRING::from(path), None, GPS_BESTEFFORT) }.ok();
+    keys.map(|k| unsafe {
+        let mut key = PROPERTYKEY::default();
+        PSGetPropertyKeyFromName(&HSTRING::from(k), &mut key).ok()?;
+        PSFormatForDisplayAlloc(&key, &st.as_ref()?.GetValue(&key).ok()?, PDFF_DEFAULT).ok().map(|p| take(p))
+    })
+}
+
+/// What a file says about itself, in the words that Windows uses for it.
+pub fn facts(path: &str) -> Vec<(String, String)> {
+    const KEYS: [&str; 18] = [
+        "System.ItemTypeText",
+        "System.Size",
+        "System.Image.Dimensions",
+        "System.Video.FrameWidth",
+        "System.Video.FrameHeight",
+        "System.Media.Duration",
+        "System.Document.PageCount",
+        "System.Title",
+        "System.Author",
+        "System.Photo.DateTaken",
+        "System.Photo.CameraManufacturer",
+        "System.Photo.CameraModel",
+        "System.Photo.LensModel",
+        "System.Photo.FocalLength",
+        "System.Photo.FNumber",
+        "System.Photo.ExposureTime",
+        "System.Photo.ISOSpeed",
+        "System.DateModified",
+    ];
+    let mut out = vec![];
+    unsafe {
+        let Ok(st) = SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(&HSTRING::from(path), None, GPS_BESTEFFORT) else {
+            return out;
+        };
+        for k in KEYS {
+            let mut key = PROPERTYKEY::default();
+            if PSGetPropertyKeyFromName(&HSTRING::from(k), &mut key).is_err() {
+                continue;
+            }
+            let Ok(v) = st.GetValue(&key) else { continue };
+            let Ok(s) = PSFormatForDisplayAlloc(&key, &v, PDFF_DEFAULT).map(|p| take(p)) else { continue };
+            // Dates are wrapped in signs for which way they are to be read.
+            let s: String = s.chars().filter(|c| !matches!(c, '\u{200e}' | '\u{200f}')).collect();
+            if s.trim().is_empty() {
+                continue;
+            }
+            let mut d = std::ptr::null_mut();
+            let _ = PSGetPropertyDescription(&key, &IPropertyDescription::IID, &mut d);
+            let d = (!d.is_null()).then(|| IPropertyDescription::from_raw(d));
+            let name = d.and_then(|d| d.GetDisplayName().ok()).map(|p| take(p));
+            out.push((name.unwrap_or_else(|| k.rsplit('.').next().unwrap_or(k).into()), s));
+        }
+    }
+    out
+}
+
+/// Put a file among the recent ones.
+pub fn note_recent(path: &str) {
+    let w = HSTRING::from(path);
+    unsafe { SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(w.as_ptr() as *const _)) };
 }
 
 /// Open anything the shell understands: programs, documents, folders, URLs, `shell:` names.

@@ -15,6 +15,8 @@ pub struct Field {
     caret: usize,
     anchor: usize,
     pub blink_from: f64,
+    /// Show dots instead, as for a password.
+    pub secret: bool,
 }
 
 impl Field {
@@ -37,6 +39,40 @@ impl Field {
 
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
+    }
+
+    /// The first `n` bytes of the text, the way they are shown.
+    fn seen(&self, n: usize) -> std::borrow::Cow<'_, str> {
+        if self.secret {
+            "•".repeat(self.text[..n].chars().count()).into()
+        } else {
+            self.text[..n].into()
+        }
+    }
+
+    /// Where the caret is, from the left end of a field `w` wide.
+    pub fn caret_x(&self, c: &Canvas, w: f32, st: Style) -> f32 {
+        c.measure(&self.seen(self.caret), st, 20000.0).0.min((w - 4.0).max(0.0))
+    }
+
+    /// Put the caret at `x` from the left end of a field `w` wide, or pick up to there.
+    pub fn point(&mut self, c: &Canvas, w: f32, st: Style, x: f32, extend: bool) {
+        let at = |i: usize| c.measure(&self.seen(i), st, 20000.0).0;
+        let shift = (at(self.caret) - w + 4.0).max(0.0);
+        let ends = self.text.char_indices().map(|q| q.0).chain([self.text.len()]);
+        let best = ends.map(|i| ((at(i) - shift - x).abs(), i)).min_by(|a, b| a.0.total_cmp(&b.0));
+        self.caret = best.map_or(0, |b| b.1);
+        if !extend {
+            self.anchor = self.caret;
+        }
+    }
+
+    /// Pick the word the caret is in.
+    pub fn word(&mut self) {
+        let part = |c: char| c.is_alphanumeric() || c == '_';
+        let before = self.text[..self.caret].char_indices().rev().take_while(|q| part(q.1)).last().map_or(self.caret, |q| q.0);
+        let after = self.text[self.caret..].char_indices().find(|q| !part(q.1)).map_or(self.text.len(), |q| self.caret + q.0);
+        (self.anchor, self.caret) = (before, after);
     }
 
     fn sel(&self) -> (usize, usize) {
@@ -147,7 +183,7 @@ impl Field {
         if self.text.is_empty() {
             c.text(hint, r, st, ink.alpha(0.42));
         }
-        let at = |i: usize| c.measure(&self.text[..i], st, 20000.0).0;
+        let at = |i: usize| c.measure(&self.seen(i), st, 20000.0).0;
         let caret_x = at(self.caret);
         let shift = (caret_x - r.w + 4.0).max(0.0);
         let (a, b) = self.sel();
@@ -155,7 +191,7 @@ impl Field {
             let (xa, xb) = (at(a), at(b));
             c.fill_round(rect(r.x + xa - shift, r.cy() - st.size * 0.72, xb - xa, st.size * 1.44), 4.0, cx.accent.alpha(0.35));
         }
-        c.text(&self.text, rect(r.x - shift, r.y, 20000.0, r.h), st, ink);
+        c.text(&self.seen(self.text.len()), rect(r.x - shift, r.y, 20000.0, r.h), st, ink);
         if ((cx.now - self.blink_from) * 1.9) as i64 % 2 == 0 {
             c.fill_round(rect(r.x + caret_x - shift, r.cy() - st.size * 0.62, 2.0, st.size * 1.24), 1.0, cx.accent);
         }
@@ -187,7 +223,7 @@ pub fn copy(owner: HWND, s: &str) {
     }
 }
 
-fn paste(owner: HWND) -> Option<String> {
+pub fn paste(owner: HWND) -> Option<String> {
     unsafe {
         OpenClipboard(Some(owner)).ok()?;
         let r = (|| {

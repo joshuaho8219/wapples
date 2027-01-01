@@ -203,7 +203,7 @@ fn takes_orders(h: HWND) -> bool {
 
 /// Work out what to do about a window's title bar. `None` is for windows best left alone.
 fn examine(h: HWND, form: &Form, k: f32) -> Result<Option<Kind>, Busy> {
-    if is_finder(h) {
+    if is_ours(h) {
         // It has buttons of its own, but maximised it fills the same space as everyone else.
         return Ok((form.zoomed && !form.cramped).then_some(Kind::Above(None)));
     }
@@ -1017,7 +1017,7 @@ impl Deck {
         }
         let (form, k) = (Form::of(w), on_monitor(w).map_or(1.0, |m| m.scale));
         let tried = self.tries.get(&h).copied().unwrap_or(0);
-        let known = is_finder(w);
+        let known = is_ours(w);
         let kind = match examine(w, &form, k) {
             // A window still being set up looks just like one without buttons. Give it time. One that does
             // not even answer may need a good deal more, on a slow computer.

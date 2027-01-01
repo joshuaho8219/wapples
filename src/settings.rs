@@ -2,6 +2,7 @@
 //! Unknown or missing fields fall back to defaults, so old and hand-edited files keep working.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -342,6 +343,10 @@ pub struct Settings {
     pub bar: Bar,
     pub windows: Windows,
     pub desktop: Desktop,
+    /// Apps of Windows' own that stay in use, by the names of ours that would replace them.
+    pub originals: Vec<String>,
+    /// Win+I, Ctrl+Shift+Esc and Win+Shift+S lead to ours too.
+    pub keys: bool,
     /// Open folders in the Finder rather than in File Explorer.
     pub finder: bool,
     pub search_files: bool,
@@ -368,6 +373,8 @@ impl Default for Settings {
             bar: Bar::default(),
             windows: Windows::default(),
             desktop: Desktop::default(),
+            originals: vec![],
+            keys: true,
             finder: true,
             search_files: true,
             web_engine: WebEngine::default(),
@@ -410,6 +417,27 @@ impl Settings {
         }
     }
 
+    /// What to change in `self` to get `to`, and nothing else, so that two processes can both change
+    /// settings without undoing what the other did.
+    pub fn patch(&self, to: &Settings) -> Option<String> {
+        let v = |s: &Settings| serde_json::to_value(s).unwrap_or_default();
+        difference(&v(self), &v(to)).map(|d| d.to_string())
+    }
+
+    /// Follow such a change.
+    pub fn follow(&mut self, patch: &str) -> bool {
+        let (Ok(mut v), Ok(p)) = (serde_json::to_value(&*self), serde_json::from_str(patch)) else { return false };
+        merge(&mut v, p);
+        match serde_json::from_value::<Settings>(v) {
+            Ok(mut s) => {
+                s.sanitize();
+                *self = s;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Write to a temporary file and swap it in, so a power cut never leaves half a file.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(d) = path.parent() {
@@ -418,6 +446,45 @@ impl Settings {
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
         std::fs::rename(&tmp, path)
+    }
+}
+
+/// The fields that differ, where nothing at all stands for one that is to go.
+fn difference(a: &Value, b: &Value) -> Option<Value> {
+    match (a, b) {
+        _ if a == b => None,
+        (Value::Object(x), Value::Object(y)) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in y {
+                if let Some(d) = x.get(k).map_or(Some(v.clone()), |old| difference(old, v)) {
+                    out.insert(k.clone(), d);
+                }
+            }
+            for k in x.keys().filter(|k| !y.contains_key(*k)) {
+                out.insert(k.clone(), Value::Null);
+            }
+            Some(Value::Object(out))
+        }
+        _ => Some(b.clone()),
+    }
+}
+
+fn merge(to: &mut Value, patch: Value) {
+    let Value::Object(p) = patch else {
+        *to = patch;
+        return;
+    };
+    if !to.is_object() {
+        *to = Value::Object(Default::default());
+    }
+    if let Value::Object(t) = to {
+        for (k, v) in p {
+            if v.is_null() {
+                t.remove(&k);
+            } else {
+                merge(t.entry(k).or_insert(Value::Null), v);
+            }
+        }
     }
 }
 
@@ -480,6 +547,24 @@ mod tests {
         assert_eq!(s.claim(Some(500)), Some(2));
         assert_eq!(s.claim(Some(500)), None, "restoring twice does nothing");
         assert_eq!(saved.clone().claim(None), Some(2), "start-up and --restore clean up after anyone");
+    }
+
+    #[test]
+    fn two_processes_change_different_things() {
+        let base = Settings { accent: Some(7), ..Default::default() };
+        let mut a = base.clone();
+        a.dock.autohide = true;
+        a.accent = None;
+        let mut b = base.clone();
+        b.dock.icon_size = 60.0;
+        b.dock.pins = Some(vec![Pin { name: "X".into(), ..Default::default() }]);
+        let p = base.patch(&a).unwrap();
+        assert!(!p.contains("icon_size"), "{p}");
+        assert!(b.follow(&p));
+        assert_eq!((b.dock.autohide, b.accent, b.dock.icon_size), (true, None, 60.0));
+        assert!(b.dock.pins.is_some());
+        assert_eq!(base.patch(&base), None);
+        assert!(!b.follow("nonsense"));
     }
 
     #[test]

@@ -20,6 +20,16 @@ pub fn weekday(y: i32, m: u32, d: u32) -> u32 {
     (y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + T[m as usize - 1] + d as i32).rem_euclid(7) as u32
 }
 
+/// Days since the first of January 1970.
+pub fn days(y: i32, m: u32, d: u32) -> i64 {
+    // Counted in years that begin in March, so that a leap day is the last one.
+    let y = y as i64 - (m <= 2) as i64;
+    let era = y.div_euclid(400);
+    let of_era = y.rem_euclid(400);
+    let of_year = (153 * ((m as i64 + 9) % 12) + 2) / 5 + d as i64 - 1;
+    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}
+
 pub fn add_months(y: i32, m: u32, delta: i32) -> (i32, u32) {
     let t = y * 12 + m as i32 - 1 + delta;
     (t.div_euclid(12), t.rem_euclid(12) as u32 + 1)
@@ -52,6 +62,14 @@ pub fn month_grid(y: i32, m: u32, first_dow: u32) -> [Cell; 42] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_are_counted_from_1970() {
+        assert_eq!(days(1970, 1, 1), 0);
+        assert_eq!(days(2000, 3, 1) - days(2000, 2, 28), 2);
+        assert_eq!(days(2027, 1, 1), 20819);
+        assert_eq!(days(1969, 12, 31), -1);
+    }
 
     #[test]
     fn known_weekdays() {

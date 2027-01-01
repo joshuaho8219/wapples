@@ -20,6 +20,9 @@ Wapples - a liquid-glass desktop for Windows
   wapples --library    open Launchpad
   wapples --overview   show all windows
   wapples --files DIR  open a folder in the Finder
+  wapples --app NAME   open one of the apps: settings, textedit, preview, player,
+                       calculator, activity, clock, screenshot or stickies. A file
+                       to open can follow.
 ";
 
 pub fn main() -> i32 {
@@ -70,6 +73,19 @@ pub fn main() -> i32 {
                 let _ = OleInitialize(None);
             }
             return crate::finder::main(&args);
+        }
+        "--facts" => {
+            unsafe {
+                let _ = OleInitialize(None);
+            }
+            crate::apps::settings::facts(args.get(1).map_or("", |s| s), |s| say(&s));
+            return 0;
+        }
+        "--app" => {
+            unsafe {
+                let _ = OleInitialize(None);
+            }
+            return crate::apps::main(&args);
         }
         _ => {}
     }

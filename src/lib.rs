@@ -12,6 +12,8 @@ pub mod log;
 #[cfg(windows)]
 pub mod app;
 #[cfg(windows)]
+pub mod apps;
+#[cfg(windows)]
 pub mod cli;
 #[cfg(windows)]
 pub mod ctx;

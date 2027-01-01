@@ -38,8 +38,8 @@ $f = [U]::Find("WapplesFinder"); "opened: '$([U]::Text($f))' $([U]::Frame($f))"
 Check "the right folder" ([U]::Text($f) -eq "Box")
 Check "the icons stay behind it" ([U]::At(([int[]][U]::Frame($f).Split(","))[0] + 300, ([int[]][U]::Frame($f).Split(","))[1] + 200) -eq $f)
 Close-It $f
-Double $b[0] $b[1]; Start-Sleep 3
-Check "a file opens in its program" ($null -ne (Get-Process notepad -ErrorAction SilentlyContinue)); Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process; Start-Sleep 1
+Double $b[0] $b[1]
+Check "a file opens in TextEdit, in place of Notepad" (Until { [U]::Find("WapplesApp.textedit") -ne [IntPtr]::Zero } 10); Start-Sleep 1; Close-It ([U]::Find("WapplesApp.textedit"))
 
 # ---- Changing files. All of it is done by the Finder's process
 Click $a[0] $a[1]; Start-Sleep -Milliseconds 300; Key 0x71; Start-Sleep -Milliseconds 700; Shot "04-rename"

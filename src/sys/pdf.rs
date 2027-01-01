@@ -1,0 +1,135 @@
+//! Pages of PDF files, drawn by Windows.
+
+use super::core;
+use crate::gfx::image;
+use crate::logic::pixels::Pixels;
+use std::collections::VecDeque;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use windows::core::*;
+use windows::Data::Pdf::*;
+use windows::Storage::StorageFile;
+use windows::Storage::Streams::*;
+use windows_core::Interface;
+
+pub enum Told {
+    /// It is open, and these are the sizes of its pages.
+    Pages(Vec<(f32, f32)>),
+    /// It asks for a password. True if one was given and is not the right one.
+    Locked(bool),
+    Failed(String),
+    Page(u32, Pixels),
+}
+
+enum Ask {
+    Password(String),
+    Page(u32, u32),
+}
+
+/// A file that is open on a thread of its own.
+pub struct Pdf {
+    ask: Sender<Ask>,
+    pub rx: Receiver<Told>,
+}
+
+impl Pdf {
+    pub fn open(path: &str, window: isize) -> Pdf {
+        let (ask, todo) = channel();
+        let (tx, rx) = channel();
+        let path = path.to_string();
+        std::thread::spawn(move || {
+            unsafe {
+                use windows::Win32::System::Com::*;
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            let tell = |t: Told| {
+                let ok = tx.send(t).is_ok();
+                core::wake(window);
+                ok
+            };
+            let mut password: Option<String> = None;
+            let doc = loop {
+                match load(&path, password.as_deref()) {
+                    Ok(d) => break d,
+                    // What Windows says for a wrong password, and for none.
+                    Err(e) if e.code() == windows::Win32::Foundation::ERROR_WRONG_PASSWORD.to_hresult() => {
+                        tell(Told::Locked(password.is_some()));
+                        match todo.recv() {
+                            Ok(Ask::Password(p)) => password = Some(p),
+                            Ok(_) => {}
+                            Err(_) => return,
+                        }
+                    }
+                    Err(e) => {
+                        tell(Told::Failed(e.message()));
+                        return;
+                    }
+                }
+            };
+            let sizes = (0..doc.PageCount().unwrap_or(0))
+                .map(|i| doc.GetPage(i).and_then(|p| p.Size()).map_or((612.0, 792.0), |s| (s.Width, s.Height)))
+                .collect();
+            if !tell(Told::Pages(sizes)) {
+                return;
+            }
+            let mut queue: VecDeque<(u32, u32)> = VecDeque::new();
+            loop {
+                let next = if queue.is_empty() { todo.recv().ok().into_iter().collect() } else { vec![] };
+                if queue.is_empty() && next.is_empty() {
+                    return;
+                }
+                for a in next.into_iter().chain(todo.try_iter()) {
+                    if let Ask::Page(p, w) = a {
+                        // Only the latest size that a page was asked for in matters, and the latest page most.
+                        queue.retain(|q| q.0 != p);
+                        queue.push_front((p, w));
+                    }
+                }
+                queue.truncate(24);
+                if let Some((p, w)) = queue.pop_front() {
+                    match draw(&doc, p, w) {
+                        Ok(px) => {
+                            if !tell(Told::Page(p, px)) {
+                                return;
+                            }
+                        }
+                        Err(e) => crate::log!("page {p}: {e}"),
+                    }
+                }
+            }
+        });
+        Pdf { ask, rx }
+    }
+
+    pub fn password(&self, p: &str) {
+        let _ = self.ask.send(Ask::Password(p.into()));
+    }
+
+    /// Have a page drawn, this many pixels wide.
+    pub fn page(&self, n: u32, width: u32) {
+        let _ = self.ask.send(Ask::Page(n, width));
+    }
+}
+
+fn load(path: &str, password: Option<&str>) -> Result<PdfDocument> {
+    let f = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?;
+    match password {
+        Some(p) => PdfDocument::LoadFromFileWithPasswordAsync(&f, &HSTRING::from(p))?.join(),
+        None => PdfDocument::LoadFromFileAsync(&f)?.join(),
+    }
+}
+
+fn draw(doc: &PdfDocument, n: u32, width: u32) -> Result<Pixels> {
+    let page = doc.GetPage(n)?;
+    let st = InMemoryRandomAccessStream::new()?;
+    let o = PdfPageRenderOptions::new()?;
+    o.SetDestinationWidth(width)?;
+    // Written down and read again at once, so there is no point in making it small.
+    o.SetBitmapEncoderId(windows::Win32::Graphics::Imaging::GUID_ContainerFormatBmp)?;
+    page.RenderWithOptionsToStreamAsync(&st.cast::<IRandomAccessStream>()?, &o)?.join()?;
+    let n = st.Size()? as u32;
+    let r = DataReader::CreateDataReader(&st.GetInputStreamAt(0)?)?;
+    r.LoadAsync(n)?.join()?;
+    let mut b = vec![0u8; n as usize];
+    r.ReadBytes(&mut b)?;
+    image::load_memory(&b, 16384, 16384)
+}

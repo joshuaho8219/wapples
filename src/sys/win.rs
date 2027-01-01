@@ -63,9 +63,24 @@ pub fn client_rect(h: HWND) -> IRect {
     IRect::from(r).offset(p.x, p.y)
 }
 
-/// Whether this is one of our own file windows.
+/// Whether this is a window of the Finder, or of one of our other apps.
 pub fn is_finder(h: HWND) -> bool {
     class_name(h) == "WapplesFinder"
+}
+
+/// The app of ours that a window belongs to, by the name it has inside the program.
+pub fn our_app(h: HWND) -> Option<&'static crate::logic::ours::Ours> {
+    crate::logic::ours::by_id(class_name(h).strip_prefix(crate::ui::window::APP)?)
+}
+
+/// A window that draws its own round buttons.
+pub fn is_ours(h: HWND) -> bool {
+    is_finder(h) || our_app(h).is_some()
+}
+
+/// The whole of the screen that a window is on.
+pub fn monitor_rect(h: HWND) -> IRect {
+    monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }).map_or(IRect::default(), |m| m.rect)
 }
 
 /// Whether there is room above a maximised window for a strip this many DIPs high. There is none while
@@ -77,7 +92,7 @@ pub fn has_headroom(h: HWND, strip: f32) -> bool {
 
 /// The visible frame, without the invisible resize borders `GetWindowRect` includes.
 pub fn frame_rect(h: HWND) -> IRect {
-    if is_finder(h) {
+    if is_ours(h) {
         // It draws its frame itself, all of it on the inside, and the compositor knows nothing of that.
         return client_rect(h);
     }
@@ -244,8 +259,24 @@ pub fn cursor() -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// Whether a key is held, or was when the event being dealt with happened.
 pub fn key_down(vk: VIRTUAL_KEY) -> bool {
-    unsafe { GetKeyState(vk.0 as i32) < 0 }
+    let bit = match vk {
+        VK_MENU => 1,
+        VK_CONTROL => 2,
+        VK_SHIFT => 4,
+        _ => 0,
+    };
+    match crate::event::held() {
+        Some(h) if bit != 0 => h & bit != 0,
+        _ => unsafe { GetKeyState(vk.0 as i32) < 0 },
+    }
+}
+
+/// What is held at this moment, to go with an event.
+pub fn held_now() -> crate::event::Held {
+    let down = |vk: VIRTUAL_KEY| (unsafe { GetKeyState(vk.0 as i32) } < 0) as u32;
+    down(VK_MENU) | down(VK_CONTROL) << 1 | down(VK_SHIFT) << 2
 }
 
 /// Press a chord such as Win+A as if typed. Modifiers the user is physically holding are released

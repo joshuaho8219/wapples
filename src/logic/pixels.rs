@@ -34,6 +34,25 @@ impl Pixels {
         out
     }
 
+    /// The same picture in another size.
+    pub fn resized(&self, w: u32, h: u32) -> Pixels {
+        let (w, h) = (w.max(1), h.max(1));
+        let (kx, ky) = (self.w as f32 / w as f32, self.h as f32 / h as f32);
+        let mut out = Pixels::new(w, h);
+        for (i, p) in out.data.chunks_exact_mut(4).enumerate() {
+            let (x, y) = ((i as u32 % w) as f32, (i as u32 / w) as f32);
+            let c = if kx > 1.0 || ky > 1.0 {
+                self.sample(x * kx, y * ky, (x + 1.0) * kx, (y + 1.0) * ky)
+            } else {
+                self.bilinear((x + 0.5) * kx, (y + 0.5) * ky)
+            };
+            for (to, v) in p.iter_mut().zip(c) {
+                *to = (v * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        out
+    }
+
     pub fn has_alpha(&self) -> bool {
         self.data.chunks_exact(4).any(|p| p[3] != 0)
     }

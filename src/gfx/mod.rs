@@ -4,6 +4,7 @@ pub mod canvas;
 pub mod glass;
 pub mod image;
 pub mod live;
+pub mod photo;
 pub mod shader;
 pub mod surface;
 pub mod symbols;
@@ -48,7 +49,7 @@ pub struct Gpu {
     pub adapter: String,
     pub round: ID2D1StrokeStyle,
     pub glass: glass::Pipeline,
-    fonts: Option<IDWriteFontCollection>,
+    pub(crate) fonts: Option<IDWriteFontCollection>,
     font: RefCell<FontChoice>,
     system_family: HSTRING,
     formats: RefCell<HashMap<canvas::FormatKey, IDWriteTextFormat>>,
@@ -149,7 +150,20 @@ impl Gpu {
     }
 }
 
+/// Set before the first `Gpu` is made in a process that plays films.
+pub static FILMS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext, bool)> {
+    if FILMS.load(std::sync::atomic::Ordering::Relaxed) {
+        // Not every graphics card can do this, and then the others below will do.
+        if let Ok(d) = create_with(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT) {
+            return Ok(d);
+        }
+    }
+    create_with(D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+}
+
+unsafe fn create_with(flags: D3D11_CREATE_DEVICE_FLAG) -> Result<(ID3D11Device, ID3D11DeviceContext, bool)> {
     let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
     let mut last = Error::from(E_FAIL);
     for driver in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
@@ -160,7 +174,7 @@ unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext, bool)> {
                 None,
                 driver,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 Some(&levels[skip..]),
                 D3D11_SDK_VERSION,
                 Some(&mut dev),

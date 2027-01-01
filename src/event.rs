@@ -6,7 +6,7 @@
 
 use crate::logic::taskbutton::Change;
 use crate::logic::traywire::NotifyMessage;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,26 +91,47 @@ pub enum Ev {
     PassedKey,
 }
 
+/// Keys held down along with a key or a click: Alt 1, Ctrl 2, Shift 4, Win 8.
+pub type Held = u32;
+
 thread_local! {
-    static QUEUE: RefCell<VecDeque<(isize, Ev)>> = const { RefCell::new(VecDeque::new()) };
+    static QUEUE: RefCell<VecDeque<(isize, Ev, Option<Held>)>> = const { RefCell::new(VecDeque::new()) };
+    static HELD: Cell<Option<Held>> = const { Cell::new(None) };
+    static EVERY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether every step that the pointer takes is wanted, as for drawing with it.
+pub fn every_step(on: bool) {
+    EVERY.set(on);
 }
 
 pub fn push(hwnd: isize, ev: Ev) {
+    push_held(hwnd, ev, None);
+}
+
+/// The keys that were held while the event being dealt with happened. By now they may have been let go.
+pub fn held() -> Option<Held> {
+    HELD.get()
+}
+
+pub fn push_held(hwnd: isize, ev: Ev, held: Option<Held>) {
     QUEUE.with(|q| {
         let mut q = q.borrow_mut();
         // Collapse runs of pointer moves: only the latest position matters.
-        if let (Ev::Move(..) | Ev::DragOver(..), Some((h, last))) = (&ev, q.back_mut()) {
-            if *h == hwnd && std::mem::discriminant(last) == std::mem::discriminant(&ev) {
+        if let (Ev::Move(..) | Ev::DragOver(..), Some((h, last, _))) = (&ev, q.back_mut()) {
+            if *h == hwnd && std::mem::discriminant(last) == std::mem::discriminant(&ev) && !EVERY.get() {
                 *last = ev;
                 return;
             }
         }
-        q.push_back((hwnd, ev));
+        q.push_back((hwnd, ev, held));
     });
 }
 
 pub fn pop() -> Option<(isize, Ev)> {
-    QUEUE.with(|q| q.borrow_mut().pop_front())
+    let e = QUEUE.with(|q| q.borrow_mut().pop_front());
+    HELD.set(e.as_ref().and_then(|e| e.2));
+    e.map(|e| (e.0, e.1))
 }
 
 /// Something has been queued and not dealt with yet.
@@ -153,6 +174,10 @@ pub enum Tick {
     FilesReload,
     FilesFind,
     FilesRename,
+    /// An app has something to show that nothing else would bring up.
+    Again,
+    /// An alarm or a timer of the Clock is due, or it is time to look when the next one is.
+    Alarm,
 }
 
 #[derive(Default)]
