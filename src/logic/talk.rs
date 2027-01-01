@@ -28,9 +28,9 @@ pub enum Said {
 /// begins, and only has to read what is new.
 const RULES: &str = "You are Qwen, the assistant built into the desktop of this PC. You run entirely on this PC and \
 have no internet access.
-- Questions, sums, translations, explanations and small talk: say the answer yourself, and call no tool.
 - When the user wants something done on this PC, call the one tool that does it. Afterwards, say in a few words what was done.
 - Weather, news, prices, opening hours and whatever else changes: call open_website with words to search for.
+- Questions, sums, translations, explanations and small talk: answer yourself.
 Answer in the language of the user, briefly and plainly: one to three sentences unless asked for more. Never claim to have \
 done something without calling its tool. If you do not know something, say so.";
 
@@ -66,7 +66,7 @@ impl Talk {
     }
 
     /// What to send to the model for its next answer. `now` is what it cannot know by itself, such as the time.
-    pub fn request(&self, now: &str, thinking: bool) -> String {
+    pub fn request(&self, now: &str, thinking: bool, small: bool) -> String {
         let mut all = vec![json!({"role": "system", "content": RULES})];
         let recent = self.recent();
         let last = recent.iter().rposition(|s| matches!(s, Said::User(_)));
@@ -84,7 +84,7 @@ impl Talk {
         }
         json!({
             "messages": all,
-            "tools": tools(),
+            "tools": tools(small),
             "stream": true,
             "cache_prompt": true,
             "temperature": 0.4,
@@ -209,6 +209,8 @@ pub enum Side {
 /// Something the assistant can do on this computer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Deed {
+    /// Nothing but an answer, in the way of small models.
+    Say(String),
     App(String),
     /// A page of System Settings, in words.
     Settings(String),
@@ -233,8 +235,9 @@ pub enum Deed {
     Status,
 }
 
-/// The names by which the model knows them, in the order of the list below.
-pub fn tools() -> Value {
+/// The names by which the model knows them. Small models like tools so much that they use one for everything,
+/// so they have one to answer with too.
+pub fn tools(small: bool) -> Value {
     let one = |name: &str, what: &str, args: Value, need: &[&str]| {
         json!({"type": "function", "function": {"name": name, "description": what,
             "parameters": {"type": "object", "properties": args, "required": need}}})
@@ -242,12 +245,12 @@ pub fn tools() -> Value {
     let text = || json!({"type": "string"});
     let number = || json!({"type": "integer"});
     let either = |v: &[&str]| json!({"type": "string", "enum": v});
-    let (yes, percent) = (json!({"on": {"type": "boolean"}}), json!({"percent": number()}));
+    let percent = json!({"percent": number()});
     let length = json!({"minutes": number(), "seconds": number(), "label": text()});
     let time = json!({"hour": number(), "minute": number(), "label": text()});
     let media = json!({"action": either(&["play", "pause", "skip", "go_back"])});
     let places = json!({"to": either(&["left", "right", "full", "center", "minimize"])});
-    json!([
+    let mut all = json!([
         one("open_app", "Open an app by its name, such as Calculator, or switch to it.", json!({"name": text()}), &["name"]),
         one(
             "open_settings",
@@ -258,22 +261,22 @@ pub fn tools() -> Value {
         one("open_website", "Open a web address, or search the web for words.", json!({"query": text()}), &["query"]),
         one("find_files", "Find files of the user by words in their names.", json!({"words": text()}), &["words"]),
         one("set_volume", "Make the sound louder or quieter, 0 to 100.", percent.clone(), &["percent"]),
-        one("mute", "Mute the sound, or unmute it.", yes.clone(), &["on"]),
+        one("mute_sound", "Mute the sound, or unmute it.", json!({"muted": {"type": "boolean"}}), &["muted"]),
         one("set_brightness", "Set the brightness of the screen, 0 to 100.", percent, &["percent"]),
-        one("set_dark_mode", "Switch dark mode on, or off for light mode.", yes, &["on"]),
+        one("set_dark_mode", "Switch dark mode on, or off for light mode.", json!({"on": {"type": "boolean"}}), &["on"]),
         one("media", "Play, pause or skip the song or video that is playing, or go back to the one before.", media, &["action"]),
-        one("set_timer", "Start a countdown, also to remind the user in so many minutes.", length, &[]),
-        one(
-            "set_alarm",
-            "Set an alarm for a time of day: whenever it is that late next, today or tomorrow. The hour is 0 to 23.",
-            time,
-            &["hour", "minute"]
-        ),
+        one("set_timer", "Ring after so many minutes, for a countdown or to remind the user in 20 minutes.", length, &[]),
+        one("set_alarm", "Ring at a time of day, such as 7:30, today or tomorrow. The hour is 0 to 23.", time, &["hour", "minute"]),
         one("make_note", "Write a sticky note. Only when the user asks to note something down.", json!({"text": text()}), &["text"]),
         one("arrange_window", "Move the window being used.", places, &["to"]),
         one("take_screenshot", "Take a picture of the screen.", json!({}), &[]),
         one("computer_status", "Read the battery level, network, sound volume, memory and disk space of this PC.", json!({}), &[]),
-    ])
+    ]);
+    if small {
+        let say = one("answer", "Say the answer to a question, a sum, a translation or anything else.", json!({"text": text()}), &["text"]);
+        all.as_array_mut().unwrap().insert(0, say);
+    }
+    all
 }
 
 /// What a call asks for, if that makes sense. If not, the model is told why, and can try again.
@@ -305,7 +308,8 @@ pub fn deed(c: &Call) -> Result<Deed, String> {
         "open_website" => Deed::Web(need("query")?),
         "find_files" => Deed::Files(need("words")?),
         "set_volume" => Deed::Volume(percent()?),
-        "mute" => Deed::Mute(on("on")?),
+        "mute_sound" | "mute" => Deed::Mute(on(if v.get("muted").is_some() { "muted" } else { "on" })?),
+        "answer" => Deed::Say(need("text")?),
         "set_brightness" => Deed::Brightness(percent()?),
         "set_dark_mode" => Deed::Dark(on("on")?),
         "media" => Deed::Media(match text("action").as_str() {
@@ -416,7 +420,7 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
     fn slips_of_small_models_are_forgiven() {
         assert_eq!(deed(&call("set_volume", r#"{"percent":"30%"}"#)), Ok(Deed::Volume(30)));
         assert_eq!(deed(&call("set_volume", r#"{"percent":250}"#)), Ok(Deed::Volume(100)));
-        assert_eq!(deed(&call("mute", r#"{"on":"true"}"#)), Ok(Deed::Mute(true)));
+        assert_eq!(deed(&call("mute_sound", r#"{"muted":"true"}"#)), Ok(Deed::Mute(true)));
         assert_eq!(deed(&call("take_screenshot", "")), Ok(Deed::Screenshot));
         assert_eq!(deed(&call("set_timer", r#"{"seconds":90}"#)), Ok(Deed::Timer(90, String::new())));
         assert_eq!(deed(&call("set_alarm", r#"{"hour":7,"minute":"30"}"#)), Ok(Deed::Alarm(7, 30, String::new())));
@@ -429,10 +433,10 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
 
     #[test]
     fn every_tool_is_understood() {
-        let all = tools();
+        let all = tools(true);
         for t in all.as_array().unwrap() {
             let name = t.pointer("/function/name").unwrap().as_str().unwrap();
-            let args = json!({"name": "x", "page": "x", "query": "x", "words": "x", "percent": 1, "on": true, "action": "play", "minutes": 1,
+            let args = json!({"name": "x", "page": "x", "query": "x", "words": "x", "percent": 1, "on": true, "muted": true, "action": "play", "minutes": 1,
                 "hour": 1, "minute": 1, "text": "x", "to": "left"});
             assert!(deed(&call(name, &args.to_string())).is_ok(), "{name}");
         }
@@ -448,7 +452,7 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
             t.said.push(Said::Model("y".repeat(300), vec![]));
         }
         t.said.push(Said::User("and now?".into()));
-        let v: Value = serde_json::from_str(&t.request("It is noon.", false)).unwrap();
+        let v: Value = serde_json::from_str(&t.request("It is noon.", false, false)).unwrap();
         let m = v["messages"].as_array().unwrap();
         assert!(m.len() > 20 && m.len() < 90, "{}", m.len());
         assert_eq!((m[0]["role"].as_str(), m[1]["role"].as_str()), (Some("system"), Some("user")));
@@ -456,7 +460,7 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
         assert!(!m[1]["content"].as_str().unwrap().contains("noon"), "only the newest question is asked now");
         // One question that is longer than everything allowed is asked all the same.
         let t = Talk { said: vec![Said::User("z".repeat(20_000))] };
-        assert!(t.request("", false).len() > 20_000);
+        assert!(t.request("", false, false).len() > 20_000);
     }
 
     #[test]
@@ -482,9 +486,10 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
     fn a_real_model_does_what_it_is_told() {
         let Ok(at) = std::env::var("WAPPLES_MODEL") else { return };
         let (port, key) = at.split_once(':').unwrap();
+        let small = std::env::var_os("WAPPLES_SMALL").is_some();
         let ask = |t: &Talk| {
             let (mut a, begun) = (Answer::default(), std::time::Instant::now());
-            let body = t.request("It is Friday, January 1, 2027, 1:05 PM.", false);
+            let body = t.request("It is Friday, January 1, 2027, 1:05 PM.", false, small);
             let stop = std::sync::atomic::AtomicBool::new(false);
             let s = crate::logic::wire::ask(port.parse().unwrap(), key, "/v1/chat/completions", Some(&body), &stop, &mut |b| {
                 a.take(b);
@@ -540,10 +545,14 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
             let (a, s) = ask(&t);
             time.push(s);
             let got = a.calls.first().and_then(|c| deed(c).ok());
+            let (got, text) = match got {
+                Some(Deed::Say(t)) => (None, t),
+                got => (got, a.text.clone()),
+            };
             let ok = right(&got, want);
             good += ok as usize;
-            println!("{} {s:4.1} s  {q} -> {got:?} {:?}", if ok { "    " } else { "BAD " }, a.text.chars().take(90).collect::<String>());
-            if let Some(c) = a.calls.first().filter(|_| !std::mem::replace(&mut after, true)) {
+            println!("{} {s:4.1} s  {q} -> {got:?} {:?}", if ok { "    " } else { "BAD " }, text.chars().take(90).collect::<String>());
+            if let Some(c) = a.calls.first().filter(|_| got.is_some() && !std::mem::replace(&mut after, true)) {
                 t.said.push(Said::Model(a.text, a.calls.clone()));
                 t.said.push(Said::Came(c.id.clone(), "done".into()));
                 let (b, s) = ask(&t);

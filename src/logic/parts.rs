@@ -1,0 +1,236 @@
+//! What the assistant needs that is not in the program itself: where each part of it comes from, how large it
+//! is, and how to tell that it has arrived whole and is what it should be.
+//!
+//! Nothing of this is fetched unless the user asks for it.
+
+/// One file to fetch.
+#[derive(Debug)]
+pub struct Piece {
+    pub url: &'static str,
+    pub size: u64,
+    /// SHA-256.
+    pub sum: &'static str,
+    pub keep: Keep,
+}
+
+#[derive(Debug)]
+pub enum Keep {
+    /// As it is, under this name.
+    File(&'static str),
+    /// All that is in this archive.
+    All,
+    /// Only these from an archive, by the end of their names, and what to call them.
+    Some(&'static [(&'static str, &'static str)]),
+}
+
+#[derive(Debug)]
+pub struct Part {
+    /// Its folder.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub pieces: &'static [Piece],
+}
+
+impl Part {
+    pub fn size(&self) -> u64 {
+        self.pieces.iter().map(|p| p.size).sum()
+    }
+}
+
+/// What runs all of the models: llama.cpp, which uses the graphics card if there is a good one.
+pub static ENGINE: Part = Part {
+    id: "engine-13885",
+    name: "Engine",
+    pieces: &[Piece {
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b13885/llama-b13885-bin-win-vulkan-x64.zip",
+        size: 31_268_856,
+        sum: "2e5159addd8133c7e98eb52a5fd49cba93a4fd72f1a32705f19ff96660644376",
+        keep: Keep::All,
+    }],
+};
+
+/// A model to talk to.
+#[derive(Debug)]
+pub struct Mind {
+    pub part: Part,
+    /// What it is good for, in a few words.
+    pub about: &'static str,
+    /// How much memory it takes, in gigabytes.
+    pub needs: f32,
+}
+
+macro_rules! mind {
+    ($id:literal, $size:literal, $about:literal, $needs:literal, $rev:literal, $bytes:literal, $sum:literal) => {
+        Mind {
+            part: Part {
+                id: $id,
+                name: concat!("Qwen 3.5 ", $size),
+                pieces: &[Piece {
+                    url: concat!(
+                        "https://huggingface.co/unsloth/Qwen3.5-",
+                        $size,
+                        "-GGUF/resolve/",
+                        $rev,
+                        "/Qwen3.5-",
+                        $size,
+                        "-Q4_K_M.gguf"
+                    ),
+                    size: $bytes,
+                    sum: $sum,
+                    keep: Keep::File("model.gguf"),
+                }],
+            },
+            about: $about,
+            needs: $needs,
+        }
+    };
+}
+
+/// From the smallest to the largest.
+pub static MINDS: [Mind; 4] = [
+    mind!(
+        "qwen-0.8b",
+        "0.8B",
+        "For computers with little memory. Makes mistakes now and then",
+        1.1,
+        "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+        532_517_120,
+        "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"
+    ),
+    mind!(
+        "qwen-2b",
+        "2B",
+        "Quick on most computers",
+        2.1,
+        "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+        1_280_835_840,
+        "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+    ),
+    mind!(
+        "qwen-4b",
+        "4B",
+        "Cleverer. Quick with a graphics card, and patient without one",
+        3.8,
+        "e87f176479d0855a907a41277aca2f8ee7a09523",
+        2_740_937_888,
+        "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+    ),
+    mind!(
+        "qwen-9b",
+        "9B",
+        "The cleverest. For graphics cards with 8 GB and more",
+        7.0,
+        "3885219b6810b007914f3a7950a8d1b469d598a5",
+        5_680_522_464,
+        "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+    ),
+];
+
+/// Turns speech into text: Qwen's own model for that, which knows thirty languages.
+pub static EARS: Part = Part {
+    id: "qwen-asr-0.6b",
+    name: "Speech recognition",
+    pieces: &[
+        Piece {
+            url: "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/Qwen3-ASR-0.6B-Q8_0.gguf",
+            size: 804_749_536,
+            sum: "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d",
+            keep: Keep::File("model.gguf"),
+        },
+        Piece {
+            url: "https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+            size: 214_392_544,
+            sum: "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d",
+            keep: Keep::File("sound.gguf"),
+        },
+    ],
+};
+
+/// A voice that sounds like a person, in English: Kokoro.
+pub static VOICE: Part = Part {
+    id: "kokoro-82m",
+    name: "Natural voice",
+    pieces: &[
+        Piece {
+            url: "https://huggingface.co/ggml-org/Kokoro-82M-GGUF/resolve/ed4a98eab16351c7d803ff011e88267a5b036666/Kokoro-82M-F32.gguf",
+            size: 61_774_240,
+            sum: "be19298184f1a2577eb20e4689f1e2b315cbf474c39e113f192991fef3c85c6e",
+            keep: Keep::File("model.gguf"),
+        },
+        Piece {
+            url: "https://huggingface.co/ggml-org/Kokoro-82M-GGUF/resolve/ed4a98eab16351c7d803ff011e88267a5b036666/mmproj-Kokoro-82M-F16.gguf",
+            size: 208_456_512,
+            sum: "071d20f53b7c5d64b08a24bff5dfb77c2ea0df843a7c6c2356998a735ec6929d",
+            keep: Keep::File("sound.gguf"),
+        },
+    ],
+};
+
+pub fn mind(id: &str) -> Option<&'static Mind> {
+    MINDS.iter().find(|m| m.part.id == id)
+}
+
+/// Every part that there is, by its folder.
+pub fn by_id(id: &str) -> Option<&'static Part> {
+    [&ENGINE, &EARS, &VOICE].into_iter().find(|p| p.id == id).or(mind(id).map(|m| &m.part))
+}
+
+/// The model that suits a computer with this much memory of its own and on its graphics card, in gigabytes.
+pub fn suited(memory: f32, graphics: f32) -> &'static Mind {
+    // Windows and everything else need room too.
+    let fits = |m: &&Mind| m.needs <= graphics - 1.0 && m.needs < memory * 0.6;
+    let fast = MINDS.iter().rev().find(fits).filter(|m| m.needs > 3.0);
+    // Without a good graphics card, more than 2B takes its time.
+    fast.unwrap_or(if memory < 7.0 { &MINDS[0] } else { &MINDS[1] })
+}
+
+/// So many bytes, in words.
+pub fn amount(bytes: u64) -> String {
+    match bytes as f64 {
+        b if b >= 999.5e6 => format!("{:.1} GB", b / 1e9),
+        b if b >= 999.5e3 => format!("{:.0} MB", b / 1e6),
+        b => format!("{:.0} KB", b / 1e3),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_part_can_be_fetched_and_checked() {
+        let all: Vec<&Part> = [&ENGINE, &EARS, &VOICE].into_iter().chain(MINDS.iter().map(|m| &m.part)).collect();
+        for p in &all {
+            assert!(std::ptr::eq(by_id(p.id).unwrap(), *p), "{}", p.id);
+            assert!(!p.pieces.is_empty() && p.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'));
+            for q in p.pieces {
+                assert!(q.url.starts_with("https://") && q.size > 1000, "{}", q.url);
+                assert!(q.sum.len() == 64 && q.sum.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')), "{}", q.url);
+                // Always the same file, whatever is published there later.
+                assert!(!q.url.contains("/main/") && !q.url.contains("latest"), "{}", q.url);
+            }
+        }
+        assert!(by_id("nonsense").is_none());
+    }
+
+    #[test]
+    fn a_model_for_every_computer() {
+        let id = |memory, graphics| suited(memory, graphics).part.id;
+        assert_eq!(id(4.0, 0.0), "qwen-0.8b");
+        assert_eq!(id(8.0, 0.1), "qwen-2b");
+        assert_eq!(id(16.0, 2.0), "qwen-2b");
+        assert_eq!(id(64.0, 0.0), "qwen-2b");
+        assert_eq!(id(16.0, 6.0), "qwen-4b");
+        assert_eq!(id(32.0, 8.0), "qwen-9b");
+        assert_eq!(id(6.0, 8.0), "qwen-0.8b");
+        assert_eq!(id(32.0, 24.0), "qwen-9b");
+    }
+
+    #[test]
+    fn amounts() {
+        assert_eq!(amount(31_268_856), "31 MB");
+        assert_eq!(amount(1_280_835_840), "1.3 GB");
+        assert_eq!(amount(999_900_000), "1.0 GB");
+        assert_eq!(amount(12_300), "12 KB");
+    }
+}
