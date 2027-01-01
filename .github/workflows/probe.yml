@@ -1,4 +1,4 @@
-# Temporary: questions about Explorer.
+# Temporary: questions about Explorer, and a window by the name of its own.
 name: probe
 on:
   push:
