@@ -5,6 +5,7 @@ pub mod art;
 pub mod cal;
 pub mod calc;
 pub mod docklayout;
+pub mod files;
 pub mod framing;
 pub mod fuzzy;
 pub mod grid;

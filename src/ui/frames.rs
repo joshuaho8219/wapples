@@ -385,11 +385,16 @@ impl Frame {
                 let (cx, cy) = size.unwrap_or((0, 0));
                 match DeferWindowPos(batch, w, after, x, y, cx, cy, flags) {
                     Ok(b) => batch = b,
-                    Err(_) => return,
+                    Err(e) => {
+                        crate::log!("placing a title strip: {e}");
+                        return;
+                    }
                 }
                 after = after.map(|_| w);
             }
-            let _ = EndDeferWindowPos(batch);
+            if let Err(e) = EndDeferWindowPos(batch) {
+                crate::log!("placing title strips: {e}");
+            }
         }
         self.shown = true;
         self.shape_pad(&s);
@@ -878,7 +883,7 @@ impl Deck {
             }
         };
         if std::env::var_os("WAPPLES_VERBOSE").is_some() {
-            crate::log!("frame: {} {kind:?} {form:?}", class_name(w));
+            crate::log!("frame: {} {kind:?} at {:?}, {form:?}", class_name(w), frame_rect(w));
         }
         self.plain.remove(&h);
         self.tries.remove(&h);

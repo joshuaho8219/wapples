@@ -14,19 +14,19 @@ New-Item -ItemType Directory -Force "$temp/firefox" | Out-Null
 'user_pref("browser.aboutwelcome.enabled", false); user_pref("datareporting.policy.dataSubmissionEnabled", false); user_pref("browser.shell.checkDefaultBrowser", false);' | Set-Content "$temp/firefox/user.js"
 $wins = [ordered]@{}
 $np = Start-Process notepad.exe -PassThru; $rg = Start-Process regedit.exe -PassThru
-foreach ($w in $web) { if (Test-Path $w.exe) { Start-Process $w.exe -ArgumentList ($w.args | ForEach-Object { if ($_ -match " ") { "`"$_`"" } else { $_ } }) } else { "no $($w.n) here" } }
+foreach ($app in $web) { if (Test-Path $app.exe) { Start-Process $app.exe -ArgumentList ($app.args | ForEach-Object { if ($_ -match " ") { "`"$_`"" } else { $_ } }) } else { "no $($app.n) here" } }
 Start-Process explorer.exe $env:USERPROFILE
-Start-Sleep 9
+Start-Sleep 16
 $np.Refresh(); $wins["Notepad"] = $np.MainWindowHandle; $rg.Refresh(); $wins["Registry Editor"] = $rg.MainWindowHandle
-foreach ($w in $web) { $x = [U]::Find($w.class); while ($x -ne [IntPtr]::Zero -and -not [U]::IsWindowVisible($x)) { $x = [U]::FindWindowEx([IntPtr]::Zero, $x, $w.class, [NullString]::Value) }; if ($x -ne [IntPtr]::Zero) { $wins[$w.n] = $x } }
+foreach ($app in $web) { $x = [U]::Find($app.class); while ($x -ne [IntPtr]::Zero -and -not [U]::IsWindowVisible($x)) { $x = [U]::FindWindowEx([IntPtr]::Zero, $x, $app.class, [NullString]::Value) }; if ($x -ne [IntPtr]::Zero) { $wins[$app.n] = $x } }
 $x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { $wins["Explorer"] = $x }
 $wins.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value) $([U]::Class($_.Value)) '$([U]::Text($_.Value))'" }
-$i = 0; foreach ($h in $wins.Values) { [U]::ShowWindow($h, 9) | Out-Null; [U]::MoveWindow($h, 40 + 190 * $i, 110 + 95 * $i, 900, 520, $true) | Out-Null; $i++ }
+$i = 0; foreach ($win in $wins.Values) { [U]::ShowWindow($win, 9) | Out-Null; [U]::MoveWindow($win, 40 + 190 * $i, 110 + 95 * $i, 900, 520, $true) | Out-Null; $i++ }
 Start-Sleep 1; Shot "00-before"
 
 $p = Start-Process $Exe -PassThru; Start-Sleep 9; Key 0x1B; Start-Sleep 1; Shot "01-framed"
 Check "still running" (-not $p.HasExited)
-"work area $([U]::Work())"
+"work area $([U]::Work())"; [U]::Ours()
 foreach ($n in $wins.Keys) {
   $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"
   Check "a strip for $n" ($s -ne [IntPtr]::Zero)

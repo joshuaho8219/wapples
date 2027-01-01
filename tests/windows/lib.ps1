@@ -104,6 +104,12 @@ public static class U {
     EnumWindows((h, l) => { RECT r; DwmGetWindowAttribute(h, 9, out r, 16); if (IsWindowVisible(h) && r.R > r.L && r.B > r.T) v.Add(Owner(h) + "/" + Class(h) + "/" + (r.R - r.L) + "x" + (r.B - r.T)); return true; }, IntPtr.Zero);
     return v.ToArray();
   }
+  // All of Wapples' own windows, from the top down, to see how things were put together.
+  public static string[] Ours() {
+    var v = new System.Collections.Generic.List<string>(); IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", null)) != IntPtr.Zero) v.Add(Text(h) + " " + Bounds("", h) + (IsWindowVisible(h) ? "" : " hidden"));
+    return v.ToArray();
+  }
   public static string Work() { RECT r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r.L + "," + r.T + "," + r.R + "," + r.B; }
   public static string Wallpaper() { var s = new StringBuilder(600); SpiText(0x73, 600, s, 0); return s.ToString(); }
 }
