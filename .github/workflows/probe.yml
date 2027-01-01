@@ -1,4 +1,4 @@
-# Temporary: questions about speech models, on machines that can reach them.
+# Temporary: questions about Explorer.
 name: probe
 on:
   push:
@@ -6,25 +6,17 @@ on:
     paths: [".github/workflows/probe.yml"]
 permissions:
   contents: read
+  actions: read
 jobs:
-  wake:
+  explorer:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: python tests/probe.py wake
-        env: { PYTHONIOENCODING: utf-8 }
-  voice:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - run: python tests/probe.py voice
-        env: { PYTHONIOENCODING: utf-8 }
-  chat:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - run: python tests/probe.py chat
-        env: { PYTHONIOENCODING: utf-8 }
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+          run-id: 53169291973
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: ./tests/explorer.ps1 -Exe (Get-ChildItem -Recurse wapples.exe | Select-Object -First 1).FullName

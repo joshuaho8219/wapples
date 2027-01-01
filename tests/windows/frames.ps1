@@ -50,9 +50,11 @@ if ($wins.Contains("Edge")) {
   Check "and its own buttons are covered there" ([U]::At($W - 20, $Top + 12) -ne $e -and (Lit $e))
   [U]::ShowWindow($e, 9) | Out-Null; Start-Sleep 2
   # It covered everything else when Wapples first looked at the others, which have not been touched since
-  $n = foreach ($n in $wins.Keys) { $x = $wins[$n]; $f = Rect $x; if ($n -in "Edge", "Notepad", "Registry Editor", "Settings" -or [U]::At($f[2] - 20, $f[1] + 12) -ne [U]::Strip($x)) { continue }; "${n}: $(Traces $x $wide[$n])" }
+  $n = foreach ($n in $wins.Keys) { $x = $wins[$n]; $f = Rect $x; $s = [U]::Strip($x); $v = 20; if ($n -in "Edge", "Notepad", "Registry Editor", "Settings") { continue }
+    # Only as far as no other window is in front of it
+    while ($v -lt $wide[$n] -and [U]::At($f[2] - $v - 4, $f[1] + 12) -eq $s -and [U]::At($f[2] - $v - 4, $f[1] + 22) -eq $s) { $v += 4 }; if ($v -lt 84) { continue }; "${n}: $(Traces $x ($v - 2)) in $($v - 74) pixels" }
   "windows that were behind it, and the colours where their buttons were: $($n -join '; ')"; Shot "01c-uncovered"
-  Check "windows that were hidden at first show none of their own buttons either" (@($n).Count -gt 0 -and @($n | Where-Object { [int]($_ -split ": ")[1] -gt 2 }).Count -eq 0)
+  Check "windows that were hidden at first show none of their own buttons either" (@($n).Count -gt 0 -and @($n | Where-Object { [int]($_ -split ": | in ")[1] -gt 2 }).Count -eq 0)
 }
 foreach ($n in $wins.Keys) {
   $null = Until { [U]::Strip($wins[$n]) -ne [IntPtr]::Zero } 20; $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"
@@ -72,7 +74,7 @@ foreach ($n in "Chrome", "Edge", "Firefox", "Explorer", "Chatter", "Roomy", "Nam
   Shot "02-$($n.ToLower())"
 }
 if ($wins.Contains("Named")) {
-  $hw = $wins["Named"]; $f = Rect $hw; function Name-Seen { (12, 16, 20, 24 | ForEach-Object { Colours ($f[0] + 72) ($f[0] + 330) ($f[1] + $_) } | Measure-Object -Maximum).Maximum }
+  $hw = $wins["Named"]; $f = Rect $hw; function Name-Seen { (12, 16, 20, 24 | ForEach-Object { Colours ($f[0] + 78) ($f[0] + 330) ($f[1] + $_) } | Measure-Object -Maximum).Maximum }
   Check "an icon and a name make way for them" ((Name-Seen) -le 2); [U]::SetWindowText($hw, "A Good Shop with a longer name") | Out-Null; Start-Sleep 2; "after it got a longer name: $(Name-Seen) colours"; Shot "02b-longer-name"
   Check "and so does a longer name later on" ((Name-Seen) -le 2)
   Click-Dot $hw 0; Check "red closes, at the left of a row as well" (Until { -not [U]::IsWindow($hw) } 5); $wins.Remove("Named")

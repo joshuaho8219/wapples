@@ -243,7 +243,7 @@ pub fn check() -> bool {
 /// often while somebody is moving something.
 const ROUND: Duration = Duration::from_millis(250);
 const DRAG: Duration = Duration::from_millis(30);
-/// How long the first picture may take.
+/// How long the first picture may take, and one that has been asked for.
 const PATIENCE: Duration = Duration::from_secs(2);
 
 /// Watch places on any display until nobody has asked for that in a while.
@@ -389,6 +389,13 @@ impl Mirror {
                     return Err(Error::new(E_FAIL, "nothing came"));
                 }
                 v.since = now;
+            } else if come.is_none() && v.changed.is_some_and(|t| now.duration_since(t) > PATIENCE) {
+                // Having other windows to show always brings a picture, unless the service that sends them has
+                // ended in the meantime. Nobody says so.
+                v.changed = None;
+                if somebody_there() {
+                    return Err(Error::new(E_FAIL, "no more pictures come"));
+                }
             }
         }
         if news {
@@ -571,6 +578,8 @@ struct View {
     asleep: Arc<AtomicBool>,
     /// When to ask for a picture, if none has come until then.
     owed: Option<Instant>,
+    /// Since when it has had other windows to show without sending a picture.
+    changed: Option<Instant>,
     /// When pictures were last collected, and whether the newest of them had been waiting for too long.
     collected: Instant,
     unread: bool,
@@ -691,6 +700,7 @@ impl Studio {
                 seen: false,
                 asleep,
                 owed: None,
+                changed: None,
                 collected: Instant::now(),
                 unread: false,
             };
@@ -716,6 +726,7 @@ impl Studio {
             self.dcomp.Commit()?;
         }
         v.without = Some(out);
+        v.changed.get_or_insert_with(Instant::now);
         Ok(())
     }
 }
@@ -738,6 +749,7 @@ impl View {
             }
         }
         let f = last?;
+        self.changed = None;
         let tex = || -> Result<ID3D11Texture2D> { unsafe { f.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface() } };
         let good = tex().map(|t| self.still.keep(&s.ctx, &t, &self.whole)).is_ok();
         let _ = f.Close();

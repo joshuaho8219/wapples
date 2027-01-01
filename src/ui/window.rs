@@ -414,9 +414,10 @@ impl Window {
 
     /// See to it that what is drawn is where the inside of the window is.
     fn line_up(&mut self, gpu: &Gpu) {
-        if matches!(self.kind, Kind::Frame | Kind::Fixed) && counts_edges(gpu) {
+        if matches!(self.kind, Kind::Frame | Kind::Fixed) {
             let (out, seen) = (window_rect(self.hwnd), client_rect(self.hwnd));
-            let d = (seen.l - out.l, seen.t - out.t);
+            let outside = counts_edges(gpu)[unsafe { IsZoomed(self.hwnd).as_bool() } as usize];
+            let d = if outside { (seen.l - out.l, seen.t - out.t) } else { (0, 0) };
             if d != self.inset && !IRect::is_empty(&seen) {
                 self.inset = d;
                 if let Some(s) = &self.surface {
@@ -482,13 +483,19 @@ pub fn show_pixels(h: HWND, p: &Pixels, at: (i32, i32)) {
     }
 }
 
-/// Windows 11 has pictures begin where the inside of their window does. Windows 10 has them begin at its outer
-/// edge, at least where nobody wants a frame drawn around it. Which it is is tried once for each update of
-/// Windows 10, with a few pixels in a corner of the screen.
-fn counts_edges(gpu: &Gpu) -> bool {
-    static KNOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+thread_local! {
+    /// A window is being tried out that is as good as maximised, but tiny.
+    static TRIAL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Windows 11 has pictures begin where the inside of their window does. Windows 10 has those of a maximised
+/// window begin at its outer edge, at least where nobody wants a frame drawn around it, and it may be the same
+/// for others. Which it is, for one and the other, is tried once for each update of Windows 10, with a few
+/// pixels in a corner of the screen.
+fn counts_edges(gpu: &Gpu) -> [bool; 2] {
+    static KNOWN: std::sync::OnceLock<[bool; 2]> = std::sync::OnceLock::new();
     if os_build() >= 22000 || gpu.dcomp.is_none() {
-        return false;
+        return [false; 2];
     }
     *KNOWN.get_or_init(|| {
         use crate::sys::reg;
@@ -496,51 +503,58 @@ fn counts_edges(gpu: &Gpu) -> bool {
         let here = format!("{} on {}.{part}: ", env!("CARGO_PKG_VERSION"), os_build());
         let file = crate::settings::cache_dir().join("edges.txt");
         let said = std::fs::read_to_string(&file).unwrap_or_default();
-        match said.strip_prefix(&here) {
-            Some(s) => s.trim() == "outside",
-            None => {
-                let found = try_edges(gpu);
-                crate::log!("pictures begin at the edge of their window: {found:?}");
-                if let Some(v) = found {
-                    let _ = std::fs::create_dir_all(crate::settings::cache_dir());
-                    let _ = std::fs::write(&file, format!("{here}{}", if v { "outside" } else { "inside" }));
-                }
-                found.unwrap_or(true)
-            }
+        if let Some((a, b)) = said.strip_prefix(&here).and_then(|s| s.trim().split_once(' ')) {
+            return [a, b].map(|v| v == "outside");
         }
+        let found = [try_edges(gpu, false), try_edges(gpu, true)];
+        crate::log!("pictures begin at the edge of their window: {found:?}, the second one maximised");
+        if let [Some(a), Some(b)] = found {
+            let word = |v| if v { "outside" } else { "inside" };
+            let _ = std::fs::create_dir_all(crate::settings::cache_dir());
+            let _ = std::fs::write(&file, format!("{here}{} {}", word(a), word(b)));
+        }
+        [found[0].unwrap_or(false), found[1].unwrap_or(true)]
     })
 }
 
 /// Put a window there whose inside is of one colour, and see where that begins. Nothing if it cannot be seen.
-fn try_edges(gpu: &Gpu) -> Option<bool> {
+fn try_edges(gpu: &Gpu, zoomed: bool) -> Option<bool> {
     unsafe {
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
-        // It only happens to windows that could have a title bar.
-        let (how, style) = (Some(Kind::Frame as u8 as usize as *const _), WS_OVERLAPPEDWINDOW);
-        let h = CreateWindowExW(ex, CLASS, w!("Edges"), style, 0, 0, 60, 30, None, None, Some(instance()), how).ok()?;
-        let none = DWMNCRP_DISABLED.0;
-        let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &none as *const _ as _, 4);
-        let edge = client_rect(h).l - window_rect(h).l;
-        let see = || -> Option<bool> {
+        let how = Some(Kind::Frame as u8 as usize as *const _);
+        let style = if zoomed { WS_OVERLAPPEDWINDOW | WS_MAXIMIZE } else { WS_OVERLAPPEDWINDOW };
+        // Nobody is to be asked to draw anything meanwhile.
+        let idle = PUMP.replace(None);
+        TRIAL.set(true);
+        let h = CreateWindowExW(ex, CLASS, w!("Edges"), style, 0, 0, 60, 30, None, None, Some(instance()), how);
+        let see = |h: HWND| -> Option<bool> {
+            let none = DWMNCRP_DISABLED.0;
+            let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &none as *const _ as _, 4);
             let s = Surface::new(gpu, h, 40, 20, 1.0).ok()?;
             s.fill(gpu, [0.85, 0.15, 0.45, 1.0]);
             s.present(gpu).ok()?;
-            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(h, if zoomed { SW_SHOWNA } else { SW_SHOWNOACTIVATE });
             for _ in 0..3 {
                 let _ = DwmFlush();
             }
-            let (at, d) = (window_rect(h), Dib::new(60, 1).ok()?);
-            d.grab_screen(IRect { l: at.l, t: at.t + 6, r: at.l + 60, b: at.t + 7 }).ok()?;
+            let (at, edge) = (window_rect(h), client_rect(h).l - window_rect(h).l);
+            if edge < 4 || at.w() > 400 || IsZoomed(h).as_bool() != zoomed {
+                return None;
+            }
+            // Further down than where either way it would begin.
+            let (d, y) = (Dib::new(60, 1).ok()?, at.t + edge + 3);
+            d.grab_screen(IRect { l: at.l, t: y, r: at.l + 60, b: y + 1 }).ok()?;
             let ours = |x: i32| {
                 let p = &d.pixels()[x as usize * 4..][..3];
                 p.iter().zip([115u8, 38, 217]).all(|(a, b)| a.abs_diff(b) < 24)
             };
             ours(edge + 4).then(|| ours(edge / 2))
         };
-        // Nobody is to be asked to draw anything meanwhile.
-        let idle = PUMP.replace(None);
-        let found = (edge >= 4).then(see).flatten();
-        let _ = DestroyWindow(h);
+        let found = h.as_ref().ok().and_then(|h| see(*h));
+        if let Ok(h) = h {
+            let _ = DestroyWindow(h);
+        }
+        TRIAL.set(false);
         PUMP.set(idle);
         found
     }
@@ -603,6 +617,10 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
         WM_GETMINMAXINFO => {
             let (w, k) = (SMALLEST.get(), GetDpiForWindow(h) as f32 / 96.0);
             let m = &mut *(lp.0 as *mut MINMAXINFO);
+            if TRIAL.get() {
+                (m.ptMaxPosition, m.ptMaxSize, m.ptMinTrackSize) = (POINT::default(), POINT { x: 60, y: 30 }, POINT { x: 1, y: 1 });
+                return Some(LRESULT(0));
+            }
             // The edges around it count as well.
             m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32 + 2 * border(h), y: (w.1 as f32 * k) as i32 + border(h) };
             let most = LARGEST.get();

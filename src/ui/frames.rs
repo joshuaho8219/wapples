@@ -390,9 +390,12 @@ fn idle_along(h: HWND, from: i32, to: i32, y: i32, k: f32) -> Result<bool, Busy>
 /// Find a window's buttons by what they look like: width in from the right, and height.
 fn by_look(h: HWND, f: &IRect, k: f32) -> Option<(i32, i32)> {
     let r = irect((f.r - (220.0 * k) as i32).max(f.l), f.t, f.r, (f.t + (52.0 * k) as i32).min(f.b));
-    let seen = |x: i32| unsafe { GetAncestor(WindowFromPoint(POINT { x, y: f.t + (18.0 * k) as i32 }), GA_ROOT) == h };
-    // With something in front of it, that is what would be looked at.
-    if ![12.0, 60.0, 130.0].iter().all(|x| seen(f.r - (x * k) as i32)) {
+    let seen = |x: f32, y: f32| unsafe {
+        let p = POINT { x: f.r - (x * k) as i32, y: f.t + (y * k) as i32 };
+        GetAncestor(WindowFromPoint(p), GA_ROOT) == h
+    };
+    // With something in front of any of it, that is what would be looked at.
+    if ![12.0, 60.0, 130.0].iter().all(|x| [2.0, 18.0, 36.0].iter().all(|y| seen(*x, *y))) {
         return None;
     }
     spot::buttons(&grab(r)?, k)
