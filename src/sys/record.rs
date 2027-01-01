@@ -280,9 +280,9 @@ impl Trouble {
 }
 
 /// Wait for a thread that is about to end, but not for ever: a device may never answer.
-fn finish(w: Option<JoinHandle<()>>) {
+fn finish(w: Option<JoinHandle<()>>, seconds: usize) {
     let Some(w) = w else { return };
-    for _ in 0..200 {
+    for _ in 0..seconds * 50 {
         if w.is_finished() {
             let _ = w.join();
             return;
@@ -347,7 +347,8 @@ impl Recording {
     /// The same, and wait for it, because there may be no later.
     pub fn end_now(&mut self) {
         self.end();
-        finish(self.work.take());
+        // The encoder may not even be ready yet.
+        finish(self.work.take(), 12);
     }
 }
 
@@ -393,30 +394,68 @@ impl Tape {
     }
 }
 
+/// Something of Media Foundation's on its way to another thread, which it does not mind.
+struct Sent<T>(T);
+unsafe impl<T> Send for Sent<T> {}
+
+/// Have something made on a thread of its own. The first time, it can take Windows seconds to get its
+/// encoders ready, and nobody who has begun to speak waits for that.
+fn meanwhile<T: 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Receiver<Result<Sent<T>>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(start().and_then(|_| f()).map(Sent));
+    });
+    rx
+}
+
 unsafe fn listen(path: &str, orders: &Receiver<Order>, tell: &impl Fn(Heard)) -> Result<String> {
     let mut mic = Mic::open()?;
-    let mut path = path.to_string();
-    let mut w = Tape::new(&mut path)?;
-    let mut meter = Meter::new(RATE, 1);
-    let (mut rest, mut s) = (false, vec![]);
-    loop {
-        match orders.recv_timeout(Duration::from_millis(40)) {
-            Ok(Order::Rest(on)) => rest = on,
-            Ok(Order::End) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {}
+    let mut file = path.to_string();
+    let making = meanwhile(move || Tape::new(&mut file).map(|t| (t, file)));
+    let mut tape: Option<(Tape, String)> = None;
+    // What is heard until there is something to put it on.
+    let mut early: Vec<i16> = vec![];
+    let begin = |t: Result<Sent<(Tape, String)>>, early: &mut Vec<i16>| -> Result<(Tape, String)> {
+        let (mut t, p) = t?.0;
+        for s in early.chunks(RATE as usize) {
+            t.hear(s)?;
         }
+        early.clear();
+        Ok((t, p))
+    };
+    let mut meter = Meter::new(RATE, 1);
+    let (mut rest, mut on, mut s) = (false, true, vec![]);
+    while on {
+        let order = orders.recv_timeout(Duration::from_millis(40));
         s.clear();
         if let Err(e) = mic.read(&mut s) {
             // It was pulled out. What there is until now is kept.
             crate::log!("microphone: {e}");
-            break;
+            on = false;
         }
         if !rest {
-            w.hear(&s)?;
             meter.add(&s, |v| tell(Heard::Loud(v)));
+            match &mut tape {
+                Some(t) => t.0.hear(&s)?,
+                None => early.extend(&s),
+            }
+        }
+        match order {
+            Ok(Order::Rest(r)) => rest = r,
+            Ok(Order::End) | Err(RecvTimeoutError::Disconnected) => on = false,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if tape.is_none() {
+            if let Ok(t) = making.try_recv() {
+                tape = Some(begin(t, &mut early)?);
+            }
         }
     }
-    w.end().map(|_| path)
+    let (t, p) = match tape {
+        Some(t) => t,
+        None => begin(making.recv().map_err(|_| missing())?, &mut early)?,
+    };
+    t.end().map(|_| p)
 }
 
 // ---- What is in a file -------------------------------------------------------------------------
@@ -470,6 +509,8 @@ pub enum Seen {
     /// There is a new picture in `last`.
     Picture,
     Photo(String),
+    /// A film is being made from now on.
+    Rolling,
     Film(String),
     Failed(Trouble),
 }
@@ -556,7 +597,7 @@ impl Drop for Camera {
     fn drop(&mut self) {
         // It ends when nobody can ask it for anything any more, and finishes a film first.
         self.orders = channel().0;
-        finish(self.work.take());
+        finish(self.work.take(), 5);
     }
 }
 
@@ -647,6 +688,8 @@ unsafe fn watch(
     let mut photo = None;
     // What is being filmed: where to, when it began, and the sound that goes with it.
     let mut out: Option<(String, Writer, i64, Option<Mic>)> = None;
+    // The same while it is being got ready.
+    let mut soon: Option<(String, Receiver<Result<Sent<Writer>>>, Option<Mic>)> = None;
     let (mut from, mut s) = (now(), vec![]);
     let end = |out: &mut Option<(String, Writer, i64, Option<Mic>)>| {
         let Some((path, w, ..)) = out.take() else { return };
@@ -665,18 +708,36 @@ unsafe fn watch(
             Ok(Do::EndFilm) => end(&mut out),
             Ok(Do::Film(p)) => {
                 let mic = Mic::open().inspect_err(|e| crate::log!("a film without sound: {e}")).ok();
-                let w = Writer::new(&p, mic.is_some(), Some(q)).inspect_err(|e| {
-                    crate::log!("film: {e}");
-                    let _ = std::fs::remove_file(&p);
-                    tell(Seen::Failed(trouble(e)));
-                });
-                out = w.ok().map(|w| (p, w, -1, mic));
+                let (to, sound) = (p.clone(), mic.is_some());
+                soon = Some((p, meanwhile(move || Writer::new(&to, sound, Some(q))), mic));
             }
             Err(TryRecvError::Disconnected) => {
                 end(&mut out);
+                if let Some((p, w, _)) = soon {
+                    drop(w.recv());
+                    let _ = std::fs::remove_file(p);
+                }
                 return Ok(());
             }
             Err(TryRecvError::Empty) => {}
+        }
+        if let Some(w) = soon.as_ref().and_then(|s| s.1.try_recv().ok()) {
+            let (p, _, mut mic) = soon.take().unwrap();
+            match w {
+                Ok(w) => {
+                    // What has been heard so far was before the film.
+                    if let Some(m) = &mut mic {
+                        m.read(&mut s)?;
+                    }
+                    out = Some((p, w.0, -1, mic));
+                    tell(Seen::Rolling);
+                }
+                Err(e) => {
+                    crate::log!("film: {e}");
+                    let _ = std::fs::remove_file(&p);
+                    tell(Seen::Failed(trouble(&e)));
+                }
+            }
         }
         let (mut flags, mut at, mut seen) = (0, 0, None);
         if let Err(e) = r.ReadSample(PICTURES, 0, None, Some(&mut flags), Some(&mut at), Some(&mut seen)) {

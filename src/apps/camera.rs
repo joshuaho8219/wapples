@@ -41,8 +41,9 @@ pub struct Booth {
     prefs: Prefs,
     dir: String,
     now: Option<(ID2D1Bitmap1, (u32, u32))>,
-    /// Since when a film is being made.
+    /// Since when a film is being made, and whether one is about to be.
     filming: Option<f64>,
+    soon: bool,
     /// When the picture is taken that is being counted down to, and when one was last.
     due: Option<f64>,
     flash: f64,
@@ -92,6 +93,7 @@ impl Booth {
             dir,
             now: None,
             filming: None,
+            soon: false,
             due: None,
             flash: -1.0,
             near: vec![],
@@ -142,7 +144,7 @@ impl Booth {
 
     /// The round button: take a picture, or begin or end a film.
     fn press(&mut self, now: f64) {
-        if self.now.is_none() {
+        if self.now.is_none() || self.soon {
             return;
         }
         if self.filming.take().is_some() {
@@ -159,7 +161,7 @@ impl Booth {
         let (films, Some(c)) = (self.prefs.films, &self.cam) else { return };
         if films {
             c.film(Some(&self.path("Movie", "mp4")));
-            self.filming = Some(now);
+            self.soon = true;
         } else {
             c.photo(&self.path("Photo", "jpg"));
             self.flash = now;
@@ -169,7 +171,7 @@ impl Booth {
     fn low(&mut self, ui: &mut Ui) {
         let (w, y) = (ui.w, ui.h - LOW * 0.5);
         let white = |a: f32| Color::WHITE.alpha(a);
-        let ready = self.now.is_some();
+        let ready = self.now.is_some() && !self.soon;
         if self.filming.is_none() {
             let r = rect(20.0, y - 15.0, 150.0, 30.0);
             if let Some(i) = ui.segment(tag("kind"), r, &["Photo", "Movie"], self.prefs.films as usize) {
@@ -324,13 +326,14 @@ impl App for Booth {
                         self.now = image::to_bitmap(&px, &cx.gpu).ok().map(|b| (b, size));
                     }
                 }
+                Seen::Rolling => (self.soon, self.filming) = (false, Some(now())),
                 Seen::Photo(p) | Seen::Film(p) => {
                     crate::log!("taken: {p}");
                     shell::note_recent(&p);
                     self.look();
                 }
                 Seen::Failed(t) => {
-                    (self.filming, self.due) = (None, None);
+                    (self.filming, self.soon, self.due) = (None, false, None);
                     if matches!(t, Trouble::Other(_)) && self.now.is_some() {
                         st.ask(Alert {
                             about: 1,
