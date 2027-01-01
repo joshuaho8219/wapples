@@ -240,7 +240,7 @@ impl Veil {
         let through = self.known == Known::Works;
         if let Some(f) = &self.frost {
             let k = win.scale;
-            f.fit(w * k, h * k, radius * k);
+            f.fit(win.inset, w * k, h * k, radius * k);
         }
         if self.blind {
             let m = cx.monitor_at(win.rect.l + win.rect.w() / 2, win.rect.t + win.rect.h() / 2);

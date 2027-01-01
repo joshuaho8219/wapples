@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub static LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 enum Out {
-    Comp { swap: IDXGISwapChain1, _target: IDCompositionTarget, _visual: IDCompositionVisual },
+    Comp { swap: IDXGISwapChain1, _target: IDCompositionTarget, visual: IDCompositionVisual },
     Layered { staging: ID3D11Texture2D, dib: Dib },
     Offscreen,
 }
@@ -51,7 +51,7 @@ impl Surface {
                 target.SetRoot(&visual)?;
                 dcomp.Commit()?;
                 let tex: ID3D11Texture2D = swap.GetBuffer(0)?;
-                return Self::finish(gpu, hwnd, w, h, scale, tex, Out::Comp { swap, _target: target, _visual: visual });
+                return Self::finish(gpu, hwnd, w, h, scale, tex, Out::Comp { swap, _target: target, visual });
             }
         }
         let tex = Tex::new(&gpu.d3d, w, h)?.tex;
@@ -112,6 +112,22 @@ impl Surface {
                 Ok(())
             }
         }
+    }
+
+    /// Show it this far from the corner of its window that the compositor counts from.
+    pub fn shift(&self, gpu: &Gpu, by: (i32, i32)) {
+        if let (Out::Comp { visual, .. }, Some(dcomp)) = (&self.out, &gpu.dcomp) {
+            unsafe {
+                let _ = visual.SetOffsetX2(by.0 as f32);
+                let _ = visual.SetOffsetY2(by.1 as f32);
+                let _ = dcomp.Commit();
+            }
+        }
+    }
+
+    /// All of it in one colour.
+    pub fn fill(&self, gpu: &Gpu, c: [f32; 4]) {
+        unsafe { gpu.ctx.ClearRenderTargetView(&self.rtv, &c) };
     }
 
     pub fn clear(&self, gpu: &Gpu) {

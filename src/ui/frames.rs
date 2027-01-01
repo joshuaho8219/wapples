@@ -132,6 +132,10 @@ enum Kind {
     Within { own: (i32, i32), left: Option<i32> },
 }
 
+/// There is nothing to click on at the left end of the row, but whether there is anything to see could not
+/// be told, because another window was in front of it.
+const UNSEEN: i32 = -1;
+
 /// The things that decide a window's title bar. When one changes, it needs looking at again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Form {
@@ -350,7 +354,7 @@ fn room_at_left(h: HWND, f: &IRect, own: (i32, i32), k: f32) -> Result<Option<i3
     // With something in front of it, that is what would be looked at.
     let seen = |x: i32| unsafe { GetAncestor(WindowFromPoint(POINT { x: f.l + x, y: mid }), GA_ROOT) == h };
     if ![px(4.0), need / 2, need].into_iter().all(seen) {
-        return Ok(None);
+        return Ok(Some(UNSEEN));
     }
     let from = px(4.0);
     let Some(row) = grab(irect(f.l + from, f.t, f.l + px(320.0).min(f.w() / 2), f.t + own.1)) else { return Ok(None) };
@@ -695,7 +699,7 @@ impl Frame {
     /// A name at the left end of the row may be longer now, and stick out from under what hides it. If there
     /// is no end to it, the buttons have to go to the other side.
     fn stretch(&mut self) {
-        let (Kind::Within { own, left: Some(to) }, Some(side)) = (self.kind, &self.side) else { return };
+        let (Kind::Within { own, left: Some(to @ 0..) }, Some(side)) = (self.kind, &self.side) else { return };
         let (r, from, px) = (self.at, self.past(to), |v: f32| (v * self.k) as i32);
         let (end, mid) = ((from + px(260.0)).min(r.w() - own.0), r.t + own.1 / 2);
         if end - from < px(GAP) || side.rows.len() != own.1 as usize || !self.seen(r.l + from, mid) {
@@ -730,7 +734,7 @@ impl Frame {
     /// there. Then they have to go to the other side.
     fn recheck(&mut self) -> bool {
         let Kind::Within { own, left: Some(_) } = self.kind else { return false };
-        let filled = matches!(idle_at_left(self.target, &self.at, own, self.k), Ok(false));
+        let filled = idle_at_left(self.target, &self.at, own, self.k).is_ok_and(|idle| !idle);
         if filled {
             self.reseat(None);
             self.sample();
@@ -741,6 +745,13 @@ impl Frame {
     /// Whether there is nothing in front of the window at a point of the screen.
     fn seen(&self, x: i32, y: i32) -> bool {
         unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == self.target }
+    }
+
+    /// Whether the left end of the row can be seen at last, apart from what has been put there.
+    fn revealed(&self) -> bool {
+        let Kind::Within { own, left: Some(UNSEEN) } = self.kind else { return false };
+        let at = |x: f32| unsafe { WindowFromPoint(POINT { x: self.at.l + (x * self.k) as i32, y: self.at.t + own.1 / 2 }) };
+        [4.0, ROOM * 0.5, ROOM + 4.0].into_iter().map(at).all(|w| w == self.pad.hwnd || unsafe { GetAncestor(w, GA_ROOT) } == self.target)
     }
 
     /// The strip's colour, and what to cover the window's own buttons and the left end of its row with.
@@ -766,7 +777,7 @@ impl Frame {
             Kind::Within { own: (w, h), left } => {
                 let rows = column(r.r - w - 3, h)?;
                 let side = match left {
-                    Some(to) => Some(Cover { w: to, rows: column(r.l + self.past(to), h)? }),
+                    Some(to) => Some(Cover { w: to.max(0), rows: column(r.l + self.past(to), h)? }),
                     None => None,
                 };
                 let color = tone(side.as_ref().map_or(&rows, |s| &s.rows));
@@ -823,10 +834,12 @@ impl Frame {
             let Some(f) = Foot::new(self.feet.len()) else { return false };
             self.feet.push(f);
         }
+        // Every look at the screen waits for the compositor, however small it is. So both corners at a time.
+        let (Some(low), high) = (grab(around(false)), upper.then(|| grab(around(true))).flatten()) else { return false };
         for f in &mut self.feet {
             let c = f.corner;
-            let (x, y) = (if c.left { r.l } else { r.r }, if c.top { r.t } else { r.b });
-            let Some(px) = grab(irect(x - rad, y - rad, x + rad, y + rad)) else { return false };
+            let Some(row) = (if c.top { high.as_ref() } else { Some(&low) }) else { return false };
+            let px = cut(row, if c.left { 0 } else { r.w() }, 2 * rad);
             // Further up there may be the menu bar, which is not what is behind the window.
             let beyond = if c.top && work.t > screen.t { (r.t - work.t).clamp(0, rad) } else { rad };
             let (p, at) = (patch(&px, rad, c, beyond, rim), f.at(&r, rad));
@@ -859,6 +872,12 @@ fn bare(target: HWND, x: i32, y: i32) -> bool {
     true
 }
 
+/// A square of a picture that is exactly as high, this far from its left end.
+fn cut(p: &Pixels, x: i32, side: i32) -> Pixels {
+    let (w, x, n) = (p.w as usize * 4, x as usize * 4, side as usize * 4);
+    Pixels { w: side as u32, h: p.h, data: p.data.chunks_exact(w).flat_map(|row| &row[x..x + n]).copied().collect() }
+}
+
 /// Copy part of the screen.
 fn grab(r: IRect) -> Option<Pixels> {
     let d = Dib::new(r.w(), r.h()).ok()?;
@@ -879,7 +898,11 @@ enum Later {
     Sample,
     /// A program that is still loading may put something where the round buttons are.
     Filled,
+    /// The corners of every window.
     Feet,
+    /// Those of this one, or whether what is behind them has changed.
+    Foot,
+    Fresh,
     /// The pointer has rested on the green button.
     Tile,
     /// The order of windows may have changed since it was last looked at.
@@ -1088,10 +1111,10 @@ impl Deck {
             for h in moved {
                 self.follow(h);
             }
-            let t = now();
-            let due: Vec<(isize, Later)> = self.later.iter().filter(|l| l.0 <= t).map(|l| (l.1, l.2)).collect();
-            self.later.retain(|l| l.0 > t);
-            for (h, what) in due {
+            // One thing at a time, so that a window on the move never has to wait for long.
+            let next = (0..self.later.len()).min_by(|a, b| self.later[*a].0.total_cmp(&self.later[*b].0));
+            if let Some(i) = next.filter(|i| self.later[*i].0 <= now()) {
+                let (_, h, what) = self.later.remove(i);
                 self.due(h, what);
             }
         }
@@ -1350,6 +1373,12 @@ impl Deck {
             Later::Examine => self.examine(h),
             Later::Sample => {
                 if let Some(i) = self.find(h).filter(|i| self.frames[*i].shown) {
+                    if self.frames[i].revealed() {
+                        // To see what is there, what has been put there has to go for a moment.
+                        self.frames[i].hide();
+                        self.after(0.03, h, Later::Examine);
+                        return;
+                    }
                     if self.frames[i].recheck() {
                         self.frames[i].place(self.want.round);
                         self.draw(i);
@@ -1374,6 +1403,7 @@ impl Deck {
                 self.watch_left(h);
             }
             Later::Feet => self.feet(),
+            Later::Foot | Later::Fresh => self.foot(h, what == Later::Fresh),
             Later::Order => self.refocus(),
             Later::Corners => self.freshen(),
             Later::Tile => {
@@ -1400,7 +1430,7 @@ impl Deck {
 
     /// Something has moved or gone, and there may be more to see of the windows behind it.
     fn uncover(&mut self) {
-        for h in self.frames.iter().filter(|f| f.unsure).map(|f| id(f.target)).collect::<Vec<_>>() {
+        for h in self.frames.iter().filter(|f| f.unsure || f.left() == Some(UNSEEN)).map(|f| id(f.target)).collect::<Vec<_>>() {
             self.after(0.2, h, Later::Sample);
         }
     }
@@ -1516,23 +1546,37 @@ impl Deck {
     }
 
     /// Patch the corners of every window at rest. What is behind one may be another that has
-    /// just been moved, so they are all done together.
+    /// just been moved, so none is left out.
     fn feet(&mut self) {
-        let (round, alive) = (self.want.round, self.want.alive);
-        for f in self
-            .frames
-            .iter_mut()
-            .filter(|f| f.shown && id(f.target) != self.moving && self.drag.as_ref().is_none_or(|d| d.target != id(f.target)))
-        {
-            if !f.round_feet(round, alive) {
-                f.drop_feet();
-            } else {
-                f.feet_on = true;
-            }
-            f.place(round);
+        for h in self.frames.iter().filter(|f| f.shown).map(|f| id(f.target)).collect::<Vec<_>>() {
+            self.after(0.0, h, Later::Foot);
         }
         self.lull = 0;
-        self.look_again();
+    }
+
+    /// Patch the corners of one window, or just renew the patches that are there.
+    fn foot(&mut self, h: isize, again: bool) {
+        let (round, alive, held) = (self.want.round, self.want.alive, self.drag.as_ref().map_or(self.moving, |d| d.target));
+        let Some(f) = self.find(h).map(|i| &mut self.frames[i]).filter(|f| f.shown && h != held) else { return };
+        if again && !f.feet_on {
+            return;
+        }
+        let was = f.feet_on;
+        if !f.round_feet(round, alive) {
+            f.drop_feet();
+        } else {
+            f.feet_on = true;
+        }
+        if !again || f.feet_on != was {
+            f.place(round);
+        }
+        let (changed, restless) = (f.changed, f.feet_on && f.restless);
+        if changed {
+            self.lull = 0;
+        }
+        if restless && !self.later.iter().any(|l| l.2 == Later::Corners) {
+            self.look_again();
+        }
     }
 
     /// Nothing says so when what another window shows changes, and with it what belongs on a corner in
@@ -1551,15 +1595,10 @@ impl Deck {
     }
 
     fn freshen(&mut self) {
-        let (round, alive, held) = (self.want.round, self.want.alive, self.drag.as_ref().map_or(self.moving, |d| d.target));
-        let mut news = false;
-        for f in self.frames.iter_mut().filter(|f| f.shown && f.feet_on && f.restless && id(f.target) != held) {
-            if !f.round_feet(round, alive) {
-                f.drop_feet();
-            }
-            news |= f.changed;
+        self.lull += 1;
+        for h in self.frames.iter().filter(|f| f.shown && f.feet_on && f.restless).map(|f| id(f.target)).collect::<Vec<_>>() {
+            self.after(0.0, h, Later::Fresh);
         }
-        self.lull = if news { 0 } else { self.lull + 1 };
         self.look_again();
     }
 

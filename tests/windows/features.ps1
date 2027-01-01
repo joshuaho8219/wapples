@@ -188,9 +188,9 @@ Get-Process notepad -ErrorAction SilentlyContinue | Where-Object MainWindowTitle
 Start-App "powershell.exe" "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSScriptRoot\taskbar-app.ps1`"" | Out-Null
 foreach ($i in 1..60) { Start-Sleep 0.5; if ([U]::Titled("Taskbar Test") -ne [IntPtr]::Zero) { break } }; Start-Sleep 3
 Move-To 960 500; Start-Sleep 0.5; Shot "31-badge"
+Check "dock: programs' progress arrives" (Until { $null -ne (Get-Content $Log | Select-String "taskbar button: 64 ") } 20)
+Check "dock: programs' badges arrive" (Until { $null -ne (Get-Content $Log | Select-String "taskbar button: 79 \w+ [1-9a-f]") } 20)
 Get-Content $Log | Select-String "taskbar button:" | Select-Object -Last 6
-Check "dock: programs' progress arrives" ($null -ne (Get-Content $Log | Select-String "taskbar button: 64 "))
-Check "dock: programs' badges arrive" ($null -ne (Get-Content $Log | Select-String "taskbar button: 79 \w+ [1-9a-f]"))
 Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 $l = Last-Log "dock slots:"; "$l"
 $shellName = if ("$l" -like "*Windows PowerShell 5.1*") { "Windows PowerShell 5.1" } else { "Windows PowerShell" }

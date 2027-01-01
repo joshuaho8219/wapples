@@ -17,7 +17,7 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::Win32::System::WinRT::*;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
-use windows_numerics::Vector2;
+use windows_numerics::{Vector2, Vector3};
 
 crate::late! { "coremessaging.dll"
     fn CreateDispatcherQueueController(o: DispatcherQueueOptions, to: *mut *mut core::ffi::c_void) -> HRESULT = E_NOTIMPL;
@@ -91,8 +91,9 @@ impl Frost {
         })
     }
 
-    /// Fill a window of this size, whose corners are rounded.
-    pub fn fit(&self, w: f32, h: f32, radius: f32) {
+    /// Fill a window of this size, whose corners are rounded, and whose inside begins here.
+    pub fn fit(&self, at: (i32, i32), w: f32, h: f32, radius: f32) {
+        let _ = self.pane.SetOffset(Vector3 { X: at.0 as f32, Y: at.1 as f32, Z: 0.0 });
         let size = Vector2 { X: w, Y: h };
         let _ = self.pane.SetSize(size);
         let _ = self.shape.SetSize(size);

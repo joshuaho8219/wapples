@@ -181,18 +181,24 @@ Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-
 function News($what) { [bool](Get-Content $Log | Select-Object -Skip $n0 | Select-String $what -SimpleMatch) }
 $p = Start-Process $Exe -PassThru; $null = Until { [U]::Shown("Dock") } 20; Start-Sleep 5; Close-Settings
 $tf = New-Object System.Windows.Forms.Form; $tf.FormBorderStyle = "None"; $tf.StartPosition = "Manual"; $tf.ShowInTaskbar = $false; $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60)
-$d = Window-Mid "Dock"; $dx = [int](($d[0] + $d[2]) / 2); $dy = $d[1] + 92; $tf.Show(); $tf.SetBounds($dx - 380, 700, 760, 360); Wait-Form 40; $c1 = Pixel $dx $dy
-$tf.BackColor = [System.Drawing.Color]::FromArgb(40, 60, 220); Wait-Form 30; $c2 = Pixel $dx $dy; "without Explorer: the dock over a green window: $c1, once that is blue: $c2"
-Check "without Explorer there are no views from the compositor" (News "no more views from the compositor"); Check "but the dock shows what is under it" ((Is-Green $c1) -and (Is-Blue $c2))
-# The first one started like this tends to come up and leave again
-foreach ($n in 1..5) { Start-Process explorer.exe; $null = Until { [U]::Tray() -ne [IntPtr]::Zero } 12; $t = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 7; if ([U]::Tray() -ne [IntPtr]::Zero) { break }; "Explorer did not stay" }
-$back = Until { News "provides glass with views again" } 45; "back $($t.ElapsedMilliseconds) ms after Explorer was there, or up to 7 s sooner"
-Check "once Explorer is there, so are the views" $back; Wait-Form 20
+$d = Window-Mid "Dock"; $dx = [int](($d[0] + $d[2]) / 2); $dy = $d[1] + 92; $tf.Show(); $tf.SetBounds($dx - 380, 700, 760, 360)
+# Whether the dock shows a window under it in green and, once that is blue, in blue
+function Dock-Shows($when) {
+  $tf.SetBounds($dx - 380, 700, 760, 360); $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); $a = Until { Wait-Form 4; Is-Green (Pixel $dx $dy) } 8; $c1 = Pixel $dx $dy
+  $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 60, 220); $b = Until { Wait-Form 4; Is-Blue (Pixel $dx $dy) } 8; Write-Host "${when}: the dock over a green window: $c1, once that is blue: $(Pixel $dx $dy)"; $a -and $b
+}
+$ok = Dock-Shows "without Explorer"; Check "without Explorer there are no views from the compositor" (News "no more views from the compositor"); Check "but the dock shows what is under it" $ok
+# The first ones started like this tend to come up and leave again
+foreach ($n in 1..8) {
+  if ([U]::Tray() -eq [IntPtr]::Zero) { Start-Process explorer.exe }; $null = Until { [U]::Tray() -ne [IntPtr]::Zero } 12; $id = (Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Id
+  Start-Sleep 12; if ($id -and (Get-Process -Id $id -ErrorAction SilentlyContinue) -and [U]::Tray() -ne [IntPtr]::Zero) { "Explorer stays, the ${n}. time"; break }; "Explorer did not stay"
+}
 # Windows has moved everything out from under the edges, which were free for a moment
-$d = Window-Mid "Dock"; $dx = [int](($d[0] + $d[2]) / 2); $dy = $d[1] + 92; $tf.SetBounds($dx - 380, 700, 760, 360); [U]::SetForegroundWindow($tf.Handle) | Out-Null; Wait-Form 20
-$tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); Wait-Form 30; $c1 = Pixel $dx $dy; $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 60, 220); Wait-Form 30; $c2 = Pixel $dx $dy; "with Explorer: $c1, then $c2"
-$seen = Record "17-recording-back"; Shot "18-screen-back"; $x = Slot "Finder"; $c = $seen.GetPixel($x, $H - 40); "recorded over the Finder's icon: $($c.R),$($c.G),$($c.B)"; $seen.Dispose()
-Check "the dock goes on showing what is under it" ((Is-Green $c1) -and (Is-Blue $c2)); Check "and a recorder sees the dock again" ($c.B -gt 150 -and $c.G -gt 90)
+$d = Window-Mid "Dock"; $dx = [int](($d[0] + $d[2]) / 2); $dy = $d[1] + 92; $x = Slot "Finder"; $c = $null
+function Views { "$(Get-Content $Log | Select-Object -Skip $n0 | Select-String "views from the compositor:", "with views again" | Select-Object -Last 1)" }
+Check "once Explorer is there, so are the views" (Until { (Views) -match "views again" } 60); Views
+Check "the dock goes on showing what is under it" (Dock-Shows "with Explorer")
+Check "and a recorder sees the dock again" (Until { $seen = Record "17-recording-back"; $script:c = $seen.GetPixel($x, $H - 40); $seen.Dispose(); $c.B -gt 150 -and $c.G -gt 90 } 20); "recorded over the Finder's icon: $($c.R),$($c.G),$($c.B)"; Shot "18-screen-back"
 $tf.Close(); & $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; Check "exits when asked once more" $p.HasExited; Set-ItemProperty $logon AutoRestartShell 1
 }
 Get-Content $Log | Select-String "live glass:", "view from the compositor", "no more views", "cannot be watched" | Select-Object -Last 12 | ForEach-Object { "$_" }

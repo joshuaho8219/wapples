@@ -345,6 +345,8 @@ impl App {
                 }
                 if let Some(t) = &self.cx.tray {
                     t.stay_first();
+                    // Explorer may not be done yet.
+                    self.cx.after(Tick::TrayFirst, 0.25);
                 }
             }
             EVENT_SYSTEM_FOREGROUND => {
@@ -524,6 +526,11 @@ impl App {
             Tick::Glass => {
                 if cx.live.away() && !std::mem::replace(&mut self.glass_asked, true) {
                     cx.live.try_again();
+                }
+            }
+            Tick::TrayFirst => {
+                if let Some(t) = &cx.tray {
+                    t.stay_first();
                 }
             }
             Tick::TaskbarAgain => {

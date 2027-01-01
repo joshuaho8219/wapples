@@ -45,6 +45,8 @@ pub struct Window {
     pub rect: IRect,
     pub scale: f32,
     pub surface: Option<Surface>,
+    /// From where the compositor counts to the inside of the window.
+    pub inset: (i32, i32),
     visible: bool,
 }
 
@@ -237,13 +239,14 @@ impl Window {
             }
             let square = DWMWCP_DONOTROUND.0;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &square as *const _ as _, 4);
-            let mut w = Window { hwnd, kind, rect, scale, surface: None, visible: false };
+            let mut w = Window { hwnd, kind, rect, scale, surface: None, visible: false, inset: (0, 0) };
             if framed {
                 // The part inside the invisible edges is all that is ever drawn on.
                 w.rect = client_rect(hwnd);
             }
             if kind != Kind::Sensor {
                 w.surface = Some(Surface::new(gpu, hwnd, w.rect.w() as u32, w.rect.h() as u32, scale)?);
+                w.line_up(gpu);
             }
             Ok(w)
         }
@@ -273,7 +276,7 @@ impl Window {
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             let off = 1i32;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
-            Some(Window { hwnd, kind: Kind::Overlay, rect, scale, surface: None, visible: false })
+            Some(Window { hwnd, kind: Kind::Overlay, rect, scale, surface: None, visible: false, inset: (0, 0) })
         }
     }
 
@@ -298,7 +301,7 @@ impl Window {
             .ok()?;
             let off = 1i32;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
-            Some(Window { hwnd, kind: Kind::Overlay, rect: IRect::default(), scale: 1.0, surface: None, visible: false })
+            Some(Window { hwnd, kind: Kind::Overlay, rect: IRect::default(), scale: 1.0, surface: None, visible: false, inset: (0, 0) })
         }
     }
 
@@ -311,7 +314,7 @@ impl Window {
             SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA).ok()?;
             let off = 1i32;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
-            Some(Window { hwnd, kind: Kind::Sensor, rect: IRect::default(), scale: 1.0, surface: None, visible: false })
+            Some(Window { hwnd, kind: Kind::Sensor, rect: IRect::default(), scale: 1.0, surface: None, visible: false, inset: (0, 0) })
         }
     }
 
@@ -330,7 +333,7 @@ impl Window {
             let _ = SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
             let off = 1i32;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
-            Some(Window { hwnd, kind: Kind::Ground, rect, scale, surface: None, visible: false })
+            Some(Window { hwnd, kind: Kind::Ground, rect, scale, surface: None, visible: false, inset: (0, 0) })
         }
     }
 
@@ -344,7 +347,15 @@ impl Window {
             let (title, me) = (w!("Desktop Keyboard"), Some(instance()));
             let hwnd = CreateWindowExW(ex, GROUND, title, WS_POPUP, 0, 0, 1, 1, None, None, me, how).ok()?;
             SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA).ok()?;
-            Some(Window { hwnd, kind: Kind::Ground, rect: IRect { l: 0, t: 0, r: 1, b: 1 }, scale: 1.0, surface: None, visible: false })
+            Some(Window {
+                hwnd,
+                kind: Kind::Ground,
+                rect: IRect { l: 0, t: 0, r: 1, b: 1 },
+                scale: 1.0,
+                surface: None,
+                visible: false,
+                inset: (0, 0),
+            })
         }
     }
 
@@ -391,12 +402,27 @@ impl Window {
         let r = client_rect(self.hwnd);
         let same = (r.w(), r.h()) == (self.rect.w(), self.rect.h()) && scale == self.scale;
         (self.rect, self.scale) = (r, scale);
+        self.line_up(gpu);
         if same || r.is_empty() {
             return Ok(());
         }
         match &mut self.surface {
             Some(s) => s.resize(gpu, r.w() as u32, r.h() as u32, scale),
             None => Ok(()),
+        }
+    }
+
+    /// See to it that what is drawn is where the inside of the window is.
+    fn line_up(&mut self, gpu: &Gpu) {
+        if matches!(self.kind, Kind::Frame | Kind::Fixed) && counts_edges(gpu) {
+            let (out, seen) = (window_rect(self.hwnd), client_rect(self.hwnd));
+            let d = (seen.l - out.l, seen.t - out.t);
+            if d != self.inset && !IRect::is_empty(&seen) {
+                self.inset = d;
+                if let Some(s) = &self.surface {
+                    s.shift(gpu, d);
+                }
+            }
         }
     }
 
@@ -453,6 +479,68 @@ pub fn show_pixels(h: HWND, p: &Pixels, at: (i32, i32)) {
     if let Ok(d) = Dib::new(p.w as i32, p.h as i32) {
         d.write(&p.data);
         let _ = d.push_at(h, at);
+    }
+}
+
+/// Windows 11 has pictures begin where the inside of their window does. Windows 10 has them begin at its outer
+/// edge, at least where nobody wants a frame drawn around it. Which it is is tried once for each update of
+/// Windows 10, with a few pixels in a corner of the screen.
+fn counts_edges(gpu: &Gpu) -> bool {
+    static KNOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if os_build() >= 22000 || gpu.dcomp.is_none() {
+        return false;
+    }
+    *KNOWN.get_or_init(|| {
+        use crate::sys::reg;
+        let part = reg::read_dword(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR").unwrap_or(0);
+        let (file, here) = (crate::settings::cache_dir().join("edges.txt"), format!("{}.{part}: ", os_build()));
+        let said = std::fs::read_to_string(&file).unwrap_or_default();
+        match said.strip_prefix(&here) {
+            Some(s) => s.trim() == "outside",
+            None => {
+                let found = try_edges(gpu);
+                crate::log!("pictures begin at the edge of their window: {found:?}");
+                if let Some(v) = found {
+                    let _ = std::fs::create_dir_all(crate::settings::cache_dir());
+                    let _ = std::fs::write(&file, format!("{here}{}", if v { "outside" } else { "inside" }));
+                }
+                found.unwrap_or(true)
+            }
+        }
+    })
+}
+
+/// Put a window there whose inside is of one colour, and see where that begins. Nothing if it cannot be seen.
+fn try_edges(gpu: &Gpu) -> Option<bool> {
+    unsafe {
+        let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+        let (how, style) = (Some(Kind::Frame as u8 as usize as *const _), WS_POPUP | WS_THICKFRAME);
+        let h = CreateWindowExW(ex, CLASS, w!("Edges"), style, 0, 0, 60, 30, None, None, Some(instance()), how).ok()?;
+        let none = DWMNCRP_DISABLED.0;
+        let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &none as *const _ as _, 4);
+        let edge = client_rect(h).l - window_rect(h).l;
+        let see = || -> Option<bool> {
+            let s = Surface::new(gpu, h, 40, 20, 1.0).ok()?;
+            s.fill(gpu, [0.85, 0.15, 0.45, 1.0]);
+            s.present(gpu).ok()?;
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            for _ in 0..3 {
+                let _ = DwmFlush();
+            }
+            let (at, d) = (window_rect(h), Dib::new(60, 1).ok()?);
+            d.grab_screen(IRect { l: at.l, t: at.t + 6, r: at.l + 60, b: at.t + 7 }).ok()?;
+            let ours = |x: i32| {
+                let p = &d.pixels()[x as usize * 4..][..3];
+                p.iter().zip([115u8, 38, 217]).all(|(a, b)| a.abs_diff(b) < 24)
+            };
+            ours(edge + 4).then(|| ours(edge / 2))
+        };
+        // Nobody is to be asked to draw anything meanwhile.
+        let idle = PUMP.replace(None);
+        let found = (edge >= 4).then(see).flatten();
+        let _ = DestroyWindow(h);
+        PUMP.set(idle);
+        found
     }
 }
 

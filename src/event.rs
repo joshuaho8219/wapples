@@ -156,6 +156,8 @@ pub enum Tick {
     TaskbarRecheck,
     /// See whether Explorer has shown its taskbar again while it started.
     TaskbarAgain,
+    /// See whether Explorer's taskbar has come in front of the stand-in that receives tray icons.
+    TrayFirst,
     Edges,
     SubmenuOpen,
     SaveSettings,
