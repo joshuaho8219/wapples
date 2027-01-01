@@ -54,7 +54,7 @@ $d = "C:\probe"; $env:WAPPLES_VERBOSE = "1"
 '@ | Set-Content "$d\inner.ps1" -Encoding utf8
 
 "==== An ordinary user"
-$pw = "Wa1!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+$pw = "Wa1!" + [guid]::NewGuid().ToString("N").Substring(0, 10)
 net user wtest $pw /add | Out-Null; net localgroup "Remote Desktop Users" wtest /add | Out-Null
 $ts = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server"
 Set-ItemProperty $ts fDenyTSConnections 0; Set-ItemProperty "$ts\WinStations\RDP-Tcp" UserAuthentication 0; Set-ItemProperty "$ts\WinStations\RDP-Tcp" SecurityLayer 0
@@ -82,24 +82,6 @@ if (Theirs) {
 }
 Stop-Process $m -Force -ErrorAction SilentlyContinue
 
-"==== An Explorer with a user's rights in an administrator's session, as in the features test"
-function Try-It($when) {
-  foreach ($who in "admin", "user") {
-    $n = (Get-Content $Log -ErrorAction SilentlyContinue).Count; $t = [Diagnostics.Stopwatch]::StartNew()
-    if ($who -eq "admin") { $q = Start-Process $Exe -ArgumentList "--check-glass" -PassThru; $null = $q.Handle } else { $q = Get-Process -Id ([User]::Start("`"$Exe`" --check-glass")); $null = $q.Handle }
-    $null = $q.WaitForExit(9000); "$when, ${who}: exit $($q.ExitCode) after $($t.ElapsedMilliseconds) ms  $(@(Get-Content $Log -ErrorAction SilentlyContinue | Select-Object -Skip $n) -join ' // ')"
-  }
-}
-Try-It "before"
-Set-ItemProperty "HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon" AutoRestartShell 0
-Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3; Try-It "without one"
-foreach ($try in 1..4) {
-  [User]::Start("$env:SystemRoot\explorer.exe") | Out-Null
-  foreach ($i in 1..12) { Start-Sleep 1; if ([U]::Tray() -ne [IntPtr]::Zero) { break } }
-  Start-Sleep 6; $x = Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($x) { "try ${try}: Explorer $([User]::Level($x.Id)), taskbar $([U]::Tray() -ne [IntPtr]::Zero)"; Try-It "try $try"; Start-Sleep 10; Try-It "try $try, later" } else { "try ${try}: it did not stay" }
-}
-Get-WinEvent -FilterHashtable @{ LogName = "Application"; Level = 2; StartTime = (Get-Date).AddMinutes(-9) } -ErrorAction SilentlyContinue | Select-Object -First 12 | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $(($_.Message -replace '\s+', ' ').Substring(0, [Math]::Min(300, ($_.Message -replace '\s+', ' ').Length)))" }
 "finished"
 Copy-Item "$d\shots\*.png" $Out -ErrorAction SilentlyContinue
 Finish
