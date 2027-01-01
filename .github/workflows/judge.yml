@@ -1,0 +1,29 @@
+# For now: the largest model takes the exam of everyday requests in src/logic/talk.rs. It has no room on the
+# machine where the others took it.
+name: judge
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/judge.yml"]
+permissions:
+  contents: read
+jobs:
+  judge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          TOKEN: ${{ github.token }}
+        run: |
+          url=$(curl -sfL -H "Authorization: Bearer $TOKEN" https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b13885 | jq -r '.assets[].browser_download_url' | grep -E 'bin-ubuntu-x64\.(tar\.gz|zip)$' | head -1)
+          echo "$url"; mkdir engine; curl -sfL -o engine/a "$url"; (cd engine && (tar xzf a 2>/dev/null || unzip -q a))
+          curl -sfL -o m.gguf https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf
+          echo "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8  m.gguf" | sha256sum -c
+          cargo test --lib --no-run 2>&1 | tail -2
+          bin=$(dirname "$(find engine -name llama-server -type f | head -1)")
+          LD_LIBRARY_PATH=$bin nohup "$bin/llama-server" -m m.gguf --host 127.0.0.1 --port 18081 --api-key secret -c 8192 --offline -np 1 > engine.log 2>&1 &
+          for i in $(seq 1 300); do curl -s -m 2 http://127.0.0.1:18081/health | grep -q ok && break; sleep 1; done
+          tail -3 engine.log
+          WAPPLES_MODEL=18081:secret cargo test --lib a_real_model -- --nocapture 2>&1 | grep --line-buffered -E "^ |^BAD|right|error|panicked" || true
+          tail -5 engine.log
