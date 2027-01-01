@@ -9,9 +9,9 @@ use crate::gfx::*;
 use crate::logic::docklayout::{layout, max_growth, Params, Slot};
 use crate::logic::taskbutton::State;
 use crate::logic::tile;
-use crate::settings::{IconStyle, Pin};
+use crate::settings::Pin;
 use crate::sys::appbar::{AppBar, Edge};
-use crate::sys::apps::{LIBRARY, SETTINGS, TRASH};
+use crate::sys::apps::{LIBRARY, SETTINGS, TRASH, TRASH_FULL};
 use crate::sys::jumplist::Section;
 use crate::sys::win::{hw, id, Monitor};
 use crate::ui::menu::{Item, MenuRequest, Place, ROW};
@@ -857,7 +857,7 @@ impl Dock {
                 v.push(Item::new(if e.windows > 0 { "New Window" } else { "Open" }, Cmd::NewWindow(key.clone())));
                 if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty() && !a.aumid.contains('!')) {
                     v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", a.path), vec![])));
-                    v.push(Item::new("Show in File Explorer", Cmd::Reveal(a.path.clone())));
+                    v.push(Item::new("Show in Finder", Cmd::Reveal(a.path.clone())));
                 }
                 v.push(Item::separator());
                 v.push(if e.pinned {
@@ -874,11 +874,11 @@ impl Dock {
             Some(e) if e.what == What::Trash => {
                 anchor = self.slot_screen(w, &self.slots[hit.unwrap()]);
                 v.push(Item::new("Open", Cmd::Open("shell:RecycleBinFolder".into())));
-                v.push(Item::new("Empty Recycle Bin…", Cmd::EmptyTrash).enabled(cx.status.trash_items > 0));
+                v.push(Item::new("Empty Trash…", Cmd::EmptyTrash).enabled(cx.status.trash_items > 0));
             }
             Some(e) if e.what == What::Library => {
                 anchor = self.slot_screen(w, &self.slots[hit.unwrap()]);
-                v.push(Item::new("Open Library", Cmd::Library));
+                v.push(Item::new("Open Launchpad", Cmd::Library));
                 v.push(Item::new("Search", Cmd::Search));
                 v.push(Item::separator());
                 v.push(Item::new("Dock Settings…", Cmd::Settings("Dock")));
@@ -1064,7 +1064,6 @@ impl Dock {
         let peak = if cx.cfg.dock.magnify { cx.cfg.dock.magnification } else { 1.0 };
         let sizes = if peak > 1.05 { vec![rest_px, (self.icon() * peak * k).round() as u32] } else { vec![rest_px] };
         let base = bar.bottom() - PAD_BOTTOM;
-        let style = cx.cfg.dock.icons;
         let dragging = self.drag.as_ref().filter(|d| d.live);
         let mut badges = std::mem::take(&mut self.badges);
         badges.retain(|h, _| cx.desk.find(*h).is_some());
@@ -1090,22 +1089,16 @@ impl Dock {
             } else if self.mag.value < 0.001 {
                 r = r.snap(k);
             }
-            self.draw_entry(cx, &c, e, r, op, &sizes, style, ink);
+            self.draw_entry(cx, &c, e, r, op, &sizes, ink);
             if e.what == What::App && e.windows > 0 {
                 draw_button_extras(cx, &c, &cx.desk.handles(&e.key), r, op, &mut badges);
             }
             if self.press == Some(i) || self.drop_on == Some(i) {
                 c.fill_round(r, r.w * tile::RADIUS, if self.drop_on == Some(i) { cx.accent.alpha(0.38) } else { Color::BLACK.alpha(0.24) });
             }
-            // A dot for running apps, stretched into a pill under the one in use.
+            // A dot for running apps.
             if e.what == What::App && e.windows > 0 && lifted.is_none() {
-                let active = cx.desk.active_win().is_some_and(|w| w.key == e.key);
-                let w = if active { 14.0 } else { 4.0 };
-                c.fill_round(
-                    rect(s.x + s.size * 0.5 - w * 0.5, bar.bottom() - 6.5, w, 3.5),
-                    1.75,
-                    ink.alpha(if active { 0.92 } else { 0.55 }),
-                );
+                c.circle(s.x + s.size * 0.5, bar.bottom() - 5.0, 2.0, ink.alpha(0.80 * op));
             }
         }
         if let Some(r) = label {
@@ -1123,39 +1116,13 @@ impl Dock {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_entry(&self, cx: &mut Ctx, c: &Canvas, e: &Entry, r: Rect, op: f32, sizes: &[u32], style: IconStyle, ink: Color) {
+    fn draw_entry(&self, cx: &mut Ctx, c: &Canvas, e: &Entry, r: Rect, op: f32, sizes: &[u32], ink: Color) {
         let want = (r.w * c.scale()).round() as u32;
-        if matches!(e.what, What::Library | What::Trash) {
-            builtin_tile(cx, &e.key, sizes, style);
-        }
-        match cx.icon(&e.key, sizes, want) {
+        let key = if e.what == What::Trash && cx.status.trash_items > 0 { TRASH_FULL } else { &e.key };
+        match cx.icon(key, sizes, want) {
             Some(ic) => draw_icon(c, ic, r, op),
             None => c.fill_round(r.inset(1.0, 1.0), r.w * tile::RADIUS, ink.alpha(0.10 * op)),
         }
-        let sym = match e.what {
-            What::Library => Sym::Apps,
-            What::Trash => Sym::Trash,
-            _ => return,
-        };
-        let col = match style {
-            // Matches the single tone other clear icons take on.
-            IconStyle::Clear => {
-                if cx.dark {
-                    Color::WHITE
-                } else {
-                    hex(0x292c34)
-                }
-            }
-            IconStyle::Tiles | IconStyle::Original if e.what == What::Trash => hex(0x4a5160),
-            _ => Color::WHITE,
-        };
-        if e.what == What::Trash && cx.status.trash_items > 0 {
-            // Scraps of paper peeking over the rim.
-            let s = r.w;
-            c.fill_round(rect(r.x + s * 0.36, r.y + s * 0.20, s * 0.15, s * 0.18), s * 0.02, col.alpha(0.42 * op));
-            c.fill_round(rect(r.x + s * 0.49, r.y + s * 0.17, s * 0.15, s * 0.20), s * 0.02, col.alpha(0.62 * op));
-        }
-        c.symbol_w(sym, r.inset(r.w * 0.20, r.w * 0.20), col.alpha(op), 0.95);
     }
 }
 
@@ -1190,25 +1157,6 @@ fn draw_button_extras(cx: &Ctx, c: &Canvas, wins: &[isize], r: Rect, op: f32, ca
 }
 
 const BOUNCE: f32 = 0.52;
-
-/// Render the backing tile for a built-in icon; its symbol is drawn as vectors on top.
-pub fn builtin_tile(cx: &mut Ctx, key: &str, sizes: &[u32], style: IconStyle) {
-    for &n in sizes {
-        if cx.apps.has(key, n) {
-            continue;
-        }
-        let backing = match (style, key) {
-            (IconStyle::Clear, _) => tile::Backing::clear(cx.dark),
-            (IconStyle::Dark, _) => tile::Backing::plain(true),
-            (_, TRASH) => tile::Backing::plain(false),
-            _ => tile::Backing { top: hex(0x8a7bf0), bottom: hex(0x4b5fd6), alpha: 1.0 },
-        };
-        let px = tile::compose(None, n, IconStyle::Tiles, cx.dark, Some(backing));
-        if let Ok(b) = image::to_bitmap(&px, &cx.gpu) {
-            cx.apps.put(key, n, b);
-        }
-    }
-}
 
 /// Whether any visible app window reaches under `r`.
 pub fn covered(cx: &Ctx, r: IRect) -> bool {

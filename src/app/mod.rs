@@ -607,7 +607,7 @@ impl App {
         let fg = unsafe { GetForegroundWindow() };
         let r = window_rect(fg);
         let real = !fg.is_invalid()
-            && !matches!(class_name(fg).as_str(), "Progman" | "WorkerW" | "WapplesSurface" | "Shell_TrayWnd")
+            && !matches!(class_name(fg).as_str(), "Progman" | "WorkerW" | "WapplesSurface" | "Shell_TrayWnd" | "#32769")
             && unsafe { IsWindowVisible(fg).as_bool() }
             && style(fg) & WS_CAPTION.0 != WS_CAPTION.0
             && !is_cloaked(fg);
@@ -849,7 +849,7 @@ impl Pacer {
 fn default_pins() -> Vec<Pin> {
     let win = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let pf = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
-    let mut v = vec![Pin { name: "File Explorer".into(), path: shell::explorer_path(), ..Default::default() }];
+    let mut v = vec![Pin { name: "Finder".into(), path: shell::explorer_path(), ..Default::default() }];
     for (n, p) in [
         ("Microsoft Edge", format!(r"{pf}\Microsoft\Edge\Application\msedge.exe")),
         ("Notepad", format!(r"{win}\System32\notepad.exe")),

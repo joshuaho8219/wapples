@@ -22,7 +22,7 @@ const MAX_ROWS: usize = 9;
 const ICON: f32 = 30.0;
 const INPUT: Style = Style::new(21.0).medium();
 /// Round buttons beside the field, shown until something is typed.
-const SIDE: [(Sym, &str); 3] = [(Sym::Apps, "Library"), (Sym::Overview, "Overview"), (Sym::Controls, "Settings")];
+const SIDE: [(Sym, &str); 3] = [(Sym::Apps, "Launchpad"), (Sym::Overview, "Overview"), (Sym::Controls, "Settings")];
 
 #[derive(Clone, Debug)]
 enum Look {
@@ -194,7 +194,8 @@ impl Search {
                 });
             }
             for (i, a) in cx.apps.installed.iter().enumerate() {
-                if let Some(s) = fuzzy::score(&q, &a.name) {
+                let s = fuzzy::score(&q, &a.name).max(fuzzy::score(&q, &a.also).filter(|_| !a.also.is_empty()));
+                if let Some(s) = s {
                     let key = cx.apps.keys[i].clone();
                     let running = !cx.desk.of(&key).is_empty();
                     v.push(Hit {
@@ -502,7 +503,7 @@ fn actions() -> Vec<(&'static str, Sym, Cmd)> {
         ("Show Desktop", Sym::Window, Cmd::ShowDesktop),
         ("Overview of Windows", Sym::Overview, Cmd::Overview),
         ("Task Manager", Sym::Info, Cmd::Open("taskmgr.exe".into())),
-        ("Empty Recycle Bin", Sym::Trash, Cmd::EmptyTrash),
+        ("Empty Trash", Sym::Trash, Cmd::EmptyTrash),
         ("Capture Screen", Sym::Capture, Cmd::Keys(vec![VK_LWIN, VK_LSHIFT, VK_S])),
         ("Clipboard History", Sym::File, Cmd::Keys(vec![VK_LWIN, VK_V])),
         ("Wapples Settings", Sym::Droplet, Cmd::Settings("Glass")),

@@ -5,6 +5,7 @@ use crate::event::{Btn, Ev};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::beadart::{render as render_beads, Button};
+use crate::logic::icons;
 use crate::settings::*;
 use crate::sys::{autostart, reg};
 use crate::ui::menu::{on_accent, Item, MenuRequest, Place};
@@ -250,8 +251,8 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
                         "As the Windows taskbar does.",
                         Ctl::Toggle(|s| s.dock.click_minimizes, |s, v| s.dock.click_minimizes = v),
                     ),
-                    row("Show Library", "", Ctl::Toggle(|s| s.dock.show_library, |s, v| s.dock.show_library = v)),
-                    row("Show Recycle Bin", "", Ctl::Toggle(|s| s.dock.show_trash, |s, v| s.dock.show_trash = v)),
+                    row("Show Launchpad", "", Ctl::Toggle(|s| s.dock.show_library, |s, v| s.dock.show_library = v)),
+                    row("Show Trash", "", Ctl::Toggle(|s| s.dock.show_trash, |s, v| s.dock.show_trash = v)),
                 ],
             ),
         ],
@@ -360,7 +361,7 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
             vec![
                 row("Search", "", Ctl::Hotkey(|s| &mut s.shortcuts.search)),
                 row("Overview", "", Ctl::Hotkey(|s| &mut s.shortcuts.overview)),
-                row("Library", "", Ctl::Hotkey(|s| &mut s.shortcuts.library)),
+                row("Launchpad", "", Ctl::Hotkey(|s| &mut s.shortcuts.library)),
                 row("Control Center", "", Ctl::Hotkey(|s| &mut s.shortcuts.control_center)),
                 row("Next window of this app", "", Ctl::Hotkey(|s| &mut s.shortcuts.next_window)),
             ],
@@ -430,6 +431,7 @@ pub struct Prefs {
     scroll: f32,
     total: f32,
     thumbs: Vec<ID2D1Bitmap1>,
+    fruit: Option<(u32, ID2D1Bitmap1)>,
     beads: Option<(bool, bool, ID2D1Bitmap1)>,
     active: bool,
     dirty: bool,
@@ -458,6 +460,7 @@ impl Prefs {
             scroll: 0.0,
             total: 0.0,
             thumbs: vec![],
+            fruit: None,
             beads: None,
             active: true,
             dirty: true,
@@ -751,7 +754,13 @@ impl Prefs {
             );
             hits.push((Hit::Page(i), r));
         }
-        c.symbol(Sym::Logo, rect(EDGE + 20.0, EDGE + 16.0, 25.0, 25.0), side_ink);
+        let px = (30.0 * k).round() as u32;
+        if self.fruit.as_ref().is_none_or(|f| f.0 != px) {
+            self.fruit = image::to_bitmap(&icons::orange(px), &gpu).ok().map(|b| (px, b));
+        }
+        if let Some((_, b)) = &self.fruit {
+            c.bitmap(b, rect(EDGE + 16.0, EDGE + 12.0, 30.0, 30.0).snap(k), 1.0);
+        }
         c.text("Wapples", rect(EDGE + 53.0, EDGE + 14.0, 120.0, 28.0), Style::new(15.0).semi(), side_ink);
 
         let sheet = rect(EDGE + SIDE, EDGE + 7.0, W - SIDE - 7.0, self.h - 14.0);

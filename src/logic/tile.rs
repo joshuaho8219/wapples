@@ -160,14 +160,13 @@ pub fn canvas_size(size: u32) -> u32 {
 
 /// Render an icon at `size` pixels, shadow included. `icon` may be absent for a blank tile.
 pub fn compose(icon: Option<&Pixels>, size: u32, style: IconStyle, dark: bool, backing: Option<Backing>) -> Pixels {
-    let full = canvas_size(size);
-    let mut out = Pixels::new(full, full);
     let info = icon.and_then(|i| analyze(i).map(|a| (i, a)));
-    let half = size as f32 * 0.5;
-    let c = full as f32 * 0.5;
 
     if let (IconStyle::Original, Some((ic, a)), true) = (style, &info, backing.is_none()) {
         // Untouched artwork: just fit its bounds, no tile.
+        let full = canvas_size(size);
+        let mut out = Pixels::new(full, full);
+        let c = full as f32 * 0.5;
         let k = size as f32 * 0.94 / a.bounds.w.max(a.bounds.h);
         let (cx, cy) = (a.bounds.x + a.bounds.w * 0.5, a.bounds.y + a.bounds.h * 0.5);
         for y in 0..full {
@@ -197,24 +196,46 @@ pub fn compose(icon: Option<&Pixels>, size: u32, style: IconStyle, dark: bool, b
         (*ic, b.x + b.w * 0.5, b.y + b.h * 0.5, k)
     });
 
+    on_tile(size, &bg, |px, py| {
+        let (ic, gx, gy, k) = glyph?;
+        let g = fetch(ic, gx, gy, k, px, py);
+        Some(if clear { monochrome(g, is_full, dark) } else { g })
+    })
+}
+
+/// A tile from artwork that was drawn for it: the right size already, and filling it edge to edge.
+pub fn art(px: &Pixels, size: u32, style: IconStyle, dark: bool) -> Pixels {
+    let clear = style == IconStyle::Clear;
+    let bg = if clear { Backing::clear(dark) } else { Backing { top: Color::CLEAR, bottom: Color::CLEAR, alpha: 0.0 } };
+    let half = px.w as f32 * 0.5;
+    on_tile(size, &bg, |x, y| {
+        let g = px.bilinear(half + x, half + y);
+        Some(if clear { monochrome(g, true, dark) } else { g })
+    })
+}
+
+/// Draw the tile itself: outline, backing, glass rim and shadow. `content` gives the pixel at a
+/// distance from the tile's centre.
+fn on_tile(size: u32, bg: &Backing, content: impl Fn(f32, f32) -> Option<[f32; 4]>) -> Pixels {
+    let full = canvas_size(size);
+    let mut out = Pixels::new(full, full);
+    let half = size as f32 * 0.5;
+    let c = full as f32 * 0.5;
     let (sigma, drop) = (size as f32 * 0.045, size as f32 * 0.035);
+    let solid = if bg.alpha == 0.0 { 1.0 } else { bg.alpha.max(0.4) };
     for y in 0..full {
         for x in 0..full {
             let (px, py) = (x as f32 + 0.5 - c, y as f32 + 0.5 - c);
             let d = outline(px, py, half);
             let cover = (0.5 - d).clamp(0.0, 1.0);
             let sd = outline(px, py - drop, half).max(0.0);
-            let shadow = 0.26 * bg.alpha.max(0.4) * (-sd * sd / (2.0 * sigma * sigma)).exp() * (1.0 - cover);
+            let shadow = 0.26 * solid * (-sd * sd / (2.0 * sigma * sigma)).exp() * (1.0 - cover);
             let mut col = [0.0, 0.0, 0.0, shadow];
             if cover > 0.0 {
                 let t = (py + half) / size as f32;
                 let b = bg.top.mix(bg.bottom, t.clamp(0.0, 1.0));
                 let mut c4 = [b.b * bg.alpha, b.g * bg.alpha, b.r * bg.alpha, bg.alpha];
-                if let Some((ic, gx, gy, k)) = glyph {
-                    let mut g = fetch(ic, gx, gy, k, px, py);
-                    if clear {
-                        g = monochrome(g, is_full, dark);
-                    }
+                if let Some(g) = content(px, py) {
                     for i in 0..4 {
                         c4[i] = g[i] + c4[i] * (1.0 - g[3]);
                     }

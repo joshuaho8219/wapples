@@ -4,6 +4,7 @@ use crate::ctx::*;
 use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
+use crate::logic::icons;
 use crate::logic::text::duration;
 use crate::sys::appbar::{AppBar, Edge};
 use crate::sys::win::Monitor;
@@ -22,6 +23,7 @@ const BOLD: Style = Style::new(13.0).semi().center();
 const CLOCK: Style = Style::new(13.0).medium().center().tabular();
 /// Width of the item that holds menus there was no room for.
 const MORE: f32 = 26.0;
+const FRUIT: f32 = 20.0;
 /// Tray icons beyond this many fold behind a chevron.
 const TRAY_SHOWN: usize = 5;
 
@@ -71,6 +73,8 @@ pub struct Bar {
     tray_open: bool,
     tray_bmps: HashMap<(u32, u32), (u32, ID2D1Bitmap1)>,
     tip: Option<Window>,
+    /// The orange that opens the system menu, and the size in pixels it was drawn at.
+    orange: Option<(u32, ID2D1Bitmap1)>,
     suspended: bool,
     dirty: bool,
 }
@@ -99,6 +103,7 @@ impl Bar {
             tray_open: false,
             tray_bmps: HashMap::new(),
             tip: None,
+            orange: None,
             suspended: false,
             dirty: true,
         };
@@ -554,7 +559,7 @@ impl Bar {
                     Item::new("Keep in Dock", Cmd::Pin(key.clone()))
                 });
                 if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty() && !a.aumid.contains('!')) {
-                    v.push(Item::new("Show in File Explorer", Cmd::Reveal(a.path.clone())));
+                    v.push(Item::new("Show in Finder", Cmd::Reveal(a.path.clone())));
                 }
                 v.push(Item::separator());
                 v.push(Item::new(format!("Quit {name}"), Cmd::QuitApp(key)));
@@ -626,7 +631,7 @@ impl Bar {
                 v.push(Item::separator());
                 v.push(Item::new("This PC", Cmd::Open("shell:MyComputerFolder".into())));
                 v.push(Item::new("Network", Cmd::Open("shell:NetworkPlacesFolder".into())));
-                v.push(Item::new("Recycle Bin", Cmd::Open("shell:RecycleBinFolder".into())));
+                v.push(Item::new("Trash", Cmd::Open("shell:RecycleBinFolder".into())));
                 v
             }
             What::Window => {
@@ -747,6 +752,10 @@ impl Bar {
         } else {
             s.clear(&gpu);
         }
+        let px = (FRUIT * k).round() as u32;
+        if self.orange.as_ref().is_none_or(|o| o.0 != px) {
+            self.orange = image::to_bitmap(&icons::orange(px), &gpu).ok().map(|b| (px, b));
+        }
         let c = s.canvas(&gpu);
         if !cx.cfg.bar.background {
             // A whisper of contrast behind the text; barely visible, but it keeps thin type legible.
@@ -763,7 +772,11 @@ impl Bar {
             }
             let mid = |s: f32| Rect::from_center(r.cx(), h * 0.5, s, s).snap(k);
             match cell.what {
-                What::Logo => c.symbol(Sym::Logo, mid(19.0), ink),
+                What::Logo => {
+                    if let Some((_, b)) = &self.orange {
+                        c.bitmap(b, mid(FRUIT), 1.0);
+                    }
+                }
                 What::App => c.text(&cell.text, r, BOLD, ink),
                 What::Clock => c.text(&cell.text, r, CLOCK, ink),
                 What::Search => c.symbol(Sym::Search, mid(16.5), ink),

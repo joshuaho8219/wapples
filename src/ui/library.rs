@@ -48,7 +48,7 @@ impl Library {
         let h = h.min(m.work.h() as f32 / k - 40.0);
         let (pw, ph) = (((w + EDGE * 2.0) * k) as i32, ((h + EDGE * 2.0) * k) as i32);
         let (x, y) = (m.work.l + (m.work.w() - pw) / 2, m.work.t + (m.work.h() - ph) / 2);
-        let win = Window::new(&cx.gpu, Kind::Focus, "Library", irect(x, y, x + pw, y + ph), k).ok()?;
+        let win = Window::new(&cx.gpu, Kind::Focus, "Launchpad", irect(x, y, x + pw, y + ph), k).ok()?;
         let plate = cx.snapshot(&win);
         let luma = plate.as_ref().map_or(0.5, |p| p.luma.get());
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.34, 0.84);
@@ -99,8 +99,13 @@ impl Library {
 
     pub fn filter(&mut self, cx: &mut Ctx) {
         let q = self.field.text.trim().to_string();
-        let hits: Vec<(i32, usize)> =
-            cx.apps.installed.iter().enumerate().filter_map(|(i, a)| fuzzy::score(&q, &a.name).map(|s| (s, i))).collect();
+        let hits: Vec<(i32, usize)> = cx
+            .apps
+            .installed
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| fuzzy::score(&q, &a.name).max(fuzzy::score(&q, &a.also).filter(|_| !a.also.is_empty())).map(|s| (s, i)))
+            .collect();
         let mut v: Vec<(i32, String, String)> =
             hits.into_iter().map(|(s, i)| (s, cx.apps.register_installed(i), cx.apps.installed[i].name.clone())).collect();
         if !q.is_empty() {
@@ -236,7 +241,7 @@ impl Library {
                         if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty()) {
                             v.push(Item::separator());
                             v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", a.path), vec![])));
-                            v.push(Item::new("Show in File Explorer", Cmd::Reveal(a.path.clone())));
+                            v.push(Item::new("Show in Finder", Cmd::Reveal(a.path.clone())));
                         }
                         let (sx, sy) = crate::sys::win::cursor();
                         cx.cmd(Cmd::Menu(MenuRequest { items: v, anchor: irect(sx, sy, sx + 1, sy + 1), place: Place::At, owner: 3 }));

@@ -25,6 +25,8 @@ pub struct InstalledApp {
     pub id: String,
     /// Target executable, for desktop apps.
     pub exe: String,
+    /// What Windows calls it, where Wapples uses another name.
+    pub also: String,
 }
 
 pub(super) unsafe fn take(p: PWSTR) -> String {
@@ -56,12 +58,15 @@ pub fn installed_apps() -> Vec<InstalledApp> {
             for it in batch.into_iter().flatten() {
                 let Ok(name) = it.GetDisplayName(SIGDN_NORMALDISPLAY) else { continue };
                 let Ok(pid) = it.GetDisplayName(SIGDN_PARENTRELATIVEPARSING) else { continue };
-                let mut a = InstalledApp { name: take(name), id: take(pid), exe: String::new() };
+                let mut a = InstalledApp { name: take(name), id: take(pid), ..Default::default() };
                 if let Ok(st) = it.BindToHandler::<_, IPropertyStore>(None, &BHID_PropertyStore) {
                     a.exe = prop_string(&st, &PKEY_Link_TargetParsingPath).unwrap_or_default();
                 }
                 if a.id.eq_ignore_ascii_case(EXPLORER_ID) {
                     a.exe = explorer_path();
+                }
+                if let Some(n) = crate::logic::icons::nickname(&super::apps::id_key(&a.id)) {
+                    a.also = std::mem::replace(&mut a.name, n.into());
                 }
                 // The folder also lists documentation and web links.
                 let e = a.exe.to_lowercase();

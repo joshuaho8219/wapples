@@ -7,15 +7,14 @@ use super::shell::{IconSource, InstalledApp};
 use super::win::*;
 use super::work::{Job, Workers};
 use crate::gfx::{image, Gpu};
+use crate::logic::icons;
 use crate::logic::pixels::Pixels;
 use crate::settings::{IconStyle, Pin};
 use std::collections::{HashMap, HashSet};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
-pub const LIBRARY: &str = "wapples:library";
-pub const TRASH: &str = "wapples:trash";
-pub const SETTINGS: &str = "wapples:settings";
+pub use crate::logic::icons::{FILES, LIBRARY, SETTINGS, TRASH, TRASH_FULL};
 
 #[derive(Clone, Debug, Default)]
 pub struct App {
@@ -107,17 +106,11 @@ impl Apps {
     }
 
     pub fn name(&self, key: &str) -> String {
-        match key {
-            LIBRARY => "Library".into(),
-            TRASH => "Recycle Bin".into(),
-            SETTINGS => "Wapples Settings".into(),
-            _ => self
-                .map
-                .get(key)
-                .map(|a| a.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| key.rsplit(['\\', ':']).next().unwrap_or(key).trim_end_matches(".exe").to_string()),
+        if let Some(n) = icons::nickname(key) {
+            return n.into();
         }
+        let name = self.map.get(key).map(|a| a.name.clone()).filter(|n| !n.is_empty());
+        name.unwrap_or_else(|| key.rsplit(['\\', ':']).next().unwrap_or(key).trim_end_matches(".exe").to_string())
     }
 
     pub fn set_name(&mut self, key: &str, name: String) {
@@ -200,7 +193,7 @@ impl Apps {
         if let Some(&i) = hit {
             name = self.installed[i].name.clone();
         } else if exe.to_lowercase().ends_with(r"\explorer.exe") {
-            name = "File Explorer".into();
+            name = "Finder".into();
         } else if aumid.is_none() && !exe.is_empty() && self.named.insert(key.clone()) {
             work.send(Job::Name { key: key.clone(), path: exe.clone() });
         } else if aumid.is_some() {
@@ -244,7 +237,9 @@ impl Apps {
             for s in &missing {
                 self.asked.insert((key.to_string(), *s));
             }
-            work.send(Job::Icon { key: key.to_string(), sources: self.sources(key), sizes: missing, style, dark });
+            let art = icons::drawn(key, style);
+            let sources = if art.is_some() { vec![] } else { self.sources(key) };
+            work.send(Job::Icon { key: key.to_string(), sources, art, sizes: missing, style, dark });
         }
         // The smallest version that does not need enlarging, else the biggest there is.
         let mut have: Vec<u32> = sizes.iter().copied().filter(|s| self.icons.contains_key(&(key.to_string(), *s))).collect();
@@ -279,14 +274,5 @@ impl Apps {
     pub fn evict_files(&mut self) {
         self.icons.retain(|k, _| !k.0.starts_with("file:"));
         self.asked.retain(|k| !k.0.starts_with("file:"));
-    }
-
-    pub fn has(&self, key: &str, size: u32) -> bool {
-        self.icons.contains_key(&(key.to_string(), size))
-    }
-
-    pub fn put(&mut self, key: &str, size: u32, bmp: ID2D1Bitmap1) {
-        self.icons.insert((key.to_string(), size), Icon { bmp, size });
-        self.asked.insert((key.to_string(), size));
     }
 }

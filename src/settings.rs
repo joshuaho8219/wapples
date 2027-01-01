@@ -63,7 +63,7 @@ impl CornerAction {
     pub const ALL: [(CornerAction, &'static str); 8] = [
         (CornerAction::None, "Off"),
         (CornerAction::Overview, "Overview"),
-        (CornerAction::Library, "Library"),
+        (CornerAction::Library, "Launchpad"),
         (CornerAction::Search, "Search"),
         (CornerAction::ControlCenter, "Control Center"),
         (CornerAction::ShowDesktop, "Show Desktop"),

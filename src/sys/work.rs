@@ -5,6 +5,7 @@ use super::jumplist::Section;
 use super::services::*;
 use super::shell::{self, IconSource, InstalledApp};
 use super::wall::{WallJob, WallResult};
+use crate::logic::icons::{finished, Drawn};
 use crate::logic::pixels::Pixels;
 use crate::logic::tile;
 use crate::settings::{IconStyle, Pin};
@@ -18,6 +19,8 @@ pub enum Job {
     Icon {
         key: String,
         sources: Vec<IconSource>,
+        /// Drawn by Wapples instead of taken from the app.
+        art: Option<Drawn>,
         sizes: Vec<u32>,
         style: IconStyle,
         dark: bool,
@@ -162,7 +165,10 @@ fn run(j: Job) -> Option<Reply> {
     Some(match j {
         Job::IndexApps => Reply::Apps(shell::installed_apps()),
         Job::ImportPins => Reply::Pins(shell::taskbar_pins()),
-        Job::Icon { key, sources, sizes, style, dark } => {
+        Job::Icon { key, art: Some(d), sizes, style, dark, .. } => {
+            Reply::Icon { key, tiles: sizes.iter().map(|&n| finished(d, n, style, dark)).collect() }
+        }
+        Job::Icon { key, sources, sizes, style, dark, .. } => {
             let px = sources.iter().find_map(|s| shell::icon_pixels(s, 256));
             let backing = px.is_none().then(|| tile::Backing::tinted(tile::hue_for(&key)));
             let mut b = Some(backing);
