@@ -235,17 +235,30 @@ impl Default for Bar {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Windows {
-    /// Mac-style title bars: round buttons on the left, a centred title, and rounder corners.
+    /// Mac-style title bars: round buttons, a centred title, and rounder corners.
     #[serde(alias = "beads")]
     pub frames: bool,
     /// Show the title where there is nothing but a title bar. Programs that keep tabs or tools up there
     /// never get one.
     pub titles: bool,
+    /// Those programs get a bar on top for the round buttons, rather than having them in their own row.
+    pub bar: bool,
 }
 
 impl Default for Windows {
     fn default() -> Self {
-        Windows { frames: true, titles: true }
+        Windows { frames: true, titles: true, bar: false }
+    }
+}
+
+impl Windows {
+    /// Room to keep free above windows that fill the screen, for bars on top of them. In DIPs.
+    pub fn headroom(&self) -> f32 {
+        if self.frames && self.bar {
+            crate::logic::framing::STRIP
+        } else {
+            0.0
+        }
     }
 }
 

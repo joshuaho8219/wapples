@@ -112,8 +112,21 @@ impl App {
                 Reply::Do(v) => cx.cmds.extend(v),
                 Reply::Focus => cx.after(Tick::WindowsChanged, 0.0),
                 // Whoever it is for finds it with the next frame.
-                Reply::LiveFrame if self.dock.blind() => cx.after(Tick::Watch, 0.0),
-                Reply::LiveFrame => {}
+                Reply::LiveFrame => {
+                    if self.dock.blind() {
+                        cx.after(Tick::Watch, 0.0);
+                    }
+                    self.mind_glass();
+                }
+                Reply::LiveBack(good) => {
+                    self.glass_asked = false;
+                    if good {
+                        cx.live.come_back();
+                        self.look_again();
+                    } else {
+                        self.mind_glass();
+                    }
+                }
             }
         }
     }
@@ -475,6 +488,11 @@ impl App {
                 if self.shell_tray != id(tray) {
                     crate::log!("taking over from a new taskbar");
                     self.shell_tray = id(tray);
+                    // Whatever glass was missing may be back along with it.
+                    self.glass_tries = 0;
+                    if cx.live.away() {
+                        cx.after(Tick::Glass, 3.0);
+                    }
                     // The new Explorer starts without anybody's icons, and does not always ask for them.
                     if cx.tray.is_some() {
                         self.own_announce = cx.now;
@@ -502,6 +520,11 @@ impl App {
                 self.bands.iter_mut().for_each(AppBar::register);
                 self.cx.after(Tick::Edges, 1.0);
                 self.refresh_windows();
+            }
+            Tick::Glass => {
+                if cx.live.away() && !std::mem::replace(&mut self.glass_asked, true) {
+                    cx.live.try_again();
+                }
             }
             Tick::TaskbarAgain => {
                 // Explorer has its taskbar long before it is done with it. What it does in the meantime can

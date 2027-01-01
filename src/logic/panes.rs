@@ -104,7 +104,7 @@ pub static ALL: &[Pane] = &[
         more: "multitasking",
         find: &[
             ("Dock", "icon size magnify hide taskbar launchpad"),
-            ("Window frames", "title bars round buttons traffic lights names titles"),
+            ("Window frames", "title bars round buttons traffic lights names titles position tabs browser bar on top"),
             ("Desktop icons", "size"),
             ("Make room for widgets", "rainmeter skins gadgets move icons aside"),
             ("Hot corners", "overview"),

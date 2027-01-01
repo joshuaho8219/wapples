@@ -171,6 +171,22 @@ $d = Window-Mid "Dock"; Check "the dock also follows it without the compositor's
 Wall $red; Start-Sleep 1; & $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; Check "exits when asked, the last time" $p.HasExited
 Check "the live wallpaper stays when Wapples goes" (Is-Red (Pixel 1000 700)); Shot "14-after"
 Stop-Process $live -Force; Get-Process wapples -ErrorAction SilentlyContinue | Stop-Process -Force
+
+# ---- Explorer comes later than Wapples, as it can at sign-in. Until it does, Windows lets nobody capture a window
+$logon = "HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon"; Set-ItemProperty $logon AutoRestartShell 0
+Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3; $n0 = @(Get-Content $Log).Count
+function News($what) { [bool](Get-Content $Log | Select-Object -Skip $n0 | Select-String $what -SimpleMatch) }
+$p = Start-Process $Exe -PassThru; $null = Until { [U]::Shown("Dock") } 20; Start-Sleep 5; Close-Settings
+$tf = New-Object System.Windows.Forms.Form; $tf.FormBorderStyle = "None"; $tf.StartPosition = "Manual"; $tf.ShowInTaskbar = $false; $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60)
+$d = Window-Mid "Dock"; $dx = [int](($d[0] + $d[2]) / 2); $dy = $d[1] + 92; $tf.Show(); $tf.SetBounds($dx - 380, 700, 760, 360); Wait-Form 40; $c1 = Pixel $dx $dy
+$tf.BackColor = [System.Drawing.Color]::FromArgb(40, 60, 220); Wait-Form 30; $c2 = Pixel $dx $dy; "without Explorer: the dock over a green window: $c1, once that is blue: $c2"
+Check "without Explorer there are no views from the compositor" (News "no more views from the compositor"); Check "but the dock shows what is under it" ((Is-Green $c1) -and (Is-Blue $c2))
+Start-Process explorer.exe; $t = [Diagnostics.Stopwatch]::StartNew(); $back = Until { News "provides glass with views again" } 45; "back $($t.ElapsedMilliseconds) ms after Explorer was started"
+Check "once Explorer is there, so are the views" $back; Wait-Form 20
+$tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); Wait-Form 30; $c1 = Pixel $dx $dy; $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 60, 220); Wait-Form 30; $c2 = Pixel $dx $dy; "with Explorer: $c1, then $c2"
+$seen = Record "17-recording-back"; Shot "18-screen-back"; $x = Slot "Finder"; $c = $seen.GetPixel($x, $H - 40); "recorded over the Finder's icon: $($c.R),$($c.G),$($c.B)"; $seen.Dispose()
+Check "the dock goes on showing what is under it" ((Is-Green $c1) -and (Is-Blue $c2)); Check "and a recorder sees the dock again" ($c.B -gt 150 -and $c.G -gt 90)
+$tf.Close(); & $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; Check "exits when asked once more" $p.HasExited; Set-ItemProperty $logon AutoRestartShell 1
 Get-Content $Log | Select-String "live glass:", "view from the compositor", "no more views", "cannot be watched" | Select-Object -Last 12 | ForEach-Object { "$_" }
 Finish
 exit $script:fail

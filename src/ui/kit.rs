@@ -10,7 +10,7 @@ use crate::event::{Btn, Ev};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::accel;
-use crate::logic::framing::{button_at, lights, near_buttons, Button, Lights, FIRST, LIGHTS, STRIP};
+use crate::logic::framing::{button_at, lights, near_buttons, Button, Lights, Order, FIRST, LIGHTS, STRIP};
 use crate::sys::win::*;
 use crate::ui::field::Field;
 use crate::ui::menu::{on_accent, Item, MenuRequest, Place};
@@ -980,10 +980,10 @@ impl Pane {
         self.dirty = true;
     }
 
-    /// Like any other maximised window, this one then has a title strip above it, which has the buttons.
+    /// Like any other maximised window, this one may then have a bar above it, which has the buttons.
     pub fn see_cap(&mut self, cx: &Ctx) {
         let room = self.zoomed && has_headroom(self.win.hwnd, STRIP);
-        let capped = room && cx.cfg.windows.frames && crate::sys::core::running();
+        let capped = room && cx.cfg.windows.headroom() > 0.0 && crate::sys::core::running();
         self.dirty |= capped != self.capped;
         self.capped = capped;
     }
@@ -1349,7 +1349,7 @@ impl Pane {
         let bald = self.app.bald();
         if !capped && !spec.bare && !bald {
             let able = [true, true, spec.sizes()];
-            let look = Lights { active: ui.st.active, hover: self.near, pressed: self.pressing, able, dark: th.dark };
+            let look = Lights { order: Order::Usual, active: ui.st.active, hover: self.near, pressed: self.pressing, able, dark: th.dark };
             let k = ui.c.scale();
             if self.lights.as_ref().is_none_or(|l| l.0 != look) {
                 self.lights = image::to_bitmap(&lights(&look, k), &gpu).ok().map(|b| (look, b));

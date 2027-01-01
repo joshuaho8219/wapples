@@ -208,8 +208,15 @@ pub fn desktop(m: &Model) -> Vec<G> {
             vec![
                 row(
                     "Mac-style window frames",
-                    "Round buttons on the left of every window. Rest on the green one to tile.",
+                    "Round buttons on every window. Rest on the green one to tile.",
                     set(m, |s| &mut s.windows.frames),
+                ),
+                row(
+                    "Windows with tabs or tools at the top",
+                    "Where their round buttons go. In the title bar they are on the left if there is room, and on the right if not.",
+                    popup(vec!["In the title bar".into(), "In a bar above it".into()], s.windows.bar as usize, |m, v| {
+                        m.edit(|s| s.windows.bar = v == 1)
+                    }),
                 ),
                 row(
                     "Titles",

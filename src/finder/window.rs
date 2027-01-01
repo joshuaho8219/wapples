@@ -822,10 +822,10 @@ impl FileWindow {
         }
     }
 
-    /// Like any other maximised window, this one then has a title strip above it, which has the buttons.
+    /// Like any other maximised window, this one may then have a bar above it, which has the buttons.
     pub fn see_cap(&mut self, cx: &Ctx) {
         let room = self.zoomed && has_headroom(self.win.hwnd, STRIP);
-        let capped = room && cx.cfg.windows.frames && crate::sys::core::running();
+        let capped = room && cx.cfg.windows.headroom() > 0.0 && crate::sys::core::running();
         self.dirty |= capped != self.capped;
         self.capped = capped;
     }

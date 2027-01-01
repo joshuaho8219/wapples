@@ -7,7 +7,6 @@ use crate::ctx::*;
 use crate::event::{self, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::{image, wallpaper, Gpu};
-use crate::logic::framing::STRIP;
 use crate::settings::*;
 use crate::sys::appbar::AppBar;
 use crate::sys::core::EventHooks;
@@ -98,6 +97,9 @@ pub struct App {
     shell_gone: f64,
     /// How often it has been looked at again since it was hidden.
     settling: u32,
+    /// How often glass has tried to go back to the best way of watching, and whether it is about to know.
+    glass_tries: usize,
+    glass_asked: bool,
     /// "TaskbarCreated" broadcasts to ignore because we sent them.
     own_announce: f64,
     locked: bool,
@@ -154,6 +156,8 @@ impl App {
             shell_tray: taskbar::explorer_tray().map_or(0, id),
             shell_gone: 0.0,
             settling: 0,
+            glass_tries: 0,
+            glass_asked: false,
             own_announce: -10.0,
             locked: false,
             closed_by_click: -1.0,
@@ -395,9 +399,10 @@ impl App {
             cx.back.forget(b.tag());
         }
         self.bars = want.iter().enumerate().filter_map(|(i, m)| Bar::new(cx, m, i as u32)).collect();
-        // A maximised window needs somewhere for its strip to go, menu bar or not.
-        let bare = cx.monitors.iter().filter(|m| cx.cfg.windows.frames && !want.iter().any(|w| w.handle == m.handle));
-        self.bands = bare.filter_map(|m| AppBar::new(appbar::Edge::Top, m.rect, (STRIP * m.scale).round() as i32).ok()).collect();
+        // A maximised window needs somewhere for a bar to go, menu bar or not.
+        let band = cx.cfg.windows.headroom();
+        let bare = cx.monitors.iter().filter(|m| band > 0.0 && !want.iter().any(|w| w.handle == m.handle));
+        self.bands = bare.filter_map(|m| AppBar::new(appbar::Edge::Top, m.rect, (band * m.scale).round() as i32).ok()).collect();
         // New ones do not know of a game that has been there before them.
         self.check_fullscreen();
     }
@@ -420,6 +425,7 @@ impl App {
             calm: status::wants_less_motion(),
             round: windows_rounds(cx.gpu.software),
             titles: cx.cfg.windows.titles,
+            bars: cx.cfg.windows.bar,
             alive: cx.desk.alive,
             areas: monitors().iter().map(|m| m.work).collect(),
         });
@@ -434,12 +440,12 @@ impl App {
             }
             return;
         }
-        let strip = if cx.cfg.windows.frames { STRIP } else { 0.0 };
+        let band = cx.cfg.windows.headroom();
         let area = |m: &Monitor| {
             let bar = self.bars.iter().any(|b| b.monitor.handle == m.handle);
             let top = m.rect.t + if bar { (HEIGHT * m.scale).round() as i32 } else { 1 };
-            // Windows are kept clear of the menu bar by the height of their strip. Icons need not be.
-            let free = (m.work.t - (strip * m.scale).round() as i32).max(top);
+            // Windows may be kept clear of the menu bar by the height of a bar. Icons need not be.
+            let free = (m.work.t - (band * m.scale).round() as i32).max(top);
             Area { sheet: irect(m.rect.l, top, m.rect.r, m.rect.b - 1), icons: irect(m.work.l, free, m.work.r, m.work.b), k: m.scale }
         };
         let w = crate::ui::desktop::Wanted {
@@ -792,6 +798,16 @@ impl App {
             b.look(self.cx.now);
         }
         self.cx.after(Tick::Watch, 0.0);
+    }
+
+    /// Glass that had to fall back on another way of watching tries the best one again now and then. Programs
+    /// that record the screen may not see the glass until then.
+    pub(super) fn mind_glass(&mut self) {
+        const PAUSES: [f64; 7] = [4.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0];
+        if self.cx.live.away() && !self.glass_asked && !self.cx.timers.pending(Tick::Glass) {
+            self.cx.after(Tick::Glass, PAUSES[self.glass_tries.min(PAUSES.len() - 1)]);
+            self.glass_tries += 1;
+        }
     }
 
     /// Nobody is there to see any glass.

@@ -167,6 +167,8 @@ pub enum Tick {
     /// See whether there is still a reason to watch what is behind the glass.
     Watch,
     Backdrop,
+    /// See whether glass can go back to the best way of watching what is behind it.
+    Glass,
     DisplaySettled,
     MediaPoll,
     HotCorner,

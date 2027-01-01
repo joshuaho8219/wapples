@@ -35,9 +35,23 @@ pub const PITCH: f32 = 21.0;
 const DOT: f32 = 6.5;
 /// The picture of all three buttons, whose middle lies on the first button's row.
 pub const LIGHTS: (f32, f32) = (64.0, 22.0);
+/// What they take up at the end of a title row.
+pub const ROOM: f32 = FIRST + PITCH * 2.0 + 11.0;
+
+/// How the buttons are lined up, from left to right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Order {
+    /// Red, yellow, green, for the left end of a title row.
+    Usual,
+    /// The other way round for the right end, so that red is the outermost there too.
+    Mirrored,
+    /// Nothing but the red one, where there is no room for more.
+    Lone,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lights {
+    pub order: Order,
     pub active: bool,
     /// The pointer is over the group, which brings out the symbols.
     pub hover: bool,
@@ -52,7 +66,12 @@ pub struct Lights {
 pub fn lights(s: &Lights, k: f32) -> Pixels {
     let mut a = Art::sized((LIGHTS.0 * k).round() as u32, (LIGHTS.1 * k).round() as u32, k);
     for (i, b) in Button::ALL.into_iter().enumerate() {
-        let (x, y) = (LIGHTS.1 * 0.5 + i as f32 * PITCH, LIGHTS.1 * 0.5);
+        let slot = match s.order {
+            Order::Lone if i > 0 => break,
+            Order::Mirrored => 2 - i,
+            _ => i,
+        };
+        let (x, y) = (LIGHTS.1 * 0.5 + slot as f32 * PITCH, LIGHTS.1 * 0.5);
         let m = a.circle(x, y, DOT);
         let lit = s.able[i] && (s.active || s.hover);
         let base = match (lit, s.dark) {
@@ -89,10 +108,73 @@ pub fn near_buttons(x: f32, dy: f32) -> bool {
     x > FIRST - 11.0 && x < FIRST + PITCH * 2.0 + 11.0 && dy.abs() <= 11.0
 }
 
-/// A window's own buttons, painted over with the colours found right beside them.
+/// Where in a title row the buttons are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seat {
+    pub order: Order,
+    /// From the end of the row to the middle of the red one. The others follow further in.
+    first: f32,
+    /// How large everything is, where the usual size would not fit.
+    size: f32,
+}
+
+impl Seat {
+    /// At the left end, where they are on a Mac.
+    pub const LEFT: Seat = Seat { order: Order::Usual, first: FIRST, size: 1.0 };
+
+    /// At the right end, in place of other buttons that took up this much room.
+    pub fn right(room: f32) -> Seat {
+        let size = (room / ROOM).min(1.0);
+        if size > 0.76 {
+            Seat { order: Order::Mirrored, first: FIRST * size, size }
+        } else {
+            Seat { order: Order::Lone, first: (room * 0.5).min(FIRST), size: 1.0 }
+        }
+    }
+
+    pub fn is_right(&self) -> bool {
+        self.order != Order::Usual
+    }
+
+    /// The middle of a button in a row this wide.
+    pub fn at(&self, b: Button, w: f32) -> f32 {
+        let d = self.first + b as usize as f32 * PITCH * self.size;
+        if self.is_right() {
+            w - d
+        } else {
+            d
+        }
+    }
+
+    /// Where a point would be if the buttons were in their usual place.
+    fn usual(&self, x: f32, dy: f32, w: f32) -> (f32, f32) {
+        let x = if self.is_right() { w - x } else { x };
+        (FIRST + (x - self.first) / self.size, dy / self.size)
+    }
+
+    /// Like the function of that name, for a row this wide.
+    pub fn button_at(&self, x: f32, dy: f32, w: f32) -> Option<Button> {
+        let (x, dy) = self.usual(x, dy, w);
+        button_at(x, dy).filter(|b| self.order != Order::Lone || *b == Button::Close)
+    }
+
+    pub fn near_buttons(&self, x: f32, dy: f32, w: f32) -> bool {
+        let (x, dy) = self.usual(x, dy, w);
+        near_buttons(x, dy) && (self.order != Order::Lone || x < FIRST + 11.0)
+    }
+
+    /// The scale to draw them in, and where their picture goes in a row whose middle and width are these.
+    pub fn picture(&self, w: f32, middle: f32, k: f32) -> (f32, (i32, i32)) {
+        let (k2, half) = (k * self.size, LIGHTS.1 * 0.5 * k * self.size);
+        let first = if self.order == Order::Mirrored { Button::Zoom } else { Button::Close };
+        (k2, ((self.at(first, w / k) * k - half).round() as i32, (middle - half).round() as i32))
+    }
+}
+
+/// Part of a window's title row, painted over with the colours found right beside it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cover {
-    /// Width in from the right edge of the window.
+    /// Width in from the edge of the window.
     pub w: i32,
     /// One colour per row, from the window's top edge down.
     pub rows: Vec<[u8; 3]>,
@@ -220,8 +302,8 @@ impl Strip<'_> {
             }
         }
         let mid = m as f32 + self.middle();
-        let at = (m as f32 + (FIRST - LIGHTS.1 * 0.5) * k, mid - LIGHTS.1 * 0.5 * k);
-        lay(&mut out, self.lights, at.0.round() as i32, at.1.round() as i32);
+        let (_, at) = Seat::LEFT.picture(self.w as f32, mid, k);
+        lay(&mut out, self.lights, m + at.0, at.1);
         if let Some(t) = self.title {
             let clear = (FIRST + PITCH * 2.0 + 18.0) * k;
             // Centred, or as near to it as the buttons allow.
@@ -230,6 +312,73 @@ impl Strip<'_> {
         }
         out
     }
+}
+
+/// The round buttons in a window's own title row, along with what hides the ones that it had there.
+pub struct Inlay<'a> {
+    /// Size of the picture. Its right end is that of the window, and its top as well.
+    pub w: i32,
+    pub h: i32,
+    /// Hides the window's own buttons, at the right end.
+    pub cover: &'a Cover,
+    /// Hides an icon or a name at the left end.
+    pub side: Option<&'a Cover>,
+    /// The hairline around the window, which is left alone, and how round the window's corners are.
+    pub line: i32,
+    pub native: f32,
+    pub lights: &'a Pixels,
+    /// Where those go.
+    pub at: (i32, i32),
+    pub scale: f32,
+}
+
+impl Inlay<'_> {
+    pub fn draw(&self) -> Pixels {
+        let mut out = Pixels::new(self.w as u32, self.h as u32);
+        for (c, right) in [(Some(self.cover), true), (self.side, false)] {
+            let Some(c) = c else { continue };
+            for (y, row) in c.rows.iter().enumerate().take(self.h as usize).skip(self.line as usize) {
+                let rgb = row.map(|v| v as f32 / 255.0);
+                for i in self.line..c.w.min(self.w) {
+                    // It is as round at the corner as the window, and ends gently where it meets the rest of the row.
+                    let (dx, dy) = (self.native - i as f32 - 0.5, self.native - y as f32 - 0.5);
+                    let corner = if dx > 0.0 && dy > 0.0 { self.native - self.line as f32 - dx.hypot(dy) + 0.5 } else { 1.0 };
+                    let end = (c.w - i) as f32 / (4.0 * self.scale);
+                    let x = if right { self.w - 1 - i } else { i };
+                    let p = ((y as i32 * self.w + x) * 4) as usize;
+                    put(&mut out.data[p..p + 4], rgb, clamp01(corner) * clamp01(end));
+                }
+            }
+        }
+        lay(&mut out, self.lights, self.at.0, self.at.1);
+        out
+    }
+}
+
+/// Up to where there is something at the left end of a title row, such as an icon or a name, given a picture
+/// of it and the colours it has where there is nothing. 0 if there is nothing in the first `need` pixels. None
+/// if another part of the window begins before there has been nothing for `gap` pixels.
+pub fn cleared(px: &Pixels, bare: &[[u8; 3]], need: i32, gap: i32) -> Option<i32> {
+    let (w, h) = (px.w as i32, (px.h as i32).min(bare.len() as i32));
+    let same = |x: i32, y: i32| (0..3).all(|c| px.at(x as u32, y as u32)[c].abs_diff(bare[y as usize][c]) <= 9);
+    // The first rows may belong to the hairline around the window.
+    let plain = |x: i32| (2..h - 1).all(|y| same(x, y));
+    // Names and icons are in the middle of the row. What goes all the way up and down is something else.
+    let ground = |x: i32| same(x, 3) && same(x, h - 3);
+    let mut last = None;
+    for x in 0..w {
+        let since = last.map_or(x, |l| x - l);
+        if x >= need && since >= gap {
+            return Some(if last.is_some() { x } else { 0 });
+        }
+        if !ground(x) {
+            return None;
+        }
+        if !plain(x) {
+            last = Some(x);
+        }
+    }
+    None
 }
 
 fn put(p: &mut [u8], bgr: [f32; 3], a: f32) {
@@ -266,14 +415,23 @@ fn each(out: &mut Pixels, top: &Pixels, x: i32, y: i32, f: impl Fn(&mut [u8], &[
     }
 }
 
-/// A patch that makes a window's lower corner look rounder.
+/// Which corner of a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Corner {
+    pub left: bool,
+    pub top: bool,
+}
+
+/// A patch that makes a corner of a window look rounder.
 ///
 /// What lies behind the corner cannot be seen, but the sliver to fill is only a few pixels wide, so
 /// it is carried over from just outside the window, shadow and all. `around` is a picture of the
-/// screen `2r` pixels square with the corner of the window at its middle.
-pub fn patch(around: &Pixels, r: i32, left: bool, rim: Color) -> Pixels {
+/// screen `2r` pixels square with the corner of the window at its middle. Only `beyond` rows of it past
+/// the window's edge show what is behind; further on there is something else, such as the menu bar.
+pub fn patch(around: &Pixels, r: i32, corner: Corner, beyond: i32, rim: Color) -> Pixels {
     let mut out = Pixels::new(r as u32, r as u32);
-    let side = |x: i32| if left { x } else { 2 * r - 1 - x } as u32;
+    let side = |x: i32| if corner.left { x } else { 2 * r - 1 - x } as u32;
+    let row = |y: i32| if corner.top { 2 * r - 1 - y } else { y } as u32;
     for up in 0..r {
         for inward in 0..r {
             let (dx, dy) = (r as f32 - inward as f32 - 0.5, r as f32 - up as f32 - 0.5);
@@ -284,11 +442,12 @@ pub fn patch(around: &Pixels, r: i32, left: bool, rim: Color) -> Pixels {
                 continue;
             }
             // Mirrored across whichever edge is nearer, easing from one to the other.
-            let beside = around.at(side(r - 1 - inward), (r - 1 - up) as u32);
-            let beneath = around.at(side(r + inward), (r + up) as u32);
-            let t = (inward as f32 + 0.5) / (inward + up + 1) as f32;
-            let x = if left { inward } else { r - 1 - inward };
-            let i = (((r - 1 - up) * r + x) * 4) as usize;
+            let beside = around.at(side(r - 1 - inward), row(r - 1 - up));
+            let beneath = around.at(side(r + inward), row(r + up.min(beyond - 1).max(0)));
+            let t = if beyond > 0 { (inward as f32 + 0.5) / (inward + up + 1) as f32 } else { 0.0 };
+            let x = if corner.left { inward } else { r - 1 - inward };
+            let y = if corner.top { up } else { r - 1 - up };
+            let i = ((y * r + x) * 4) as usize;
             let rgb: [f32; 3] = std::array::from_fn(|c| (beside[c] as f32 * (1.0 - t) + beneath[c] as f32 * t) / 255.0);
             put(&mut out.data[i..i + 4], rgb, a);
             put(&mut out.data[i..i + 4], [rim.b, rim.g, rim.r], line);
@@ -325,8 +484,12 @@ pub fn prevailing(bgra: &[u8]) -> Option<Color> {
 mod tests {
     use super::*;
 
+    fn look(order: Order) -> Lights {
+        Lights { order, active: true, hover: false, pressed: None, able: [true; 3], dark: false }
+    }
+
     fn sample(cover: Option<&Cover>, native: f32, over: i32) -> Pixels {
-        let l = lights(&Lights { active: true, hover: false, pressed: None, able: [true; 3], dark: false }, 1.0);
+        let l = lights(&look(Order::Usual), 1.0);
         let s = Strip {
             w: 400,
             above: 28,
@@ -403,7 +566,8 @@ mod tests {
                 around.data[i..i + 4].copy_from_slice(&c);
             }
         }
-        let p = patch(&around, r, true, Color::CLEAR);
+        let low = |left| Corner { left, top: false };
+        let p = patch(&around, r, low(true), r, Color::CLEAR);
         assert_eq!(p.at(15, 0)[3], 0, "the inside of the window is left alone");
         let corner = p.at(0, 15);
         assert!(corner[3] == 255 && corner[0] > 90 && corner[2] > 90, "{corner:?}");
@@ -417,8 +581,80 @@ mod tests {
                 flip.data[i..i + 4].copy_from_slice(&around.at(31 - x, y));
             }
         }
-        let q = patch(&flip, r, false, Color::CLEAR);
+        let q = patch(&flip, r, low(false), r, Color::CLEAR);
         assert!((0..16).all(|y| (0..16).all(|x| p.at(x, y) == q.at(15 - x, y))));
+        // And so is the one above it.
+        let mut flip = Pixels::new(32, 32);
+        for y in 0..32 {
+            for x in 0..32 {
+                let i = ((y * 32 + x) * 4) as usize;
+                flip.data[i..i + 4].copy_from_slice(&around.at(x, 31 - y));
+            }
+        }
+        let q = patch(&flip, r, Corner { left: true, top: true }, r, Color::CLEAR);
+        assert!((0..16).all(|y| (0..16).all(|x| p.at(x, y) == q.at(x, 15 - y))));
+        // Right under the menu bar, only what is beside the window counts.
+        let q = patch(&flip, r, Corner { left: true, top: true }, 0, Color::CLEAR);
+        assert_eq!(q.at(0, 0), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn buttons_at_the_right_end_are_the_mirror_image() {
+        let (w, k) = (138.0, 1.5);
+        let seat = Seat::right(w);
+        assert_eq!((seat.at(Button::Close, w), seat.at(Button::Zoom, w)), (w - FIRST, w - FIRST - PITCH * 2.0));
+        let cover = Cover { w: 207, rows: vec![[40, 30, 20]; 60] };
+        let (k2, at) = seat.picture(207.0, 30.0, k);
+        let l = lights(&look(seat.order), k2);
+        let p = Inlay { w: 207, h: 60, cover: &cover, side: None, line: 0, native: 12.0, lights: &l, at, scale: k }.draw();
+        for b in Button::ALL {
+            let x = seat.at(b, w);
+            assert_eq!(seat.button_at(x, 0.0, w), Some(b));
+            assert!(seat.near_buttons(x, 0.0, w));
+            let (c, want) = (p.at((x * k) as u32, 30), b.color());
+            let near = |a: u8, b: f32| (a as f32 / 255.0 - b).abs() < 0.08;
+            assert!(near(c[2], want.r) && near(c[1], want.g) && near(c[0], want.b), "{b:?}: {c:?}");
+        }
+        assert_eq!(seat.button_at(20.0, 0.0, w), None);
+        // It hides what was there, but leaves the window's round corner alone.
+        assert_eq!((p.at(40, 30), p.at(206, 59), p.at(206, 0)[3]), ([40, 30, 20, 255], [40, 30, 20, 255], 0));
+    }
+
+    #[test]
+    fn buttons_shrink_to_fit_or_make_do_with_one() {
+        let small = Seat::right(60.0);
+        assert!(small.order == Order::Mirrored && small.at(Button::Zoom, 60.0) > 60.0 - ROOM * 0.9);
+        assert_eq!(small.button_at(small.at(Button::Minimize, 60.0), 0.0, 60.0), Some(Button::Minimize));
+        // A lone cross.
+        let one = Seat::right(30.0);
+        assert_eq!((one.order, one.at(Button::Close, 30.0)), (Order::Lone, 15.0));
+        assert_eq!((one.button_at(15.0, 0.0, 30.0), one.button_at(-6.0, 0.0, 30.0)), (Some(Button::Close), None));
+        assert_eq!(lights(&look(Order::Lone), 1.0).at(32, 11)[3], 0);
+    }
+
+    #[test]
+    fn the_left_end_is_cleared_up_to_the_end_of_a_name() {
+        let bare = vec![[50u8, 40, 30]; 32];
+        let row = |marks: &[(i32, i32)], other: i32| {
+            let mut p = Pixels::new(300, 32);
+            for y in 0..32 {
+                for x in 0..300 {
+                    let on = (10..22).contains(&y) && marks.iter().any(|m| (m.0..m.1).contains(&x));
+                    let c = if x >= other { [200, 200, 200, 255] } else { [[50, 40, 30, 255], [255; 4]][on as usize] };
+                    let i = ((y * 300 + x) * 4) as usize;
+                    p.data[i..i + 4].copy_from_slice(&c);
+                }
+            }
+            p
+        };
+        let see = |p: &Pixels| cleared(p, &bare, 78, 12);
+        assert_eq!(see(&row(&[], 300)), Some(0));
+        assert_eq!(see(&row(&[(12, 28)], 300)), Some(78), "an icon");
+        assert_eq!(see(&row(&[(12, 28), (40, 90), (95, 140)], 300)), Some(139 + 12), "an icon and a name of two words");
+        assert_eq!(see(&row(&[], 60)), None, "another part of the window begins too soon");
+        assert_eq!(see(&row(&[(40, 130)], 135)), None);
+        assert_eq!(see(&row(&[], 100)), Some(0));
+        assert_eq!(see(&row(&[(40, 299)], 300)), None, "a name that goes on and on");
     }
 
     #[test]

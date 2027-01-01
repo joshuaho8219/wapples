@@ -8,7 +8,7 @@ use crate::ctx::*;
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::files::*;
-use crate::logic::framing::{lights, Lights, FIRST, LIGHTS};
+use crate::logic::framing::{lights, Lights, Order, FIRST, LIGHTS};
 use crate::logic::text::human_size;
 use crate::sys::folder;
 use crate::ui::menu::on_accent;
@@ -369,6 +369,7 @@ impl FileWindow {
         let ink = cx.ink(luma).fade(if self.active { 1.0 } else { 0.72 });
         let able = unsafe { GetWindowLongPtrW(self.win.hwnd, GWL_STYLE) } != 0;
         let look = Lights {
+            order: Order::Usual,
             active: self.active,
             hover: self.near,
             pressed: match self.hover {

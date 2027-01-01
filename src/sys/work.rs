@@ -91,6 +91,8 @@ pub enum Reply {
     Focus,
     /// There is a new picture of what is behind some glass, or there can be none for now.
     LiveFrame,
+    /// Whether the best way of getting such pictures works again.
+    LiveBack(bool),
 }
 
 pub enum PreviewContent {

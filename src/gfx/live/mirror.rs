@@ -68,12 +68,21 @@ impl Calls {
 
 const UNKNOWN: u8 = 0;
 const GOOD: u8 = 1;
-const BAD: u8 = 2;
+/// Not at the moment. Windows has to ask Explorer about every window before it lets anybody capture it, and
+/// that may still be starting.
+const AWAY: u8 = 2;
+/// Not with this version of Windows, or not on this computer.
+const BAD: u8 = 3;
 static STATE: AtomicU8 = AtomicU8::new(UNKNOWN);
 
 /// Whether this is the way to go, as far as anybody knows.
 pub fn usable() -> bool {
-    STATE.load(Acquire) != BAD && Calls::find().is_some()
+    STATE.load(Acquire) < AWAY && Calls::find().is_some()
+}
+
+/// Whether it may be the way to go again before long.
+pub fn away() -> bool {
+    STATE.load(Acquire) == AWAY
 }
 
 /// What is known may not be true any more.
@@ -81,8 +90,36 @@ pub fn forget() {
     STATE.store(UNKNOWN, Release);
 }
 
-/// Once may have been bad luck, such as a display that was asleep.
+/// From how many times that Wapples was started to conclude that it does not work.
 const TRIES: u32 = 5;
+
+/// What has been found out about this version of Windows, with these displays.
+struct Notes {
+    file: std::path::PathBuf,
+    here: String,
+}
+
+impl Notes {
+    fn open() -> Notes {
+        let part = reg::read_dword(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR").unwrap_or(0);
+        // Colours may come out differently where the display has more range than ordinary pictures.
+        let range = if bright() { " with HDR" } else { "" };
+        // So may places, where a display lies to the left of the main one or above it.
+        let origin = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)) };
+        let from = if origin == (0, 0) { String::new() } else { format!(" from {},{}", origin.0, origin.1) };
+        let here = format!("{} on {}.{part}{range}{from}: ", env!("CARGO_PKG_VERSION"), win::os_build());
+        Notes { file: crate::settings::cache_dir().join("mirror.txt"), here }
+    }
+
+    fn read(&self) -> Option<u32> {
+        known(&std::fs::read_to_string(&self.file).unwrap_or_default(), &self.here)
+    }
+
+    fn write(&self, fails: u32) {
+        let said = if fails == 0 { "works".to_string() } else { format!("failed {fails}") };
+        let _ = std::fs::write(&self.file, format!("{}{said}", self.here));
+    }
+}
 
 /// How often it has failed here, as written down the last time. Not at all means that it works.
 fn known(text: &str, here: &str) -> Option<u32> {
@@ -96,26 +133,35 @@ fn known(text: &str, here: &str) -> Option<u32> {
 /// Whether it has been seen to work with this version of Windows.
 fn proven() -> bool {
     if STATE.load(Acquire) == UNKNOWN {
-        let part = reg::read_dword(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR").unwrap_or(0);
-        // Colours may come out differently where the display has more range than ordinary pictures.
-        let range = if bright() { " with HDR" } else { "" };
-        // So may places, where a display lies to the left of the main one or above it.
-        let origin = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)) };
-        let from = if origin == (0, 0) { String::new() } else { format!(" from {},{}", origin.0, origin.1) };
-        let here = format!("{} on {}.{part}{range}{from}: ", env!("CARGO_PKG_VERSION"), win::os_build());
-        let file = crate::settings::cache_dir().join("mirror.txt");
-        let known = known(&std::fs::read_to_string(&file).unwrap_or_default(), &here);
-        let good = known == Some(0)
-            || known.is_none_or(|n| n < TRIES) && {
+        let notes = Notes::open();
+        let state = match notes.read() {
+            Some(0) => GOOD,
+            Some(n) if n >= TRIES => BAD,
+            before => {
                 let good = tried();
                 crate::log!("the compositor {} glass with views of what is behind it", if good { "provides" } else { "cannot provide" });
-                let _ =
-                    std::fs::write(&file, if good { format!("{here}works") } else { format!("{here}failed {}", known.unwrap_or(0) + 1) });
-                good
-            };
-        STATE.store(if good { GOOD } else { BAD }, Release);
+                notes.write(if good { 0 } else { before.unwrap_or(0) + 1 });
+                if good {
+                    GOOD
+                } else {
+                    AWAY
+                }
+            }
+        };
+        STATE.store(state, Release);
     }
     STATE.load(Acquire) == GOOD
+}
+
+/// See whether it works by now. This takes a moment, so it is not for a thread that anybody waits for.
+pub fn again() -> bool {
+    let good = away() && tried();
+    if good {
+        crate::log!("the compositor provides glass with views again");
+        Notes::open().write(0);
+        STATE.store(GOOD, Release);
+    }
+    good
 }
 
 /// Whether any display is set to HDR.
@@ -208,16 +254,11 @@ pub fn run(inbox: &Arc<Inbox>, mouth: Mouth) {
         None => Err(E_NOTIMPL.into()),
     };
     if let Err(e) = ended {
-        // Everybody has to look for another way from here on.
-        if STATE.swap(BAD, AcqRel) != BAD {
+        // Everybody has to look for another way, at least for now.
+        if STATE.compare_exchange(GOOD, AWAY, AcqRel, Acquire).is_ok() {
             crate::log!("no more views from the compositor: {e}");
         }
-        let mut o = lock(&inbox.orders);
-        o.closed = true;
-        o.come.drain(..).for_each(|c| c.2.over.store(true, Release));
-        drop(o);
-        it.watched.iter().for_each(|w| w.spot.strip.over.store(true, Release));
-        it.mouth.tell();
+        inbox.dismiss(it.watched.iter().map(|w| &w.spot), &it.mouth);
     }
     it.watched.clear();
     if crate::log::verbose() {
@@ -269,6 +310,11 @@ impl Mirror {
         let mut lingered = false;
         loop {
             let mut o = lock(&inbox.orders);
+            if o.end {
+                drop(o);
+                inbox.dismiss(self.watched.iter().map(|w| &w.spot), &self.mouth);
+                return false;
+            }
             let (come, go) = (std::mem::take(&mut o.come), std::mem::take(&mut o.go));
             self.watched.retain(|w| !go.contains(&w.spot.id));
             self.watched.extend(come.into_iter().filter(|c| !go.contains(&c.0)).map(|c| Watched { spot: Spot::new(c), view: None }));

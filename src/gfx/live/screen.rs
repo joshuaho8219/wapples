@@ -130,6 +130,10 @@ impl Eye {
 
     /// Take in new orders. Returns false once nobody has been watching for a while.
     fn attend(&mut self, inbox: &Inbox, lens: &mut Option<Lens>) -> bool {
+        if lock(&inbox.orders).end {
+            inbox.dismiss(self.watched.iter().map(|w| &w.spot), &self.mouth);
+            return false;
+        }
         let take = || {
             let mut o = lock(&inbox.orders);
             (std::mem::take(&mut o.come), std::mem::take(&mut o.go))

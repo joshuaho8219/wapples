@@ -144,6 +144,8 @@ struct Orders {
     go: Vec<u32>,
     /// The thread has ended.
     closed: bool,
+    /// Somebody else takes over, so it has to.
+    end: bool,
 }
 
 impl Inbox {
@@ -152,7 +154,7 @@ impl Inbox {
         let t = Instant::now();
         loop {
             let o = lock(&self.orders);
-            if !(o.come.is_empty() && o.go.is_empty()) {
+            if !(o.come.is_empty() && o.go.is_empty()) || o.end {
                 return true;
             }
             drop(o);
@@ -161,6 +163,16 @@ impl Inbox {
                 return false;
             }
         }
+    }
+
+    /// There will be no more pictures from here. Everybody has to ask anew.
+    fn dismiss<'a>(&self, watched: impl Iterator<Item = &'a Spot>, mouth: &Mouth) {
+        let mut o = lock(&self.orders);
+        o.closed = true;
+        o.come.drain(..).for_each(|c| c.2.over.store(true, Release));
+        drop(o);
+        watched.for_each(|s| s.strip.over.store(true, Release));
+        mouth.tell();
     }
 }
 
@@ -189,25 +201,62 @@ pub struct Hub {
     /// By display, or by nothing for the one that serves them all.
     threads: RefCell<HashMap<String, Arc<Inbox>>>,
     next: Cell<u32>,
+    /// Windows that are missing from copies of the desktop at the moment.
+    hidden: RefCell<Vec<isize>>,
 }
 
 impl Hub {
     pub fn new(out: Sender<Reply>, core: isize) -> Hub {
-        Hub { mouth: Mouth { out, core }, threads: RefCell::default(), next: Cell::new(1) }
+        Hub { mouth: Mouth { out, core }, threads: RefCell::default(), next: Cell::new(1), hidden: RefCell::default() }
     }
 
     /// Keep a window out of the pictures. Returns false where that cannot be done.
     pub fn leave_out(&self, h: HWND) -> bool {
         if mirror::usable() {
+            self.let_in(h);
             return win::leave_out(h);
         }
-        win::hide_from_duplication(h, true)
+        let done = win::hide_from_duplication(h, true);
+        let mut hidden = self.hidden.borrow_mut();
+        if done && !hidden.contains(&win::id(h)) {
+            hidden.retain(|h| unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(win::hw(*h))).as_bool() });
+            hidden.push(win::id(h));
+        }
+        done
     }
 
     /// Nobody looks past a window any more, so there is no need to keep it from anybody.
     pub fn let_in(&self, h: HWND) {
-        if !mirror::usable() {
+        let mut hidden = self.hidden.borrow_mut();
+        if let Some(i) = hidden.iter().position(|v| *v == win::id(h)) {
+            hidden.swap_remove(i);
             win::hide_from_duplication(h, false);
+        }
+    }
+
+    /// The best way of watching does not work at the moment, but it may again.
+    pub fn away(&self) -> bool {
+        mirror::away()
+    }
+
+    /// See whether it does by now. The answer comes as a `Reply::LiveBack`.
+    pub fn try_again(&self) {
+        let m = self.mouth.clone();
+        std::thread::spawn(move || {
+            if m.out.send(Reply::LiveBack(mirror::again())).is_ok() {
+                crate::sys::core::wake(m.core);
+            }
+        });
+    }
+
+    /// It does, so everybody is to ask anew, and nothing needs to be missing from copies of the desktop.
+    pub fn come_back(&self) {
+        for (_, inbox) in self.threads.borrow_mut().drain() {
+            lock(&inbox.orders).end = true;
+            inbox.bell.ring();
+        }
+        for h in self.hidden.borrow_mut().drain(..) {
+            win::hide_from_duplication(win::hw(h), false);
         }
     }
 
