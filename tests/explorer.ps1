@@ -1,28 +1,33 @@
-# Temporary: why Explorer ends again right after it has been started, with Wapples running or without.
-param([string]$Exe)
-$k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\explorer.exe"; New-Item $k -Force | Out-Null
-Set-ItemProperty $k DumpFolder "C:\dumps"; Set-ItemProperty $k DumpType 2 -Type DWord; Set-ItemProperty $k DumpCount 12 -Type DWord; New-Item C:\dumps -ItemType Directory -Force | Out-Null
-$cfg = "$env:APPDATA\Wapples\settings.json"; New-Item (Split-Path $cfg) -ItemType Directory -Force | Out-Null
-"build $([Environment]::OSVersion.Version) explorer: $(@(Get-Process explorer -ErrorAction SilentlyContinue).Count)"
-function Crashes($since) { @(Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 1000; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "explorer" }).Count }
-function Round($name, $settings, [switch]$Long, $times = 2) {
-  Get-Process wapples -ErrorAction SilentlyContinue | Stop-Process -Force; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }; Start-Sleep 6
-  if ($settings) { $settings | Set-Content $cfg; Start-Process $Exe; Start-Sleep 7 }
-  foreach ($i in 1..$times) {
-    $t = Get-Date
-    if ($Long) { $end = (Get-Date).AddSeconds(20); while ((Get-Date) -lt $end) { Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 100 } } else { Stop-Process -Name explorer -Force }
-    Start-Sleep 3; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { "   (nobody started it again)"; Start-Process explorer.exe }; $t = Get-Date; Start-Sleep 12
-    "${name}$(if ($Long) { ', gone for long' }): $(Crashes $t) crashes, running: $((Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { [int]((Get-Date) - $_.StartTime).TotalSeconds }) -join ' ') s"
-  }
+# Temporary: from when on a new Explorer stands it that its taskbar is hidden, and how that can be told.
+Add-Type -TypeDefinition @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class W {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  delegate bool E(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(E e, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, E e, IntPtr l);
+  static string C(IntPtr h) { var s = new StringBuilder(200); GetClassName(h, s, 200); return s.ToString() + (IsWindowVisible(h) ? "+" : "-"); }
+  public static List<string> All(int pid) { var v = new List<string>(); EnumWindows((h, l) => { int p; GetWindowThreadProcessId(h, out p); if (p == pid) { v.Add(C(h)); if (C(h).StartsWith("Shell_TrayWnd")) EnumChildWindows(h, (c, m) => { v.Add("  " + C(c)); return true; }, IntPtr.Zero); } return true; }, IntPtr.Zero); return v; }
+  public static int Pid(IntPtr h) { int p; GetWindowThreadProcessId(h, out p); return p; }
 }
-Round "without Wapples" ""
-Round "with Wapples" '{"welcomed":true}'
-Round "without hiding the taskbar" '{"welcomed":true,"hide_taskbar":false}'
-Round "without tray icons" '{"welcomed":true,"bar":{"tray_icons":false}}'
-Round "without Wapples" "" -Long -times 1
-Round "with Wapples" '{"welcomed":true}' -Long -times 1
-Get-Process wapples -ErrorAction SilentlyContinue | Stop-Process -Force
-Get-Content "$env:LOCALAPPDATA\Wapples\wapples.log" | Select-String "taskbar|Explorer" | Select-Object -Last 12 | ForEach-Object { "$_" }
-$cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue; "debugger: $cdb"
-Get-ChildItem C:\dumps | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTime.ToString('HH:mm:ss'))" }
-foreach ($d in Get-ChildItem C:\dumps\*.dmp | Select-Object -First 2) { "==== $($d.Name)"; & $cdb.FullName -z $d.FullName -y "srv*C:\sym*https://msdl.microsoft.com/download/symbols" -c ".ecxr;kc 45;!analyze -v;q" 2>&1 | Select-String -NotMatch "^\s*$" | Select-Object -First 170 | ForEach-Object { "$_".Substring(0, [Math]::Min(220, "$_".Length)) } }
+"@
+function Crashes($since) { @(Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 1000; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "explorer" }).Count }
+function Fresh {
+  # A new Explorer, as soon as it has a taskbar
+  Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; $sw = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep -Milliseconds 300
+  while ([W]::FindWindow("Shell_TrayWnd", [NullString]::Value) -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 20; if ($sw.ElapsedMilliseconds -gt 4000) { Start-Process explorer.exe; $sw.Restart() } }
+  [W]::FindWindow("Shell_TrayWnd", [NullString]::Value)
+}
+function Age($id) { ((Get-Date) - (Get-Process -Id $id).StartTime).TotalSeconds }
+"build $([Environment]::OSVersion.Version)"; Start-Sleep 5
+$h = Fresh; $id = [W]::Pid($h); $seen = @{}; $t = [Diagnostics.Stopwatch]::StartNew()
+while ($t.ElapsedMilliseconds -lt 9000) { $a = Age $id; foreach ($w in [W]::All($id)) { if (-not $seen[$w]) { $seen[$w] = 1; "{0:0.00} s  {1}" -f $a, $w } }; Start-Sleep -Milliseconds 25 }
+foreach ($wait in 0, 0.3, 0.6, 1, 1.5, 2, 3, 4, 6) {
+  $h = Fresh; $id = [W]::Pid($h); $began = Get-Date; $a = Age $id; Start-Sleep -Milliseconds ($wait * 1000); $b = Age $id; [W]::ShowWindow($h, 0) | Out-Null; $alive = $true; $t = [Diagnostics.Stopwatch]::StartNew()
+  while ($alive -and $t.ElapsedMilliseconds -lt 7000) { Start-Sleep -Milliseconds 50; $alive = [bool](Get-Process -Id $id -ErrorAction SilentlyContinue) }
+  "a taskbar at {0:0.00} s, hidden at {1:0.00} s: {2} after {3:0.0} s; visible again {4}; crashes {5}" -f $a, $b, $(if ($alive) { "alive" } else { "GONE" }), ($t.ElapsedMilliseconds / 1000), $(if ($alive) { [W]::IsWindowVisible($h) }), (Crashes $began)
+}

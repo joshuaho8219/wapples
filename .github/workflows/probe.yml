@@ -6,17 +6,14 @@ on:
     paths: [".github/workflows/probe.yml"]
 permissions:
   contents: read
-  actions: read
 jobs:
   explorer:
-    runs-on: windows-latest
-    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-2022] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: wapples
-          run-id: 53169291973
-          github-token: ${{ github.token }}
       - shell: pwsh
-        run: ./tests/explorer.ps1 -Exe (Get-ChildItem -Recurse wapples.exe | Select-Object -First 1).FullName
+        run: ./tests/explorer.ps1
