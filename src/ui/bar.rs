@@ -848,6 +848,9 @@ impl Bar {
         }
         let Some(b) = &mut self.back else { return false };
         let reason = on && cx.stirs(self.win.rect);
+        if !on {
+            cx.live.let_in(self.win.hwnd);
+        }
         if !on || !b.needed(cx.now, reason) {
             b.rest();
             return false;

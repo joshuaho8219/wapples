@@ -201,7 +201,14 @@ impl Hub {
         if mirror::usable() {
             return win::leave_out(h);
         }
-        win::hide_from_duplication(h)
+        win::hide_from_duplication(h, true)
+    }
+
+    /// Nobody looks past a window any more, so there is no need to keep it from anybody.
+    pub fn let_in(&self, h: HWND) {
+        if !mirror::usable() {
+            win::hide_from_duplication(h, false);
+        }
     }
 
     /// The displays are not what they were, so find out anew how to watch them.

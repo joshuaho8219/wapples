@@ -98,6 +98,19 @@ Wall $red; Start-Sleep 1; [System.Windows.Forms.Clipboard]::Clear(); Set-ItemPro
 Key 0x2C; Start-Sleep 1; $i = [System.Windows.Forms.Clipboard]::GetImage()
 if ($i) { $x = Slot "Finder"; $c = ([System.Drawing.Bitmap]$i).GetPixel($x, $H - 40); "Print Screen over the Finder's icon: $($c.R),$($c.G),$($c.B)"; $i.Save("$Out/11-print-screen.png"); Check "Print Screen shows the dock" ($c.B -gt 150) } else { "Print Screen gave no picture" }
 
+# ---- Recorders: many duplicate the desktop, which used to leave the glass out
+Check "the glass gets its pictures from the compositor" ([bool](Last-Log "the compositor provides glass")); Last-Log "the compositor"
+$rec = Join-Path (Split-Path $Exe) "recorder.exe"
+# The average of the differences between two pictures of a place, step by step
+function Apart($a, $b, $r) { $n = 0; $sum = 0; for ($x = $r[0]; $x -lt $r[2]; $x += 7) { for ($y = $r[1]; $y -lt $r[3]; $y += 7) { $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y); $sum += [Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B); $n++ } }; [Math]::Round($sum / 3 / [Math]::Max($n, 1), 1) }
+function Record($name) { $f = "$Out/$name.bmp"; Write-Host (& $rec $f); $i = [System.Drawing.Image]::FromFile($f); $c = New-Object System.Drawing.Bitmap $i; $i.Dispose(); Remove-Item $f; $c.Save("$Out/$name.png"); $c }
+Click 24 14; Start-Sleep 2; $m = Window-Mid "Menu"; $seen = Record "15-recording-menu"; Shot "16-screen-menu"; $shown = [System.Drawing.Bitmap]::FromFile("$Out/16-screen-menu.png")
+$bar = @(0, 0, $W, 28); $low = @(($d[0] + 40), ($d[1] + 60), ($d[2] - 40), ($d[3] - 10)); $pane = @(($m[0] + 40), ($m[1] + 40), ($m[2] - 40), ($m[3] - 40))
+$x = Slot "Finder"; $c = $seen.GetPixel($x, $H - 40); $gaps = (Apart $seen $shown $bar), (Apart $seen $shown $low), (Apart $seen $shown $pane)
+"recorded over the Finder's icon: $($c.R),$($c.G),$($c.B); difference to the screen in the menu bar, the dock and the menu: $($gaps -join ', ')"
+Check "a recorder that duplicates the desktop sees the dock" ($c.B -gt 150 -and $gaps[1] -lt 4); Check "and the menu bar" ($gaps[0] -lt 4); Check "and an open menu" ($gaps[2] -lt 4)
+Check "while the glass goes on following what is behind it" (Follows "menu" ($m[0] + 94) ($m[1] + 37)); $seen.Dispose(); $shown.Dispose(); Key 0x1B; Start-Sleep 1
+
 # ---- What it costs
 Move-To 960 500; Start-Sleep 5; $b0 = By-Thread $p; $c0 = Spent $p; Start-Sleep 10; $t = Since $p $c0
 "over a live wallpaper that is still: $t ms of CPU in 10 s; by thread: $(Who-Since $p $b0); $(Memory $p)"
@@ -128,6 +141,10 @@ if (Test-Path $r) {
 } else { "Rainmeter is not to be had" }
 
 & $Exe --quit | Out-Null; Start-Sleep 3; Check "exits when asked" $p.HasExited
+# ---- The other way, for where the compositor does not play along
+Wall $red; $env:WAPPLES_NO_MIRROR = "1"; $p = Start-Process $Exe -PassThru; $env:WAPPLES_NO_MIRROR = $null; $null = Until { [U]::Shown("Dock") } 20; Start-Sleep 5; Close-Settings
+$d = Window-Mid "Dock"; Check "the dock also follows it without the compositor's help" (Follows "dock" ([int](($d[0] + $d[2]) / 2)) ($d[1] + 92))
+& $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; Check "exits when asked, the last time" $p.HasExited
 Check "the live wallpaper stays when Wapples goes" (Is-Red (Pixel 1000 700)); Shot "14-after"
 Stop-Process $live -Force; Get-Process wapples -ErrorAction SilentlyContinue | Stop-Process -Force
 Finish

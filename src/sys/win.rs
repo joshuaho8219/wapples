@@ -379,9 +379,9 @@ pub fn leave_out(h: HWND) -> bool {
 /// Leave a window of ours out of what desktop duplication sees, so that glass can look at the screen
 /// without seeing itself. Ordinary screenshots show the window all the same, but programs that record the
 /// screen through desktop duplication miss it too.
-pub fn hide_from_duplication(h: HWND) -> bool {
+pub fn hide_from_duplication(h: HWND, hide: bool) -> bool {
     const EXCLUDED_FROM_DDA: u32 = 24;
-    os_build() >= 19041 && set_composition(h, EXCLUDED_FROM_DDA, &BOOL::from(true))
+    os_build() >= 19041 && set_composition(h, EXCLUDED_FROM_DDA, &BOOL::from(hide))
 }
 
 /// How bright ordinary white is shown on a display with more range, in units of 80 candela.

@@ -294,26 +294,29 @@ mod p {
             let dwm = compositor();
             println!("the compositor has used {} ms so far", busy(dwm));
 
-            // The real thing, in this process.
-            for _ in 0..2 {
+            let args: Vec<String> = std::env::args().collect();
+            let what = args.get(1).map_or("", |s| s.as_str());
+            if what == "check" {
+                let held = |p: HANDLE| {
+                    use windows::Win32::System::ProcessStatus::*;
+                    let mut m = PROCESS_MEMORY_COUNTERS::default();
+                    let _ = GetProcessMemoryInfo(p, &mut m, size_of_val(&m) as u32);
+                    let mut n = 0;
+                    let _ = GetProcessHandleCount(p, &mut n);
+                    (m.PagefileUsage / 1024, n)
+                };
+                for _ in 0..2 {
+                    let t = Instant::now();
+                    println!("0. the program's own check: {} in {} ms", wapples::gfx::live::check(), t.elapsed().as_millis());
+                }
+                let (a, b) = (held(GetCurrentProcess()), held(dwm));
                 let t = Instant::now();
-                println!("0. the program's own check: {} in {} ms", wapples::gfx::live::check(), t.elapsed().as_millis());
+                let good = (0..5).filter(|_| wapples::gfx::live::check()).count();
+                let (c, d) = (held(GetCurrentProcess()), held(dwm));
+                println!("   5 more: {good} good, {} ms each; we hold {} KB and {} handles more, the compositor {} KB and {}", t.elapsed().as_millis() / 5,
+                    c.0 as i64 - a.0 as i64, c.1 as i64 - a.1 as i64, d.0 as i64 - b.0 as i64, d.1 as i64 - b.1 as i64);
+                return Ok(());
             }
-            let held = |p: HANDLE| {
-                use windows::Win32::System::ProcessStatus::*;
-                let mut m = PROCESS_MEMORY_COUNTERS::default();
-                let _ = GetProcessMemoryInfo(p, &mut m, size_of_val(&m) as u32);
-                let mut n = 0;
-                let _ = GetProcessHandleCount(p, &mut n);
-                (m.PagefileUsage / 1024, n)
-            };
-            let (a, b) = (held(GetCurrentProcess()), held(dwm));
-            let t = Instant::now();
-            let good = (0..20).filter(|_| wapples::gfx::live::check()).count();
-            let (c, d) = (held(GetCurrentProcess()), held(dwm));
-            println!("   20 more: {good} good, {} ms each; we hold {} KB and {} handles more, the compositor {} KB and {}", t.elapsed().as_millis() / 20,
-                c.0 as i64 - a.0 as i64, c.1 as i64 - a.1 as i64, d.0 as i64 - b.0 as i64, d.1 as i64 - b.1 as i64);
-
             // Nothing in front of the wallpaper.
             unsafe extern "system" fn away(h: HWND, _: LPARAM) -> BOOL {
                 let mut r = RECT::default();
@@ -321,115 +324,79 @@ mod p {
                 let mut c = [0u16; 64];
                 let n = GetClassNameW(h, &mut c) as usize;
                 let name = String::from_utf16_lossy(&c[..n]);
-                if IsWindowVisible(h).as_bool() && r.right - r.left > 300 && r.bottom - r.top > 200 && name != "Progman" && name != "WorkerW" {
-                    println!("   put away: {name}");
+                if r.right - r.left > 300 && r.bottom - r.top > 200 && matches!(name.as_str(), "ConsoleWindowClass" | "CASCADIA_HOSTING_WINDOW_CLASS") {
                     let _ = ShowWindow(h, SW_MINIMIZE);
                 }
                 true.into()
             }
             let _ = EnumWindows(Some(away), LPARAM(0));
-            pump(500);
+            pump(300);
             // All within 1024 x 768.
             let plain = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             let behind = make(plain | WS_EX_TOPMOST, w!("Behind"), 100, 200, 600, 300, GREEN)?;
             let dock = make(plain | WS_EX_TOPMOST, w!("Dock"), 200, 420, 300, 50, WHITE)?;
             unpeek(dock, true);
             let other = make(plain | WS_EX_TOPMOST, w!("Other"), 20, 560, 120, 100, RED)?;
-            pump(400);
-            println!("on screen: behind {}, dock {}, wallpaper {}", screen(350, 300), screen(350, 445), screen(350, 520));
+            pump(300);
             let (src, dst) = (RECT { left: 200, top: 380, right: 500, bottom: 530 }, SIZE { cx: 300, cy: 150 });
+            let half = SIZE { cx: 150, cy: 75 };
             let desk = FindWindowW(w!("Progman"), None)?;
             let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             let spots = [(150, 65), (10, 20), (150, 140)];
-
-            // In which order may it be made a window that nobody can switch to?
+            let cloak = |w: HWND| {
+                let on = BOOL::from(true);
+                let _ = DwmSetWindowAttribute(w, DWMWA_CLOAK, &on as *const _ as _, 4);
+            };
             let quiet = (plain | WS_EX_NOREDIRECTIONBITMAP).0 as isize;
-            for way in ["changed after the start", "changed before the session", "never shown while ordinary", "a tool from the start", "cloaked after the start", "left ordinary"] {
+            if what == "way" {
+                let way: u32 = args[2].parse().unwrap_or(0);
+                let name = ["left ordinary", "cloaked after the start", "cloaked before the session", "cloaked from the beginning", "a tool before the session", "left ordinary, no border asked"][way as usize];
                 let go = || -> Result<String> {
-                    let tool = way.starts_with("a tool");
-                    let ex = if tool { plain | WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP } else { WS_EX_NOREDIRECTIONBITMAP };
-                    let w = make(ex, w!(""), -9000, 20, dst.cx, dst.cy, 0)?;
-                    if way.starts_with("never") {
-                        let _ = ShowWindow(w, SW_HIDE);
+                    let w = make(WS_EX_NOREDIRECTIONBITMAP, w!(""), -9000, 20, dst.cx, dst.cy, 0)?;
+                    if way == 3 {
+                        cloak(w);
                     }
                     let mut p = kit.pane(w)?;
                     let _ = kit.add_one(&mut p, desk, src, dst);
                     let id = kit.add_all(&mut p)?;
                     (kit.update)(id, std::ptr::null(), 0, std::ptr::null(), 0, &src, &dst, 1).ok()?;
                     kit.dcomp.Commit()?;
-                    let item: GraphicsCaptureItem = interop.CreateForWindow(w).inspect_err(|_| print!("   (no item) "))?;
-                    if way.contains("before") {
+                    let t = Instant::now();
+                    let item: GraphicsCaptureItem = interop.CreateForWindow(w).inspect_err(|_| print!("   (no item after {} ms) ", t.elapsed().as_millis()))?;
+                    if way == 2 {
+                        cloak(w);
+                    }
+                    if way == 4 {
                         SetWindowLongPtrW(w, GWL_EXSTYLE, quiet);
                     }
-                    let e = Eye::open(&kit, &item).inspect_err(|_| print!("   (no session) "))?;
-                    e.session.StartCapture().inspect_err(|_| print!("   (no start) "))?;
-                    if way.contains("after the start") && !way.contains("cloaked") || way.starts_with("never") {
-                        SetWindowLongPtrW(w, GWL_EXSTYLE, quiet);
+                    println!("   its size: {:?}, {} ms for the item", item.Size().map(|s| (s.Width, s.Height)).map_err(|e| e.code()), t.elapsed().as_millis());
+                    let dev: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&kit.d3d.cast::<IDXGIDevice>()?)?.cast()?;
+                    let size = windows::Graphics::SizeInt32 { Width: dst.cx, Height: dst.cy };
+                    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size).inspect_err(|_| print!("   (no pool) "))?;
+                    let session = pool.CreateCaptureSession(&item).inspect_err(|_| print!("   (no session) "))?;
+                    let _ = session.SetIsCursorCaptureEnabled(false);
+                    if way != 5 {
+                        println!("   without a border: {:?}", session.SetIsBorderRequired(false).map_err(|e| e.code()));
                     }
-                    if way.contains("cloaked") {
-                        let on = BOOL::from(true);
-                        DwmSetWindowAttribute(w, DWMWA_CLOAK, &on as *const _ as _, 4)?;
+                    session.StartCapture().inspect_err(|_| print!("   (no start) "))?;
+                    if way == 1 {
+                        cloak(w);
                     }
-                    let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
-                    let a = e.look(400, &spots);
-                    pump(300);
+                    let e = Eye { kit: &kit, pool, session };
+                    let a = e.look(500, &spots);
                     paint(behind, BLUE);
                     let b = e.look(400, &spots);
-                    paint(behind, GREEN);
-                    pump(100);
-                    drop(e);
-                    p.ids.iter().for_each(|i| {
-                        let _ = DwmUnregisterThumbnail(*i);
-                    });
-                    let _ = DestroyWindow(w);
                     Ok(format!("{} pictures, {}; blue: {}, {} after {} ms", a.0, a.1, b.0, b.1, b.2))
                 };
-                println!("1. {way}: {:?}", go());
-                pump(100);
+                println!("1. {name}: {:?}", go());
+                return Ok(());
             }
-
-            // A recorder that works by duplication: does it see the dock?
-            let a: IDXGIAdapter = kit.d3d.cast::<IDXGIDevice>()?.GetAdapter()?;
-            let dup = a.EnumOutputs(0).and_then(|o| o.cast::<IDXGIOutput1>()).and_then(|o| o.DuplicateOutput(&kit.d3d));
-            if let Ok(d) = &dup {
-                let (mut info, mut res) = (Default::default(), None);
-                for _ in 0..20 {
-                    paint(other, GREEN);
-                    pump(30);
-                    if d.AcquireNextFrame(200, &mut info, &mut res).is_ok() {
-                        if let Some(t) = res.take().filter(|_| info.LastPresentTime != 0).and_then(|r: IDXGIResource| r.cast::<ID3D11Texture2D>().ok()) {
-                            let mut ds = D3D11_TEXTURE2D_DESC::default();
-                            t.GetDesc(&mut ds);
-                            let sd = D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, MiscFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..ds };
-                            let mut st = None;
-                            kit.d3d.CreateTexture2D(&sd, None, Some(&mut st))?;
-                            let st = st.unwrap();
-                            kit.ctx.CopyResource(&st, &t);
-                            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
-                            kit.ctx.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
-                            let at = |x: usize, y: usize| {
-                                let p = (m.pData as *const u8).add(y * m.RowPitch as usize + x * 4);
-                                format!("{},{},{}", *p.add(2), *p.add(1), *p)
-                            };
-                            println!("2. a recorder sees: the dock {}, beside it {}", at(350, 445), at(150, 445));
-                            kit.ctx.Unmap(&st, 0);
-                            let _ = d.ReleaseFrame();
-                            break;
-                        }
-                        let _ = d.ReleaseFrame();
-                    }
-                }
-            }
-            drop(dup);
 
             // What it costs, and what wakes it up.
-            let half = SIZE { cx: 150, cy: 75 };
-            for (name, size, desktop, listed) in [("all windows alone", dst, false, false), ("with the desktop", dst, true, false), ("half the size", half, true, false), ("only windows that lie there", half, true, true)] {
+            for (name, size, listed) in [("everything", dst, false), ("half the size", half, false), ("only windows that lie there", half, true)] {
                 let w = make(WS_EX_NOREDIRECTIONBITMAP, w!(""), -9000, 20, size.cx, size.cy, 0)?;
                 let mut p = kit.pane(w)?;
-                if desktop {
-                    let _ = kit.add_one(&mut p, desk, src, size);
-                }
+                let _ = kit.add_one(&mut p, desk, src, size);
                 let id = kit.add_all(&mut p)?;
                 let only = [behind];
                 let r = if listed { (kit.update)(id, only.as_ptr(), 1, std::ptr::null(), 0, &src, &size, 0) } else { (kit.update)(id, std::ptr::null(), 0, std::ptr::null(), 0, &src, &size, 1) };
@@ -440,37 +407,33 @@ mod p {
                     let e = Eye::open(&kit, &item)?;
                     println!("   telling what has changed: {:?}", e.session.SetDirtyRegionMode(GraphicsCaptureDirtyRegionMode::ReportOnly).map_err(|e| e.code()));
                     e.session.StartCapture()?;
-                    SetWindowLongPtrW(w, GWL_EXSTYLE, quiet);
+                    cloak(w);
                     let spots = if size == half { spots.map(|(x, y)| (x / 2, y / 2)) } else { spots };
                     let a = e.look(400, &spots);
                     println!("   first: {} pictures, {} after {} ms", a.0, a.1, a.2);
                     let mut lag = vec![];
-                    for i in 0..10 {
+                    for i in 0..6 {
                         paint(behind, if i % 2 == 0 { BLUE } else { GREEN });
                         lag.push(e.until(spots[0], if i % 2 == 0 { "40,60,220" } else { "40,190,60" }).map_or(-1, |m| m as i64));
                         pump(37);
                     }
-                    println!("   delays in ms: {lag:?}");
-                    println!("   nothing happens: {} pictures in 1 s", e.look(1000, &spots).0);
-                    let (mut n, mut dirty) = (0, vec![]);
-                    for i in 0..15 {
-                        paint(other, if i % 2 == 0 { GREEN } else { RED });
-                        pump(33);
-                        while let Ok(f) = e.pool.TryGetNextFrame() {
-                            n += 1;
-                            dirty.push(f.DirtyRegions().map_or(-1, |v| v.into_iter().map(|r| r.Width * r.Height).sum::<i32>()));
-                        }
-                    }
-                    println!("   something happens elsewhere 15 times: {n} pictures, changed areas {dirty:?}");
+                    println!("   delays in ms: {lag:?}; nothing happens: {} pictures in 0.5 s", e.look(500, &spots).0);
                     for (what, h) in [("behind", behind), ("elsewhere", other)] {
+                        let (mut n, mut dirty) = (0, vec![]);
                         let (ours, its) = (busy(GetCurrentProcess()), busy(dwm));
-                        let (mut n, mut i, t) = (0, 0, Instant::now());
+                        let (mut i, t) = (0, Instant::now());
                         while t.elapsed() < Duration::from_millis(2500) {
                             paint(h, if i % 2 == 0 { GREEN } else { BLUE });
                             i += 1;
-                            n += e.look(32, &[]).0;
+                            pump(32);
+                            while let Ok(f) = e.pool.TryGetNextFrame() {
+                                n += 1;
+                                if dirty.len() < 6 {
+                                    dirty.push(f.DirtyRegions().map_or(-1, |v| v.into_iter().map(|r| r.Width * r.Height).sum::<i32>()));
+                                }
+                            }
                         }
-                        println!("   changing {i} times {what} in 2.5 s: {n} pictures; we took {} ms, the compositor {} ms", busy(GetCurrentProcess()) - ours, busy(dwm) - its);
+                        println!("   changing {i} times {what} in 2.5 s: {n} pictures, changed areas {dirty:?}; we took {} ms, the compositor {} ms", busy(GetCurrentProcess()) - ours, busy(dwm) - its);
                     }
                     paint(behind, GREEN);
                     Ok(())

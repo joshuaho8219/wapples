@@ -206,6 +206,9 @@ impl Dock {
         }
         let Some(b) = &mut self.back else { return false };
         let reason = on && cx.stirs(bar);
+        if !on {
+            cx.live.let_in(w.hwnd);
+        }
         if !on || !b.needed(cx.now, reason) {
             b.rest();
             return false;

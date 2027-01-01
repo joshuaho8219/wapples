@@ -28,6 +28,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Direct3D11::*;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::System::WinRT::*;
+use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 // ---- What Windows offers --------------------------------------------------------------------------
@@ -144,8 +145,9 @@ pub fn check() -> bool {
         let bell = Arc::<Inbox>::default();
         let mut view = studio.view(&Place { region: r, halve: 1, have: None, every: Duration::ZERO }, &bell)?;
         for want in [[200, 40, 90u8], [20, 90, 220]] {
-            paper.fill(u32::from_be_bytes([0, want[0], want[1], want[2]]));
-            let t = Instant::now();
+            // The other way round in memory.
+            paper.fill(u32::from_be_bytes([0, want[2], want[1], want[0]]));
+            let (t, mut seen) = (Instant::now(), vec![]);
             loop {
                 if view.fresh(&studio) {
                     let px = view.read(&studio)?;
@@ -153,8 +155,10 @@ pub fn check() -> bool {
                     if p[..3].iter().zip(want).all(|(a, b)| a.abs_diff(b) < 12) {
                         break;
                     }
+                    seen = p.to_vec();
                 }
                 if t.elapsed() > Duration::from_secs(3) {
+                    crate::log!("a view from the compositor shows {seen:?} instead of {want:?}");
                     return Ok(false);
                 }
                 rest(&bell.bell, Duration::from_millis(20));
@@ -370,6 +374,18 @@ impl Pane {
         }
     }
 
+    /// Have nobody find it among the windows to switch to, or on a taskbar. Windows only begins to take
+    /// pictures of windows that are there, and stops if they become a tool's, but not if they are cloaked.
+    fn withdraw(&self) {
+        unsafe {
+            let on = BOOL::from(true);
+            let _ = DwmSetWindowAttribute(self.0, DWMWA_CLOAK, &on as *const _ as _, 4);
+            if let Ok(t) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
+                let _ = t.HrInit().and_then(|_| t.DeleteTab(self.0));
+            }
+        }
+    }
+
     /// `color` as 0xRRGGBB.
     fn fill(&self, color: u32) {
         unsafe {
@@ -424,6 +440,7 @@ struct View {
     still: Still,
     whole: IRect,
     pool: Direct3D11CaptureFramePool,
+    token: i64,
     session: GraphicsCaptureSession,
     parts: Vec<isize>,
     _target: IDCompositionTarget,
@@ -518,15 +535,14 @@ impl Studio {
             let _ = session.SetIsCursorCaptureEnabled(false);
             let _ = session.SetIsBorderRequired(false);
             let theirs = inbox.clone();
-            pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
+            let token = pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
                 theirs.bell.ring();
                 Ok(())
             }))?;
             session.StartCapture()?;
-            // Windows only takes pictures of windows that can be switched to, and from here on nobody can.
-            SetWindowLongPtrW(pane.0, GWL_EXSTYLE, (WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0 as isize);
+            pane.withdraw();
             let whole = irect(0, 0, w, h);
-            Ok(View { still, whole, pool, session, parts, _target: target, _pane: pane, desks, since: Instant::now(), seen: false })
+            Ok(View { still, whole, pool, token, session, parts, _target: target, _pane: pane, desks, since: Instant::now(), seen: false })
         }
     }
 }
@@ -565,6 +581,7 @@ impl View {
 
 impl Drop for View {
     fn drop(&mut self) {
+        let _ = self.pool.RemoveFrameArrived(self.token);
         let _ = self.session.Close();
         let _ = self.pool.Close();
         for p in &self.parts {
