@@ -42,7 +42,16 @@ if ($wins.Contains("Edge")) {
   "Edge, which filled the screen first: $([U]::Frame($e)) strip $([U]::Bounds('', [U]::Strip($e)))"; Shot "01b-edge-zoomed"
   Check "a browser that filled the screen before makes room" ((Rect $e)[1] -eq 58 -and [U]::Strip($e) -ne [IntPtr]::Zero)
   Check "and its own buttons are covered there" ([U]::At($W - 20, 70) -ne $e)
-  [U]::ShowWindow($e, 9) | Out-Null; Start-Sleep 1.5
+  [U]::ShowWindow($e, 9) | Out-Null; Start-Sleep 2
+  # It covered everything else when Wapples first looked at the others, which have not been touched since
+  $all = @($wins.Values) + @([U]::Find("CASCADIA_HOSTING_WINDOW_CLASS")) | Where-Object { $_ -ne [IntPtr]::Zero -and $_ -ne $e }
+  $bare = @(foreach ($x in $all) {
+    $f = Rect $x; if ([U]::Strip($x) -eq [IntPtr]::Zero -or [U]::At($f[2] - 20, $f[1] + 12) -ne [U]::Strip($x)) { continue }
+    $n = foreach ($y in 12, 16, 20) { Colours ($f[2] - 120) ($f[2] - 4) ($f[1] + $y) }
+    "$([U]::Class($x)): $(($n | Measure-Object -Maximum).Maximum)"
+  })
+  "windows that were behind it, and the colours where their buttons were: $($bare -join '; ')"; Shot "01c-uncovered"
+  Check "windows that were hidden at first show none of their own buttons either" ($bare.Count -gt 0 -and @($bare | Where-Object { [int]($_ -split ": ")[1] -gt 2 }).Count -eq 0)
 }
 foreach ($n in $wins.Keys) {
   $null = Until { [U]::Strip($wins[$n]) -ne [IntPtr]::Zero } 20; $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"

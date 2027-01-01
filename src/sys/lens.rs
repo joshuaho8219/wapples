@@ -53,7 +53,7 @@ impl Lens {
     pub fn new(window: HWND, core: HWND) -> Option<Lens> {
         let shared = Arc::<(Mutex<Shared>, Condvar)>::default();
         let (s, w, c) = (shared.clone(), id(window), id(core));
-        std::thread::Builder::new().name("wapples-lens".into()).stack_size(512 * 1024).spawn(move || watch(&s, hw(w), c)).ok()?;
+        std::thread::Builder::new().name("wapples-lens".into()).spawn(move || watch(&s, hw(w), c)).ok()?;
         Some(Lens(shared))
     }
 

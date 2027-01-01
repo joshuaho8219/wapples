@@ -721,6 +721,10 @@ impl App {
             self.relayout_bars();
         }
         self.sync_frames();
+        if pushed {
+            // They come one after the other, and Windows does not say when another one has.
+            self.cx.after(Tick::WindowsChanged, 1.5);
+        }
         // "Show desktop icons" can be switched at any time, and Windows does not always say so.
         let icons = self.cx.cfg.desktop.icons && sys_desktop::icons_wanted();
         if self.edges_known && (pushed || icons != self.desktop.is_some()) && !self.cx.timers.pending(Tick::Desktop) {
@@ -864,7 +868,7 @@ impl App {
         let mut stats = Stats::default();
         let mut last = now();
         while !self.quit {
-            stall::turn(false);
+            trouble::turn(false);
             unsafe {
                 let mut msg = MSG::default();
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -908,7 +912,7 @@ impl App {
                 pacer.wait();
             } else {
                 let ms = self.cx.timers.next().map_or(INFINITE, |t| ((t - now()).max(0.0) * 1000.0).ceil().min(3.6e6) as u32);
-                stall::turn(true);
+                trouble::turn(true);
                 unsafe { MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
                 last = now() - 0.008;
             }
@@ -1009,7 +1013,7 @@ pub fn start(cfg: Settings) -> i32 {
             return 1;
         }
     };
-    stall::watch();
+    trouble::watch();
     match App::new(core, cfg) {
         Ok(a) => {
             a.run();

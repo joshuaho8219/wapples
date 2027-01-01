@@ -2,7 +2,7 @@
 
 use crate::app::ipc;
 use crate::settings::{settings_path, Settings};
-use crate::sys::{core, taskbar, wall};
+use crate::sys::{core, taskbar, trouble, wall};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Console::*;
 use windows::Win32::System::Ole::OleInitialize;
@@ -32,6 +32,7 @@ pub fn main() -> i32 {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    trouble::note_crashes();
     match first {
         "--guardian" => {
             if let Some(pid) = args.get(1).and_then(|p| p.parse().ok()) {

@@ -70,6 +70,12 @@ public static class U {
   }
   public static IntPtr DeskView() { return GetAncestor(DeskList(), 1); }
   public static bool Taskbar() { IntPtr h = Tray(); return h != IntPtr.Zero && IsWindowVisible(h); }
+  // Every visible window of a class, whatever its title. (PowerShell cannot pass on "any title" itself.)
+  public static IntPtr[] All(string cls) {
+    var v = new System.Collections.Generic.List<IntPtr>(); IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowEx(IntPtr.Zero, h, cls, null)) != IntPtr.Zero) if (IsWindowVisible(h)) v.Add(h);
+    return v.ToArray();
+  }
   // How many of Wapples' own surfaces with this name are on screen.
   public static int Surfaces(string name) {
     int n = 0; IntPtr h = IntPtr.Zero;

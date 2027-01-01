@@ -18,10 +18,25 @@ function Follows($what, $x, $y) {
 function Window-Mid($name) { $r = [int[]]([U]::Bounds($name).Split(",")); , $r }
 
 foreach ($pr in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -ne "explorer" }) { [U]::ShowWindow($pr.MainWindowHandle, 6) | Out-Null }
+
+# ---- Started while something fills the screen, such as a game
+$code = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Game'; `$f.FormBorderStyle = 'None'; `$f.WindowState = 'Maximized'; `$f.BackColor = 'Black'; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)"
+$game = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru -WindowStyle Hidden
+$null = Until { [U]::Titled("Game") -ne [IntPtr]::Zero } 15; Start-Sleep 1; "in front: $([U]::Class([U]::GetForegroundWindow()))"
+$p = Start-Process $Exe -PassThru; Start-Sleep 8; $c0 = Spent $p; Start-Sleep 3; $t = Since $p $c0
+"started behind a full screen: $t ms of CPU in 3 s, dock shown: $([U]::Shown('Dock')); $(Memory $p)"
+Check "stays out of the way of something that fills the screen" (-not [U]::Shown("Dock"))
+Check "and quiet" ($t -lt 600)
+Stop-Process $game -Force; Check "comes up once that has gone" (Until { [U]::Shown("Dock") } 10)
+& $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; if (-not $p.HasExited) { Check "exits when asked, the first time" $false; Stop-Process $p -Force }
+Close-Settings
+
 Wall $red
 $live = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$PSScriptRoot\live-wallpaper.ps1", "-Colors", $colors -PassThru -WindowStyle Hidden
 Check "the stand-in wallpaper shows" (Until { Is-Red (Pixel 1000 700) } 15)
-$p = Start-Process $Exe -PassThru; $null = Until { [U]::Shown("Dock") } 20; Start-Sleep 6
+$p = Start-Process $Exe -PassThru
+if (-not (Until { [U]::Shown("Dock") } 20)) { Check "starts over a live wallpaper" $false; Shot "00-stuck"; Finish; exit 1 }
+Start-Sleep 6
 Key 0x1B; Close-Settings; Start-Sleep 1; Shot "01-live-desktop"
 Check "the live wallpaper is still there" (Is-Red (Pixel 1000 700))
 
@@ -86,12 +101,12 @@ if (Test-Path $r) {
   Start-Process $r; Start-Sleep 9
   # It opens with a welcome in the middle; the clock and the lists at the top right stay
   Chord 0x5B, 0x44; Start-Sleep 2; Shot "13-rainmeter"
-  $skins = @(); $h = [IntPtr]::Zero; while (($h = [U]::FindWindowEx([IntPtr]::Zero, $h, "RainmeterMeterWindow", $null)) -ne [IntPtr]::Zero) { if ([U]::IsWindowVisible($h)) { $skins += , ([int[]]([U]::Bounds("", $h).Split(","))) } }
+  $skins = @([U]::All("RainmeterMeterWindow") | ForEach-Object { , ([int[]]([U]::Bounds("", $_).Split(","))) })
   "skins: $(($skins | ForEach-Object { $_ -join ',' }) -join '  ')"; $l = "$(Last-Log 'desktop icons:')"; $l
   $icons = [regex]::Matches($l, "=(-?\d+),(-?\d+)") | ForEach-Object { , @([int]$_.Groups[1].Value, [int]$_.Groups[2].Value) }
   $hit = foreach ($i in $icons) { foreach ($k in $skins) { if ($i[0] + 32 -gt $k[0] -and $i[0] - 32 -lt $k[2] -and $i[1] + 32 -gt $k[1] -and $i[1] - 32 -lt $k[3]) { "$($i -join ',') under $($k -join ',')" } } }
   "icons under skins: $($hit -join '; ')"; Check "icons make room for Rainmeter's skins" ($icons.Count -gt 0 -and $skins.Count -gt 0 -and -not $hit)
-  $k = $skins | Sort-Object { ($_[2] - $_[0]) * ($_[3] - $_[1]) } | Select-Object -Last 1; $at = [U]::At([int](($k[0] + $k[2]) / 2), [int](($k[1] + $k[3]) / 2))
+  $k = [int[]]("$($skins | ForEach-Object { "$($_ -join ',')" } | Sort-Object { $v = [int[]]$_.Split(","); ($v[2] - $v[0]) * ($v[3] - $v[1]) } | Select-Object -Last 1)".Split(",")); $at = [U]::At([int](($k[0] + $k[2]) / 2), [int](($k[1] + $k[3]) / 2))
   Check "skins stay in reach of the pointer" ([U]::Class($at) -eq "RainmeterMeterWindow")
   Click 900 760; Start-Sleep 1; $at = [U]::At([int](($k[0] + $k[2]) / 2), [int](($k[1] + $k[3]) / 2)); Check "also after a click on the desktop" ([U]::Class($at) -eq "RainmeterMeterWindow")
   Get-Process Rainmeter -ErrorAction SilentlyContinue | Stop-Process -Force

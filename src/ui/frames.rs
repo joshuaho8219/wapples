@@ -315,6 +315,8 @@ struct Frame {
     at: IRect,
     color: Option<Color>,
     cover: Option<Cover>,
+    /// Its title bar was hidden behind something when it was to be looked at, so the colours may be wrong.
+    unsure: bool,
     /// What the strip was last drawn from, to avoid drawing it again for nothing.
     drawn: Option<(IRect, bool, Lights, Option<Color>, u32)>,
     stamp: u32,
@@ -330,6 +332,9 @@ struct Spot {
     native: f32,
 }
 
+/// The window that catches clicks on a strip, and is exactly as large.
+const PAD: &str = "Title Bar Buttons";
+
 impl Frame {
     fn new(h: HWND, form: Form, kind: Kind, k: f32, title: String) -> Option<Frame> {
         Some(Frame {
@@ -340,7 +345,7 @@ impl Frame {
             title,
             label: None,
             art: Window::layered("Title Bar")?,
-            pad: Window::catcher("Title Bar Buttons")?,
+            pad: Window::catcher(PAD)?,
             feet: [Window::layered("Corner")?, Window::layered("Corner")?],
             soles: [None, None],
             restless: false,
@@ -349,6 +354,7 @@ impl Frame {
             at: frame_rect(h),
             color: None,
             cover: None,
+            unsure: false,
             drawn: None,
             stamp: 0,
             shown: false,
@@ -495,44 +501,63 @@ impl Frame {
         }
     }
 
-    /// Look at the colours on screen around the window's own title bar, to match them.
+    /// Look at the colours on screen around the window's own title bar, to match them. Returns true if they
+    /// are different now.
     fn sample(&mut self) -> bool {
-        let r = self.at;
-        let seen = |x: i32, y: i32| {
-            let w = unsafe { WindowFromPoint(POINT { x, y }) };
-            unsafe { GetAncestor(w, GA_ROOT) == self.target }
+        let Some((color, cover)) = self.colors() else {
+            self.unsure = true;
+            return false;
         };
-        let (color, cover) = match self.kind {
-            Kind::Above(b) => {
-                let (w, h) = b.unwrap_or(((24.0 * self.k) as i32, (30.0 * self.k) as i32));
-                let x = r.r - w - 3;
-                if !seen(x, r.t + h / 2) {
-                    return false;
-                }
-                let Some(px) = grab(irect(x, r.t, x + 1, r.t + h)) else { return false };
-                let rows: Vec<[u8; 3]> = px.data.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
-                // The top row or two belong to the window's own hairline.
-                let c = rows[((5.0 * self.k) as usize).min(rows.len() - 1)];
-                let mut rows = rows;
-                rows[0] = rows[2.min(rows.len() - 1)];
-                (Some(hex((c[2] as u32) << 16 | (c[1] as u32) << 8 | c[0] as u32)), b.map(|(w, _)| Cover { w, rows }))
-            }
-            Kind::Over(h) => {
-                // Blend into whatever comes right under the title, if that is one plain colour.
-                let (y, inset) = (r.t + h + (3.0 * self.k) as i32, (10.0 * self.k) as i32);
-                if y >= r.b || ![0.2, 0.5, 0.8].iter().all(|t| seen(r.l + (r.w() as f32 * t) as i32, y)) {
-                    return false;
-                }
-                let Some(px) = grab(irect(r.l + inset, y, r.r - inset, y + 1)) else { return false };
-                (prevailing(&px.data), None)
-            }
-        };
+        self.unsure = false;
         let new = (color, &cover) != (self.color, &self.cover);
         if new {
             (self.color, self.cover) = (color, cover);
             self.stamp += 1;
         }
         new
+    }
+
+    /// The strip's colour, and what to cover the window's own buttons with. Nothing while there is something
+    /// in front of the place to look at.
+    fn colors(&self) -> Option<(Option<Color>, Option<Cover>)> {
+        let r = self.at;
+        let seen = |x: i32, y: i32| {
+            let w = unsafe { WindowFromPoint(POINT { x, y }) };
+            unsafe { GetAncestor(w, GA_ROOT) == self.target }
+        };
+        match self.kind {
+            Kind::Above(b) => {
+                let (w, h) = b.unwrap_or(((24.0 * self.k) as i32, (30.0 * self.k) as i32));
+                let x = r.r - w - 3;
+                if !seen(x, r.t + h / 2) {
+                    return None;
+                }
+                let px = grab(irect(x, r.t, x + 1, r.t + h))?;
+                let rows: Vec<[u8; 3]> = px.data.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
+                // The top row or two belong to the window's own hairline.
+                let c = rows[((5.0 * self.k) as usize).min(rows.len() - 1)];
+                let mut rows = rows;
+                rows[0] = rows[2.min(rows.len() - 1)];
+                Some((Some(hex((c[2] as u32) << 16 | (c[1] as u32) << 8 | c[0] as u32)), b.map(|(w, _)| Cover { w, rows })))
+            }
+            Kind::Over(h) => {
+                // Blend into whatever comes right under the title, if that is one plain colour.
+                let (y, inset) = (r.t + h + (3.0 * self.k) as i32, (10.0 * self.k) as i32);
+                if y >= r.b || ![0.2, 0.5, 0.8].iter().all(|t| seen(r.l + (r.w() as f32 * t) as i32, y)) {
+                    return None;
+                }
+                let px = grab(irect(r.l + inset, y, r.r - inset, y + 1))?;
+                Some((prevailing(&px.data), None))
+            }
+        }
+    }
+
+    /// Covers the window's own buttons in any case, if need be in the colour of the strip.
+    fn cover(&self, strip: Color) -> Option<Cover> {
+        let Kind::Above(Some((w, h))) = self.kind else { return None };
+        let c = |v: f32| (v * 255.0).round() as u8;
+        let fits = self.cover.clone().filter(|c| (c.w, c.rows.len() as i32) == (w, h));
+        Some(fits.unwrap_or_else(|| Cover { w, rows: vec![[c(strip.b), c(strip.g), c(strip.r)]; h as usize] }))
     }
 
     /// Round the lower corners further, continuing what is on screen just outside them. Nothing continues
@@ -546,11 +571,7 @@ impl Frame {
             return false;
         }
         // The desktop stays as it is, but another window may change at any time.
-        let outside = |x: i32| {
-            let c = class_name(unsafe { GetAncestor(WindowFromPoint(POINT { x, y: r.b + 2 }), GA_ROOT) });
-            matches!(c.as_str(), "WapplesDesktop" | "Progman" | "WorkerW")
-        };
-        let bare = [outside(r.l - 3), outside(r.r + 2)];
+        let bare = [r.l - 3, r.r + 2].map(|x| bare(self.target, x, r.b + 2));
         if alive && bare != [false; 2] {
             return false;
         }
@@ -569,6 +590,25 @@ impl Frame {
         }
         true
     }
+}
+
+/// Whether there is nothing but the desktop behind a window at a point of the screen.
+fn bare(target: HWND, x: i32, y: i32) -> bool {
+    let mut h = target;
+    for _ in 0..1000 {
+        let Some(next) = unsafe { GetWindow(h, GW_HWNDNEXT) }.ok().filter(|h| !h.is_invalid()) else { break };
+        h = next;
+        if !unsafe { IsWindowVisible(h).as_bool() } || !window_rect(h).contains(x, y) || is_cloaked(h) {
+            continue;
+        }
+        match class_name(h).as_str() {
+            "WapplesDesktop" | "Progman" | "WorkerW" => return true,
+            // The shadow around another window's strip is larger than the strip itself.
+            "WapplesSurface" if window_text(h) != PAD => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Copy part of the screen.
@@ -819,7 +859,11 @@ impl Deck {
         let old = std::mem::replace(&mut self.want, w);
         let want = self.want.clone();
         let listed = |h: isize| want.on && want.wins.iter().any(|w| w.0 == h);
+        let before = self.frames.len();
         self.frames.retain(|f| listed(id(f.target)));
+        if self.frames.len() < before {
+            self.uncover();
+        }
         self.plain.retain(|h, _| listed(*h));
         self.tries.retain(|h, _| listed(*h));
         self.asked.retain(|h| listed(*h));
@@ -902,6 +946,7 @@ impl Deck {
         match event {
             EVENT_SYSTEM_FOREGROUND => {
                 self.refocus();
+                self.uncover();
                 // Windows says so before it has finished bringing the window to the front.
                 self.after(0.03, 0, Later::Order);
                 self.after(0.20, 1, Later::Order);
@@ -911,6 +956,7 @@ impl Deck {
             }
             EVENT_SYSTEM_MOVESIZEEND => {
                 self.moving = 0;
+                self.uncover();
                 self.keep_clear(h);
                 self.after(0.10, h, Later::Feet);
             }
@@ -918,6 +964,7 @@ impl Deck {
                 if let Some(i) = self.find(h) {
                     self.frames[i].hide();
                 }
+                self.uncover();
             }
             EVENT_SYSTEM_MINIMIZEEND | EVENT_OBJECT_SHOW => self.settle(h),
             _ => {}
@@ -1009,6 +1056,7 @@ impl Deck {
             self.draw(i);
         }
         self.frames[i].place(self.want.round);
+        self.uncover();
         self.after(0.16, h, Later::Feet);
     }
 
@@ -1037,6 +1085,10 @@ impl Deck {
                         self.draw(i);
                         self.after(0.05, h, Later::Feet);
                     }
+                    if self.frames[i].unsure {
+                        // Mostly something happens before that. See `uncover`.
+                        self.after(4.0, h, Later::Sample);
+                    }
                 }
             }
             Later::Feet => self.feet(),
@@ -1062,6 +1114,13 @@ impl Deck {
     fn covered(&self, h: isize, form: &Form) -> Option<Kind> {
         let f = self.find(h).map(|i| &self.frames[i])?;
         (f.form == *form && f.shown && matches!(f.kind, Kind::Above(Some(_)))).then_some(f.kind)
+    }
+
+    /// Something has moved or gone, and there may be more to see of the windows behind it.
+    fn uncover(&mut self) {
+        for h in self.frames.iter().filter(|f| f.unsure).map(|f| id(f.target)).collect::<Vec<_>>() {
+            self.after(0.2, h, Later::Sample);
+        }
     }
 
     fn examine(&mut self, h: isize) {
@@ -1139,6 +1198,7 @@ impl Deck {
         self.frames[i].sample();
         self.draw(i);
         self.frames[i].place(self.want.round);
+        self.uncover();
         self.after(0.05, h, Later::Feet);
         // Programs often colour their title bar only once they have finished loading.
         self.after(0.8, h, Later::Sample);
@@ -1240,6 +1300,7 @@ impl Deck {
         }
         let f = &mut self.frames[i];
         let s = f.spot(round);
+        let cover = f.cover(color);
         let strip = Strip {
             w: f.at.w(),
             above: s.above,
@@ -1248,7 +1309,7 @@ impl Deck {
             native: s.native,
             margin: s.margin,
             color,
-            cover: f.cover.as_ref(),
+            cover: cover.as_ref(),
             lights: &sprite,
             title: f.label.as_ref().map(|l| &l.1),
             seam: matches!(f.kind, Kind::Above(_)) && !f.form.zoomed,

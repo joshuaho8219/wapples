@@ -26,12 +26,18 @@ jobs:
           if ls ~/debs/*.deb >/dev/null 2>&1 && sudo dpkg -i ~/debs/*.deb; then exit 0; fi
           sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64-posix
       - run: rustup target add x86_64-pc-windows-gnu
-      - run: cargo build --release --target x86_64-pc-windows-gnu
+      - run: |
+          names() { x86_64-w64-mingw32-nm -C -n $1 | grep -i ' t ' | cut -c 9-110 | gzip -9 | base64 -w 4000 | sed "s/^/@@SYM $2 /"; }
+          exe=target/x86_64-pc-windows-gnu/release/wapples.exe; mkdir out
+          cargo build --release --target x86_64-pc-windows-gnu
+          cp $exe out/wapples.exe; names $exe new
+          # As it was when it got stuck, to find out where.
+          sed -i 's/GetAncestor(GetForegroundWindow(), GA_ROOT)/GetForegroundWindow()/' src/app/mod.rs
+          cargo build --release --target x86_64-pc-windows-gnu
+          cp $exe out/old.exe; names $exe old
         env: { CARGO_PROFILE_RELEASE_STRIP: none }
-      # Which function is where, to make sense of the places the watchdog writes down.
-      - run: x86_64-w64-mingw32-nm -C -n target/x86_64-pc-windows-gnu/release/wapples.exe | grep -i ' t ' | cut -c 9-110 | gzip -9 | base64 -w 4000 | sed 's/^/@@SYM /'
       - uses: actions/upload-artifact@v4
-        with: { name: probe, path: target/x86_64-pc-windows-gnu/release/wapples.exe }
+        with: { name: probe, path: out }
   ask:
     needs: build
     strategy:
@@ -39,9 +45,13 @@ jobs:
       matrix:
         include:
           - { name: live, on: windows-latest, run: live }
+          - { name: live-old, on: windows-2022, run: live }
+          - { name: frames, on: windows-latest, run: frames }
+          - { name: stuck, on: windows-latest, run: stuck }
+          - { name: programs, on: windows-latest, run: probe }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
