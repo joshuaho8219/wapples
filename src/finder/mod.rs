@@ -166,7 +166,7 @@ thread_local! {
 
 /// Open a folder in the Finder, or show a file in its folder.
 pub fn show(path: &str, select: bool) {
-    let path = path.to_string();
+    let path = folder::tidy(path);
     // A Finder that is busy must not hold up the dock.
     std::thread::spawn(move || {
         if !core::ask_finder(if select { SELECT } else { OPEN }, &path, true) {
@@ -230,7 +230,8 @@ pub fn main(args: &[String]) -> i32 {
         "--errands" => RUN,
         _ => OPEN,
     };
-    let path = args.get(1).cloned().unwrap_or_default();
+    let given = args.get(1).cloned().unwrap_or_default();
+    let path = if what == RUN { given } else { folder::tidy(&given) };
     unsafe {
         // Two copies started at the same moment must not both become the Finder.
         let _turn = CreateMutexW(None, false, w!("Local\\Wapples.Finder.Start")).inspect(|m| {
@@ -501,7 +502,7 @@ impl Host {
             p if p.starts_with("shell:") && p != folder::APPS => {
                 folder::item(p).ok().and_then(|i| unsafe { folder::entry(&i) }).map_or_else(home, |e| e.path)
             }
-            p => p.trim_matches('"').to_string(),
+            p => p.to_string(),
         };
         // A folder that is already on show is brought forward instead of opened again.
         if let Some(w) = self.wins.iter_mut().find(|w| w.place().eq_ignore_ascii_case(&place) && !path.is_empty()) {

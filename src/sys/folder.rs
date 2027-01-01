@@ -402,6 +402,21 @@ pub fn free_space(path: &str) -> Option<u64> {
 
 // ---- Doing things ------------------------------------------------------------------------------
 
+/// A path the way Windows itself writes it, whoever wrote this one: in full, with its own slashes.
+/// Change notices and comparisons depend on it.
+pub fn tidy(path: &str) -> String {
+    let p = path.trim().trim_matches('"');
+    let drive = |p: &str| p.len() == 2 && p.ends_with(':');
+    if p.is_empty() || drive(p) || p.starts_with("::") || p.starts_with("shell:") {
+        return if drive(p) { format!("{p}\\") } else { p.to_string() };
+    }
+    let full = std::path::absolute(p).map_or_else(|_| p.to_string(), |a| a.to_string_lossy().into_owned());
+    match full.trim_end_matches('\\') {
+        t if drive(t) => format!("{t}\\"),
+        t => t.to_string(),
+    }
+}
+
 pub fn item(path: &str) -> Result<IShellItem> {
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }
 }

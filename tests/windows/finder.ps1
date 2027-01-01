@@ -12,6 +12,8 @@ foreach ($i in 1, 2) {
   $g.FillEllipse([System.Drawing.Brushes]::Gold, 160 * $i, 60, 180, 180); $g.FillRectangle([System.Drawing.Brushes]::SeaGreen, 0, 420, 900, 180); $g.Dispose(); $pic.Save("$docs/View $i.png"); $pic.Dispose()
 }
 function Window { [U]::Find("WapplesFinder") }
+# It may have left and come back since it was last looked at
+function Its-Process { Get-Process wapples | Where-Object { $_.Id -ne $p.Id -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
 # The first one started is the Finder, and stays. Later ones only pass the word on
 function Open-Here($path, $title = (Split-Path $path -Leaf)) { Start-Process $Exe -ArgumentList "--files", "`"$path`"" | Out-Null; Until { [U]::Text((Window)) -eq $title } 12 | Out-Null; Start-Sleep 1; Window }
 function Spot($n) { Place "finder at" $n }
@@ -22,7 +24,7 @@ Check "still running" (-not $p.HasExited)
 # ---- Ways in
 Click (Slot "Finder") 1038; Check "the dock opens the Finder" (Until { (Window) -ne [IntPtr]::Zero } 12); Start-Sleep 2; Shot "01-from-dock"
 $f = Window; "window $([U]::Frame($f)) '$([U]::Text($f))' by $([U]::Owner($f))"
-$fp = Get-Process wapples | Where-Object { $_.Id -ne $p.Id -and $_.MainWindowHandle -ne 0 }; "its process: $($fp.Id), ours: $($p.Id)"
+$fp = Its-Process; "its process: $($fp.Id), ours: $($p.Id)"
 Check "in a process of its own" ($null -ne $fp)
 Check "and in front" ([U]::GetForegroundWindow() -eq $f)
 Check "the menu bar shows its menus" ((Cell "File") -gt 0 -and (Cell "Go") -gt 0 -and (Cell "View") -gt 0)
@@ -82,17 +84,18 @@ Chord 0x5B, 0x25; Start-Sleep 1.5; Key 0x1B; Start-Sleep 1; Shot "15-snapped"; "
 Check "Win+Left snaps" ([U]::IsWindowArranged($f)); [U]::SetForegroundWindow($f) | Out-Null; Chord 0x5B, 0x28; Start-Sleep 1
 Set-Theme 0; Start-Sleep 3; Shot "16-dark"; Set-Theme 1; Start-Sleep 2
 
-# ---- A large folder that never stops changing, as when an archive is being unpacked into it
+# ---- A large folder that never stops changing, as when an archive is being unpacked into it. The
+# slash the other way round is how some programs would ask for it
 $big = "$docs/Big"; New-Item -ItemType Directory -Force $big | Out-Null; foreach ($i in 1..3000) { [IO.File]::WriteAllText("$big/file $i.txt", "") }
-$f = Open-Here $big; Start-Sleep 1; $fp.Refresh(); $t0 = $fp.TotalProcessorTime; $seen = $false
+$f = Open-Here $big; Check "a path with other slashes works" ([U]::Text($f) -eq "Big"); Start-Sleep 1; $q = Its-Process; $t0 = $q.TotalProcessorTime; $seen = $false
 foreach ($i in 1..100) { [IO.File]::WriteAllText("$big/a new one $i.txt", "$i"); if ($i -eq 75) { $seen = "$(Last-Log 'finder at Big')" -match "a new one"; Shot "18-busy" }; Start-Sleep -Milliseconds 75 }
-$fp.Refresh(); $t = ($fp.TotalProcessorTime - $t0).TotalMilliseconds; [IO.File]::WriteAllText("$big/a last one.txt", ""); "3000 files and counting: $t ms CPU in 8 s"
+$q.Refresh(); $t = ($q.TotalProcessorTime - $t0).TotalMilliseconds; [IO.File]::WriteAllText("$big/a last one.txt", ""); "3000 files and counting: $t ms CPU in 8 s"
 Check "a busy folder shows what is new meanwhile" $seen; Check "without taking up half a core" ($t -lt 4000)
 Check "and the last of it in the end" (Until { "$(Last-Log 'finder at Big')" -match "a last one" } 8)
 $f = Open-Here $docs; Remove-Item -Recurse -Force $big; Start-Sleep 4
 
 # ---- Apart from the rest
-Move-To 960 20; Start-Sleep 5; $q = Get-Process -Id $fp.Id -ErrorAction SilentlyContinue; if (-not $q) { $q = Get-Process wapples | Where-Object { $_.Id -ne $p.Id -and $_.MainWindowHandle -ne 0 } }
+Move-To 960 20; Start-Sleep 5; $q = Its-Process
 $t0 = $q.TotalProcessorTime; Start-Sleep 10; $q.Refresh(); $t = ($q.TotalProcessorTime - $t0).TotalMilliseconds
 "idle with a window open: $t ms CPU in 10 s; $(Memory $q)"; Check "idle CPU under 0.5% of a core" ($t -lt 50)
 Stop-Process $q -Force; Start-Sleep 2; Check "if it crashes, the dock does not notice" (-not $p.HasExited -and [U]::Shown("Dock"))
