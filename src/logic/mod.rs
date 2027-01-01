@@ -1,6 +1,7 @@
 //! Platform-independent logic. Everything here is unit-tested on any host.
 
 pub mod accel;
+pub mod agenda;
 pub mod alarms;
 pub mod appid;
 pub mod arrange;
@@ -23,6 +24,7 @@ pub mod ours;
 pub mod pace;
 pub mod panes;
 pub mod parts;
+pub mod phrases;
 pub mod pixels;
 pub mod pocket;
 pub mod prose;
@@ -38,4 +40,6 @@ pub mod traywire;
 pub mod unpack;
 pub mod view;
 pub mod waves;
+pub mod when;
 pub mod wire;
+pub mod writing;

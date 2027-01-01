@@ -241,9 +241,57 @@ const SHORT: [&str; 24] = [
     "sra", "p.ej", "a.m", "p.m",
 ];
 
+/// The languages whose letters a text is written in, where that says anything, as the beginnings of their names:
+/// a voice for another one would only stumble over them.
+pub fn script(text: &str) -> Option<&'static [&'static str]> {
+    let mut n = [0usize; 10];
+    for c in text.chars() {
+        let i = match c as u32 {
+            0x3040..=0x30ff => 0,
+            0xac00..=0xd7af | 0x1100..=0x11ff => 1,
+            0x3400..=0x9fff => 2,
+            0x0400..=0x04ff => 3,
+            0x0600..=0x06ff => 4,
+            0x0590..=0x05ff => 5,
+            0x0900..=0x097f => 6,
+            0x0e00..=0x0e7f => 7,
+            0x0370..=0x03ff => 8,
+            _ if c.is_alphabetic() => 9,
+            _ => continue,
+        };
+        n[i] += 1;
+    }
+    let all: usize = n.iter().sum();
+    // Japanese is mostly written with Chinese signs, and the others tell it apart.
+    if n[0] * 10 > all {
+        return Some(&["ja"]);
+    }
+    let most = (1..9).max_by_key(|i| n[*i]).filter(|i| n[*i] * 3 > all)?;
+    Some(
+        [&["ja"][..], &["ko"], &["zh"], &["ru", "uk", "bg", "sr"], &["ar", "fa", "ur"], &["he"], &["hi", "mr", "ne"], &["th"], &["el"]]
+            [most],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whose_letters_they_are() {
+        for (t, want) in [
+            ("It is noon.", None),
+            ("Es ist Mittag, schöne Grüße.", None),
+            ("现在是中午。", Some("zh")),
+            ("いま正午です。", Some("ja")),
+            ("지금은 정오입니다.", Some("ko")),
+            ("Сейчас полдень.", Some("ru")),
+            ("The word 你好 means hello in Chinese.", None),
+            ("42", None),
+        ] {
+            assert_eq!(script(t).map(|l| l[0]), want, "{t}");
+        }
+    }
 
     #[test]
     fn marks_are_taken_out() {

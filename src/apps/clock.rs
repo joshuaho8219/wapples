@@ -78,6 +78,8 @@ pub fn set(what: &str) {
                 s.timers.push(Timer { id, label: text(label, "Timer"), length, ends: Some(now.utc + length), left: length });
             });
         }
+        [_, "stop", "timer"] => change(|s| s.timers.retain(|t| t.ends.is_none())),
+        [_, "stop", "alarm"] => change(|s| s.alarms.iter_mut().for_each(|a| (a.on, a.snoozed) = (false, None))),
         [_, "alarm", hour, rest] => {
             let (minute, label) = rest.split_once(':').unwrap_or((rest, ""));
             let (Ok(hour), Ok(minute)) = (hour.parse(), minute.parse()) else { return };
@@ -323,33 +325,49 @@ fn face(ui: &Ui, c: (f32, f32), r: f32, t: &SYSTEMTIME, seconds: bool) {
     ui.c.circle(c.0, c.1, 2.8, hex(0xf08a2e));
 }
 
+/// The time zones that Windows knows.
+fn all_zones() -> Vec<DYNAMIC_TIME_ZONE_INFORMATION> {
+    let mut zones = vec![];
+    for i in 0.. {
+        let mut z = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        if unsafe { EnumDynamicTimeZoneInformation(i, &mut z) } != 0 {
+            break;
+        }
+        zones.push(z);
+    }
+    zones
+}
+
+/// What time it is in a city, or in the capital of a country, and how that is written in the list here.
+pub fn time_in(city: &str) -> Option<(String, String)> {
+    let want = city.split(',').next().unwrap_or("").trim().to_lowercase();
+    let found = CITIES.iter().find(|c| c.0.to_lowercase() == want).or_else(|| CITIES.iter().find(|c| c.1.to_lowercase() == want));
+    let c = found.or_else(|| CITIES.iter().find(|c| want.len() > 3 && c.0.to_lowercase().contains(&want)))?;
+    let t = there(&all_zones(), c.0)?;
+    Some((c.0.to_string(), format!("{} on {}", sys::time(&t, false), sys::long_date(&t))))
+}
+
+fn there(zones: &[DYNAMIC_TIME_ZONE_INFORMATION], city: &str) -> Option<SYSTEMTIME> {
+    let key = CITIES.iter().find(|c| c.0 == city)?.2;
+    let z = zones.iter().find(|z| from_wide(&z.TimeZoneKeyName) == key)?;
+    unsafe {
+        let u = windows::Win32::System::SystemInformation::GetSystemTime();
+        // With the rules for summer time that are good this year.
+        let (mut t, mut rules) = (SYSTEMTIME::default(), TIME_ZONE_INFORMATION::default());
+        GetTimeZoneInformationForYear(u.wYear, Some(z), &mut rules).ok()?;
+        SystemTimeToTzSpecificLocalTime(Some(&rules), &u, &mut t).ok()?;
+        Some(t)
+    }
+}
+
 impl Clock {
     pub fn new(_: &mut Ctx, what: &str) -> Clock {
-        let mut zones = vec![];
-        unsafe {
-            for i in 0.. {
-                let mut z = DYNAMIC_TIME_ZONE_INFORMATION::default();
-                if EnumDynamicTimeZoneInformation(i, &mut z) != 0 {
-                    break;
-                }
-                zones.push(z);
-            }
-        }
-        Clock { tab: tab_of(what).unwrap_or(Tab::World), sheet: None, zones, length: [0, 5, 0], active: true }
+        Clock { tab: tab_of(what).unwrap_or(Tab::World), sheet: None, zones: all_zones(), length: [0, 5, 0], active: true }
     }
 
     /// What the clocks say in a city.
     fn there(&self, city: &str) -> Option<SYSTEMTIME> {
-        let key = CITIES.iter().find(|c| c.0 == city)?.2;
-        let z = self.zones.iter().find(|z| from_wide(&z.TimeZoneKeyName) == key)?;
-        unsafe {
-            let u = windows::Win32::System::SystemInformation::GetSystemTime();
-            // With the rules for summer time that are good this year.
-            let (mut t, mut rules) = (SYSTEMTIME::default(), TIME_ZONE_INFORMATION::default());
-            GetTimeZoneInformationForYear(u.wYear, Some(z), &mut rules).ok()?;
-            SystemTimeToTzSpecificLocalTime(Some(&rules), &u, &mut t).ok()?;
-            Some(t)
-        }
+        there(&self.zones, city)
     }
 
     fn head(&mut self, ui: &mut Ui) {
@@ -735,7 +753,7 @@ impl Clock {
 }
 
 /// A time of day the way it is written here.
-fn written(h: u32, m: u32) -> String {
+pub(super) fn written(h: u32, m: u32) -> String {
     sys::time(&SYSTEMTIME { wHour: h as u16, wMinute: m as u16, ..sys::local() }, false)
 }
 
@@ -797,7 +815,7 @@ fn ring(ui: &Ui, c: (f32, f32), r: f32, share: f32, color: Color) {
 }
 
 /// Something to fill in, over the rest of the window.
-fn sheet(ui: &mut Ui, w: f32, h: f32) -> Rect {
+pub(super) fn sheet(ui: &mut Ui, w: f32, h: f32) -> Rect {
     let whole = rect(0.0, 0.0, ui.w, ui.h);
     ui.c.fill_round(whole, RADIUS, Color::BLACK.alpha(if ui.th.dark { 0.34 } else { 0.16 }));
     ui.touch(tag("behind the sheet"), whole, "");

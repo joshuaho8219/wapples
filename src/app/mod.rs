@@ -109,6 +109,8 @@ pub struct App {
     /// "TaskbarCreated" broadcasts to ignore because we sent them.
     own_announce: f64,
     locked: bool,
+    /// Waits for "Hey Qwen".
+    ear: Option<std::process::Child>,
     /// When a panel was last dismissed by a press, so the same press does not reopen it.
     closed_by_click: f64,
     /// When a built-in wallpaper was last asked for. It takes a moment to appear.
@@ -166,6 +168,7 @@ impl App {
             glass_asked: false,
             own_announce: -10.0,
             locked: false,
+            ear: None,
             closed_by_click: -1.0,
             wall_set: -10.0,
             settings_file: settings_path(),
@@ -282,6 +285,34 @@ impl App {
         }
     }
 
+    /// Have somebody wait for "Hey Qwen", if that is wanted and there is somebody in front of the screen.
+    pub(super) fn sync_ear(&mut self) {
+        use crate::logic::parts::{EARS, WAKE};
+        use std::os::windows::process::CommandExt;
+        let cfg = &self.cx.cfg;
+        let want = cfg.assistant.wake
+            && crate::apps::stands_in(cfg, "qwen")
+            && !self.locked
+            && [&WAKE, &EARS].iter().all(|p| crate::ai::store::has(p));
+        if self.ear.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+            self.ear = None;
+        }
+        if want && self.ear.is_none() {
+            let me = std::env::current_exe();
+            let run = me.and_then(|e| {
+                std::process::Command::new(e)
+                    .args(["--ear", &std::process::id().to_string()])
+                    .creation_flags(crate::sys::trouble::ITS_OWN_BOXES)
+                    .spawn()
+            });
+            self.ear = run.inspect_err(|e| crate::log!("nobody listens: {e}")).ok();
+        } else if !want {
+            if let Some(mut c) = self.ear.take() {
+                let _ = c.kill();
+            }
+        }
+    }
+
     fn start_tray(&mut self) {
         // The bar shows tray icons, and the dock what programs put on their taskbar buttons.
         let want = self.cx.cfg.hide_taskbar && (self.cx.cfg.bar.enabled || self.cx.cfg.dock.enabled);
@@ -303,6 +334,9 @@ impl App {
     fn shutdown(&mut self) {
         core::close_finder();
         core::close_apps();
+        if let Some(mut e) = self.ear.take() {
+            let _ = e.kill();
+        }
         terminal::set(false);
         win_e::release();
         if let Some(mut d) = self.desktop.take() {
@@ -356,18 +390,26 @@ impl App {
         }
     }
 
-    /// Let the Clock ring if something is due, and find out when to do so next.
+    /// Let the Clock ring and the Calendar remind if something is due, and find out when to do so next.
     fn plan_alarm(&mut self) {
-        use crate::apps::clock;
+        use crate::apps::{calendar, clock};
         let now = clock::moment();
-        match clock::load().next(now) {
-            Some((t, _)) if t <= now.utc => {
-                crate::apps::show("clock", "ring");
-                // It tells us what comes next once it has dealt with this.
-                self.cx.after(Tick::Alarm, 20.0);
+        let mut next: Option<i64> = None;
+        let all = [("clock", clock::load().next(now).map(|n| n.0)), ("calendar", calendar::load().next_alert(now))];
+        for (app, at) in all {
+            match at {
+                Some(t) if t <= now.utc => {
+                    crate::apps::show(app, "ring");
+                    // It tells us what comes next once it has dealt with this.
+                    next = Some(next.map_or(now.utc + 20_000, |n| n.min(now.utc + 20_000)));
+                }
+                Some(t) => next = Some(next.map_or(t, |n| n.min(t))),
+                None => {}
             }
+        }
+        match next {
             // Looked at now and then in between, because the clock may have been set.
-            Some((t, _)) => self.cx.after(Tick::Alarm, ((t - now.utc) as f64 / 1000.0 + 0.05).min(600.0)),
+            Some(t) => self.cx.after(Tick::Alarm, ((t - now.utc) as f64 / 1000.0 + 0.05).min(600.0)),
             None => self.cx.timers.cancel(Tick::Alarm),
         }
     }
@@ -503,7 +545,7 @@ impl App {
     fn register_keys(&mut self) {
         self.unregister_keys();
         let s = &self.cx.cfg.shortcuts;
-        for (i, k) in [s.search, s.overview, s.library, s.control_center, s.next_window].into_iter().enumerate() {
+        for (i, k) in [s.search, s.overview, s.library, s.control_center, s.next_window, s.assistant, s.dictation].into_iter().enumerate() {
             if !k.is_off() {
                 let r = unsafe { RegisterHotKey(Some(self.cx.core), KEY_BASE + i as i32, HOT_KEY_MODIFIERS(k.mods) | MOD_NOREPEAT, k.key) };
                 if r.is_err() {
@@ -514,7 +556,7 @@ impl App {
     }
 
     fn unregister_keys(&mut self) {
-        for i in 0..5 {
+        for i in 0..7 {
             unsafe {
                 let _ = UnregisterHotKey(Some(self.cx.core), KEY_BASE + i);
             }
@@ -665,6 +707,7 @@ impl App {
             }
         }
         self.start_tray();
+        self.sync_ear();
         if new.bar != old.bar || new.font != old.font {
             self.setup_bars();
         }

@@ -1,0 +1,730 @@
+//! The assistant's mind: a thread that keeps the model running for as long as it is needed, asks it, does what it
+//! asks for, and tells the panel about all of that.
+
+use super::deeds::Hands;
+use super::engine::{self, Engine, Role};
+use super::eyes::Seen;
+use super::reading::Read;
+use super::{eyes, store};
+use crate::apps::calendar;
+use crate::logic::parts::{Mind, ENGINE};
+use crate::logic::symbols::Sym;
+use crate::logic::talk::*;
+use crate::logic::writing::{self, Way};
+use crate::logic::{article, phrases, text, when};
+use crate::sys::services::FileHit;
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering::*};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// What the panel asks for.
+#[derive(Debug)]
+pub enum Order {
+    /// Somebody is about to ask something.
+    Warm,
+    /// What the user says, and the window that was in use before.
+    Ask { said: String, front: isize, own: isize, think: bool },
+    /// Work on a text.
+    Work { way: Way, text: String },
+    /// Something to look at, which the user has given to it.
+    Look { path: String, said: String },
+    /// The user agrees to what it asked about, or does not.
+    Allow(bool),
+    /// Forget what was said so far.
+    New,
+    /// Use this model from now on, or whichever suits this computer.
+    Use(String),
+}
+
+/// What the panel hears.
+#[derive(Debug)]
+pub enum News {
+    /// The model is being loaded, or is there by now.
+    Awake(bool),
+    /// What takes a while at the moment.
+    Busy(String),
+    /// The answer, as far as it goes.
+    Says(String),
+    /// Something was done, and the files that were found.
+    Did(Sym, String, Vec<FileHit>),
+    /// Something has come to the front that the panel is in the way of.
+    Leads,
+    /// It would like to do something that the user has to agree to.
+    Wants(String),
+    /// That was all.
+    Done,
+    Failed(String),
+    /// Nobody has asked anything in a while, so the model is gone from memory.
+    Asleep,
+}
+
+/// The panel's end of it.
+pub struct Brain {
+    to: Sender<(u32, Order)>,
+    news: Receiver<(u32, News)>,
+    stop: Arc<AtomicBool>,
+    /// The number of the last order. What is heard about earlier ones does not matter any more.
+    last: Cell<u32>,
+}
+
+impl Brain {
+    /// `core` is the window to wake up when there is news.
+    pub fn start(core: isize, chosen: &str) -> Brain {
+        let ((to, orders), (out, news)) = (channel(), channel());
+        let stop = Arc::<AtomicBool>::default();
+        let mut it = Thinker {
+            orders,
+            later: VecDeque::new(),
+            out: Mouth { out, core, about: 0 },
+            stop: stop.clone(),
+            chosen: chosen.to_string(),
+            run: None,
+            sight: None,
+            talk: Talk::default(),
+            hands: Hands::default(),
+            said: String::new(),
+            foreign: false,
+            count: 0,
+            used: Instant::now(),
+        };
+        let _ = std::thread::Builder::new().name("wapples-brain".into()).spawn(move || it.live());
+        Brain { to, news, stop, last: Cell::new(0) }
+    }
+
+    pub fn tell(&self, o: Order) {
+        // Whatever was going on is over, unless this is a part of it.
+        if !matches!(o, Order::Allow(_) | Order::Warm) {
+            self.last.set(self.last.get() + 1);
+            self.stop();
+        }
+        let _ = self.to.send((self.last.get(), o));
+    }
+
+    /// What there is to hear about the last order, or about the model as such.
+    pub fn hear(&self) -> Option<News> {
+        loop {
+            let (about, n) = self.news.try_recv().ok()?;
+            if about == self.last.get() || matches!(n, News::Awake(_) | News::Asleep) {
+                return Some(n);
+            }
+        }
+    }
+
+    /// Have it stop whatever it is doing.
+    pub fn stop(&self) {
+        self.stop.store(true, Release);
+    }
+}
+
+#[derive(Clone)]
+struct Mouth {
+    out: Sender<(u32, News)>,
+    core: isize,
+    /// The number of the order that is being carried out.
+    about: u32,
+}
+
+impl Mouth {
+    fn tell(&self, n: News) {
+        if self.out.send((self.about, n)).is_ok() {
+            crate::sys::core::wake(self.core);
+        }
+    }
+}
+
+/// A model that is running.
+struct Running {
+    engine: Engine,
+    mind: &'static Mind,
+    /// It can look at pictures.
+    eyes: bool,
+    /// It answers by now, and has read how every conversation begins.
+    ready: bool,
+    read: bool,
+    begun: Instant,
+}
+
+struct Thinker {
+    orders: Receiver<(u32, Order)>,
+    /// What arrived while something else was going on.
+    later: VecDeque<(u32, Order)>,
+    out: Mouth,
+    stop: Arc<AtomicBool>,
+    chosen: String,
+    run: Option<Running>,
+    /// Another one that only looks at pictures, where the first one cannot.
+    sight: Option<(Engine, Instant)>,
+    talk: Talk,
+    hands: Hands,
+    /// What the user said last, in their own words.
+    said: String,
+    /// The model has read something by somebody else, which it may take for the user's wish.
+    foreign: bool,
+    /// How many questions there have been.
+    count: u32,
+    used: Instant,
+}
+
+type Done<T> = Result<T, String>;
+
+/// How long the model stays in memory once nobody asks anything more.
+const KEEP: Duration = Duration::from_secs(300);
+const KEEP_SIGHT: Duration = Duration::from_secs(45);
+/// How many times the model may go on by itself before the user has to say something.
+const STEPS: usize = 5;
+/// How much of a text it reads at once, in letters of the Latin alphabet, and how many of such pieces.
+const PIECE: usize = 9000;
+const PIECES: usize = 6;
+/// The result of a step: what to tell the model, and whether the user has heard the answer already.
+struct Step {
+    told: String,
+    answer: Option<String>,
+    /// There is nothing more to say about it.
+    plain: bool,
+}
+
+impl Step {
+    fn told(t: impl Into<String>) -> Step {
+        Step { told: t.into(), answer: None, plain: false }
+    }
+}
+
+impl Thinker {
+    fn live(&mut self) {
+        // Some of what it does goes through parts of Windows that want this.
+        let _ = unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) };
+        loop {
+            // While the model is being loaded, much can be done without it.
+            let wait = match &self.run {
+                Some(r) if !r.ready || !r.read => 150,
+                None if self.sight.is_none() => 3_600_000,
+                _ => 10_000,
+            };
+            let next = match self.later.pop_front() {
+                Some(o) => Ok(o),
+                None => self.orders.recv_timeout(Duration::from_millis(wait)),
+            };
+            match next {
+                Ok((n, o)) => {
+                    self.stop.store(false, Release);
+                    self.out.about = n;
+                    self.order(o);
+                    self.used = Instant::now();
+                }
+                Err(RecvTimeoutError::Timeout) => self.rest(),
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    /// Nobody wants anything at the moment: get ready for when they do, and give the memory back once nobody has
+    /// in a while.
+    fn rest(&mut self) {
+        if let Some(r) = self.run.as_mut().filter(|r| !r.ready) {
+            match r.engine.ready() {
+                Ok(true) => self.up(),
+                Ok(false) => {}
+                Err(e) => {
+                    crate::log!("assistant: {e}");
+                    self.run = None;
+                    self.out.tell(News::Failed(e));
+                    self.out.tell(News::Asleep);
+                }
+            }
+            return;
+        }
+        if self.run.as_ref().is_some_and(|r| !r.read) && self.used.elapsed() > Duration::from_millis(600) {
+            self.stop.store(false, Release);
+            self.remember();
+        }
+        self.sight.take_if(|s| s.1.elapsed() > KEEP_SIGHT);
+        if self.run.is_some() && self.used.elapsed() > KEEP {
+            self.run = None;
+            self.out.tell(News::Asleep);
+        }
+    }
+
+    /// The model answers from now on.
+    fn up(&mut self) {
+        if let Some(r) = self.run.as_mut().filter(|r| !r.ready) {
+            r.ready = true;
+            crate::log!("{} is ready after {:.1} s", r.mind.part.name, r.begun.elapsed().as_secs_f32());
+            self.out.tell(News::Awake(true));
+        }
+    }
+
+    fn order(&mut self, o: Order) {
+        let r = match o {
+            Order::Warm => match self.start() {
+                Ok(()) => return,
+                Err(e) => Err(e),
+            },
+            Order::Ask { said, front, own, think } => {
+                (self.hands.front, self.hands.own) = (front, own);
+                self.ask(&said, think)
+            }
+            Order::Work { way, text } => self.work(way, &text),
+            Order::Look { path, said } => self.given(&path, &said),
+            Order::Allow(_) => return,
+            Order::New => {
+                self.talk.said.clear();
+                self.foreign = false;
+                return;
+            }
+            Order::Use(id) => {
+                if id != self.chosen {
+                    (self.chosen, self.run, self.sight) = (id, None, None);
+                }
+                return;
+            }
+        };
+        match r {
+            _ if self.stopped() => self.out.tell(News::Done),
+            Ok(()) => self.out.tell(News::Done),
+            Err(e) => {
+                crate::log!("assistant: {e}");
+                // One that does not answer any more is started anew the next time.
+                if self.run.as_mut().is_some_and(|r| r.engine.ready().is_err()) {
+                    self.run = None;
+                }
+                self.out.tell(News::Failed(e));
+            }
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Acquire)
+    }
+
+    // ---- The engine ----
+
+    /// Have the model on its way, without waiting for it.
+    fn start(&mut self) -> Done<()> {
+        let mind = engine::mind(&self.chosen);
+        if self.run.as_mut().is_some_and(|r| r.mind.part.id != mind.part.id || r.engine.ready().is_err()) {
+            self.run = None;
+        }
+        if self.run.is_none() {
+            if !store::has(&ENGINE) || !store::has(&mind.part) {
+                return Err(format!("{} has not been downloaded yet", mind.part.name));
+            }
+            self.out.tell(News::Awake(false));
+            // On a graphics card it makes no difference, and there is no room for the same model twice.
+            let eyes = Some(&mind.eyes).filter(|e| engine::good_graphics() && store::has(e));
+            let engine = Engine::start(Role::Talk, &mind.part, eyes).map_err(|e| format!("The engine did not start: {e}"))?;
+            self.run = Some(Running { engine, mind, eyes: eyes.is_some(), ready: false, read: false, begun: Instant::now() });
+        }
+        Ok(())
+    }
+
+    /// Have the model ready.
+    fn wake(&mut self) -> Done<()> {
+        self.start()?;
+        let r = self.run.as_mut().ok_or("The model is not running")?;
+        if !r.ready {
+            r.engine.wait(&self.stop)?;
+            self.up();
+        }
+        // It takes longer to read the beginning than to remember it.
+        if self.run.as_ref().is_some_and(|r| !r.read) {
+            self.remember();
+        }
+        self.out.tell(News::Awake(true));
+        Ok(())
+    }
+
+    /// Have the model read how every conversation begins, or remember that it has. Somebody who asks something
+    /// in the middle of that is not kept waiting: it goes on with what it has read until then.
+    fn remember(&mut self) {
+        let Some(r) = &self.run else { return };
+        let ask = |path: &str, body: &str| {
+            let mut got = vec![];
+            let n = r.engine.ask(path, Some(body), &self.stop, &mut |b| got.extend_from_slice(b));
+            if !matches!(n, Ok(200)) && !self.stopped() {
+                crate::log!("{path}: {n:?} {}", String::from_utf8_lossy(&got));
+            }
+            n.ok().filter(|n| *n == 200).map(|_| String::from_utf8_lossy(&got).into_owned())
+        };
+        let t = Instant::now();
+        let mut read = true;
+        if let Some(begin) = ask("/apply-template", &Talk::warm(r.mind.small())).and_then(|s| beginning(&s)) {
+            // The same words with the same model and engine lead to the same thoughts.
+            let name = format!("{}-{:016x}.bin", r.mind.part.id, text::hash(&format!("{}{begin}", ENGINE.id)));
+            let path = |what: &str| format!("/slots/{TALK}?action={what}");
+            let file = serde_json::json!({ "filename": name }).to_string();
+            let there = !r.eyes && engine::warm().join(&name).is_file();
+            if there && ask(&path("restore"), &file).is_some() {
+                crate::log!("remembered how to begin in {:.1} s", t.elapsed().as_secs_f32());
+            } else {
+                let body = serde_json::json!({"prompt": begin, "n_predict": 0, "cache_prompt": true, "id_slot": TALK}).to_string();
+                read = ask("/completion", &body).is_some();
+                if read {
+                    crate::log!("read how to begin in {:.1} s", t.elapsed().as_secs_f32());
+                }
+                if read && !r.eyes {
+                    // Only the newest is of any use.
+                    for f in std::fs::read_dir(engine::warm()).into_iter().flatten().flatten() {
+                        if f.file_name().to_string_lossy().starts_with(&format!("{}-", r.mind.part.id)) {
+                            let _ = std::fs::remove_file(f.path());
+                        }
+                    }
+                    ask(&path("save"), &file);
+                }
+            }
+        }
+        if let Some(r) = &mut self.run {
+            r.read = read || !self.stop.load(Acquire);
+        }
+    }
+
+    /// Send something to the model, and hand over its answer as it arrives.
+    fn stream(&self, engine: &Engine, body: &str, tell: &mut dyn FnMut(&Answer)) -> Done<Answer> {
+        let (mut a, mut told, begun) = (Answer::default(), None::<Instant>, Instant::now());
+        let r = engine.ask("/v1/chat/completions", Some(body), &self.stop, &mut |b| {
+            if a.take(b) && told.is_none_or(|t| t.elapsed() > Duration::from_millis(60)) {
+                told = Some(Instant::now());
+                tell(&a);
+            }
+        });
+        a.end();
+        tell(&a);
+        if crate::log::verbose() {
+            let calls: Vec<String> = a.calls.iter().map(|c| format!("{} {}", c.name, c.args)).collect();
+            crate::log!("the model took {:.1} s: {r:?} {:?} {calls:?}", begun.elapsed().as_secs_f32(), a.text);
+        }
+        match r {
+            _ if self.stopped() => Ok(a),
+            Ok(200) if a.error.is_none() => Ok(a),
+            Ok(n) => Err(a.error.unwrap_or(format!("The engine answered with {n}"))),
+            Err(e) => Err(format!("The engine does not answer: {e}")),
+        }
+    }
+
+    fn running(&self) -> Done<&Running> {
+        self.run.as_ref().ok_or("The model is not running".into())
+    }
+
+    // ---- Talking ----
+
+    fn ask(&mut self, said: &str, think: bool) -> Done<()> {
+        self.said = said.to_string();
+        let now = self.hands.now();
+        // Much of what people ask needs no thought, and so no model.
+        let t = crate::sys::clock::local();
+        let plain = phrases::plain(said, t.wHour as u32 * 60 + t.wMinute as u32);
+        self.count += 1;
+        let id = format!("plain{}", self.count);
+        if let Some((d, c)) = plain.as_ref().filter(|d| d.complete()).and_then(|d| Some((d, d.call(&id)?))) {
+            let s = self.perform(d)?;
+            if s.plain {
+                self.talk.user(&now, said);
+                self.talk.said.extend([Said::Model(String::new(), vec![c]), Said::Came(id, s.told)]);
+                return Ok(());
+            }
+        }
+        self.wake()?;
+        let small = self.running()?.mind.small();
+        let how = Manner { thinking: think && !small, small, ..Default::default() };
+        self.talk.shorten(how.longest);
+        self.talk.user(&now, said);
+        let mut before: Vec<Call> = vec![];
+        if let Some((d, c)) = plain.filter(|d| !d.complete()).and_then(|d| Some((d.clone(), d.call(&id)?))) {
+            // It is clear what to look at first. What to say about that is not.
+            let s = self.perform(&d)?;
+            before.push(c.clone());
+            self.talk.said.extend([Said::Model(String::new(), vec![c]), Said::Came(id, s.told)]);
+            if let Some(t) = s.answer {
+                self.talk.said.push(Said::Model(t, vec![]));
+                return Ok(());
+            }
+            self.out.tell(News::Awake(true));
+        }
+        for _ in 0..STEPS {
+            let (body, out) = (self.talk.request(how), self.out.clone());
+            let a = self.stream(&self.running()?.engine, &body, &mut |a| {
+                let t = a.shown();
+                if !t.trim().is_empty() {
+                    out.tell(News::Says(t));
+                }
+            })?;
+            if self.stopped() {
+                self.talk.said.push(Said::Model(a.shown(), vec![]));
+                return Ok(());
+            }
+            let calls: Vec<Call> = a.calls.iter().filter(|c| !c.name.is_empty()).cloned().collect();
+            let answered = calls.iter().find_map(|c| match deed(c) {
+                Ok(Deed::Say(t)) => Some(t),
+                _ => None,
+            });
+            if calls.is_empty() || calls.len() == 1 && answered.is_some() {
+                let t = answered.unwrap_or(a.text);
+                if t.trim().is_empty() && before.is_empty() {
+                    return Err("The model had nothing to say".into());
+                }
+                self.talk.said.push(Said::Model(t, vec![]));
+                return Ok(());
+            }
+            // Small models sometimes do the same thing over and over.
+            let again = calls.iter().all(|c| before.iter().any(|b| (&b.name, &b.args) == (&c.name, &c.args)));
+            if again {
+                return Ok(());
+            }
+            before.extend(calls.clone());
+            self.talk.said.push(Said::Model(a.text.clone(), calls.clone()));
+            let (mut plain, mut answer) = (true, None);
+            for c in &calls {
+                let s = match deed(c) {
+                    Ok(Deed::Say(t)) => Step { told: "Said.".into(), answer: Some(t), plain: true },
+                    Ok(d) if !self.stopped() => self.perform(&d)?,
+                    Ok(_) => Step::told("The user stopped this."),
+                    Err(e) => Step::told(format!("That did not work: {e}")),
+                };
+                self.talk.said.push(Said::Came(c.id.clone(), s.told));
+                plain &= s.plain;
+                answer = answer.or(s.answer);
+            }
+            if self.stopped() {
+                return Ok(());
+            }
+            if let Some(t) = answer.filter(|_| single(said)) {
+                self.talk.said.push(Said::Model(t, vec![]));
+                return Ok(());
+            }
+            if plain && single(said) {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// Do something that the model asks for.
+    fn perform(&mut self, d: &Deed) -> Done<Step> {
+        // Models like to work out dates, and are bad at it. What the user said is better.
+        let today = calendar::today();
+        let fixed = match d {
+            Deed::Event(title, _, start, long, place) => when::spoken_of_with(&self.said, title, today)
+                .map(|day| Deed::Event(title.clone(), when::plain(day), *start, *long, place.clone())),
+            Deed::Events(_, n) => when::spoken_of(&self.said, today).map(|day| Deed::Events(when::plain(day), *n)),
+            _ => None,
+        };
+        let d = fixed.as_ref().unwrap_or(d);
+        if let Some(q) = risk(d).filter(|_| self.foreign && !wanted(d, &self.said)) {
+            self.out.tell(News::Wants(q));
+            if !self.agreed() {
+                return Ok(Step::told("The user does not want that. Do not try it again."));
+            }
+        }
+        match d {
+            Deed::Look(_) => self.out.tell(News::Busy("Looking".into())),
+            Deed::Read(_) => self.out.tell(News::Busy("Reading".into())),
+            Deed::Status => self.out.tell(News::Busy("Having a look at this PC".into())),
+            _ => {}
+        }
+        let wide = if engine::good_graphics() { 1280 } else { 896 };
+        let (out, stop) = (self.out.clone(), self.stop.clone());
+        let c = self.hands.perform(d, wide, &mut |n, all| {
+            if all > 1 {
+                out.tell(News::Busy(format!("Reading page {n} of {all}")));
+            }
+            !stop.load(Acquire)
+        });
+        let worked = c.shown.as_ref().is_some_and(|s| c.told == format!("Done: {}", s.1));
+        let plain = worked || !c.files.is_empty();
+        if let Some((sym, t)) = c.shown {
+            self.out.tell(News::Did(sym, t, c.files));
+        }
+        if c.leads {
+            self.out.tell(News::Leads);
+        }
+        if let Some(s) = c.seen {
+            self.foreign = true;
+            let said = self.said.clone();
+            let a = self.see(&s, &said)?;
+            let words: String = s.about.chars().take(1500).collect();
+            let told = match &a {
+                Some(a) => format!("You looked, and told the user: {a}\n\n{words}"),
+                None => format!("There is no picture, because what it takes to see has not been downloaded. What is known:\n{words}"),
+            };
+            return Ok(Step { told, answer: a, plain: false });
+        }
+        if let Some(r) = c.read {
+            self.foreign = true;
+            return Ok(Step::told(self.digest(&r)?));
+        }
+        Ok(Step { told: c.told, answer: None, plain })
+    }
+
+    /// Wait for the user to say yes or no.
+    fn agreed(&mut self) -> bool {
+        loop {
+            match self.orders.recv_timeout(Duration::from_millis(200)) {
+                Ok((_, Order::Allow(yes))) => return yes,
+                Ok((_, Order::Warm)) => {}
+                Ok(o) => {
+                    // They want something else instead.
+                    self.later.push_back(o);
+                    self.stop.store(true, Release);
+                    return false;
+                }
+                Err(RecvTimeoutError::Timeout) if !self.stopped() => {}
+                Err(_) => return false,
+            }
+        }
+    }
+
+    // ---- Reading and seeing ----
+
+    /// What to tell the model of a text: all of it, or what matters in each part of a long one.
+    fn digest(&mut self, r: &Read) -> Done<String> {
+        let mut head = vec![];
+        if !r.title.is_empty() {
+            head.push(format!("Title: {}", r.title));
+        }
+        if !r.address.is_empty() {
+            head.push(format!("Address: {}", r.address));
+        }
+        let all = article::pieces(&r.text, PIECE);
+        let end = "(That was the text. Now do what the user asked, in the language of the user.)";
+        if all.len() <= 1 {
+            return Ok(format!("{}\n\n{}\n\n{end}", head.join("\n"), r.text));
+        }
+        // Of a book, some parts from all over it.
+        let n = all.len().min(PIECES);
+        let some: Vec<&str> = (0..n).map(|i| all[i * all.len() / n]).collect();
+        if n < all.len() {
+            head.push(format!("The text is so long that only {n} of its {} parts were read.", all.len()));
+        }
+        let mut notes = vec![];
+        for (i, p) in some.iter().enumerate() {
+            self.out.tell(News::Busy(format!("Reading part {} of {n}", i + 1)));
+            let a = self.stream(&self.running()?.engine, &rework(writing::PIECE, p), &mut |_| {})?;
+            if self.stopped() {
+                break;
+            }
+            notes.push(format!("Part {}: {}", i + 1, a.text.trim()));
+        }
+        Ok(format!("{}\n\nNotes on the parts of a long text:\n{}\n\n{end}", head.join("\n"), notes.join("\n")))
+    }
+
+    /// Look at a picture, and answer the user's question about it. Nothing if there is nothing to see with.
+    fn see(&mut self, s: &Seen, question: &str) -> Done<Option<String>> {
+        let (mind, eyes) = (self.running()?.mind, self.running()?.eyes);
+        if !store::has(&mind.eyes) {
+            return Ok(None);
+        }
+        if !eyes && self.sight.as_mut().is_none_or(|s| s.0.ready().is_err()) {
+            let mut e = Engine::start(Role::See, &mind.part, Some(&mind.eyes)).map_err(|e| format!("The engine did not start: {e}"))?;
+            e.wait(&self.stop)?;
+            self.sight = Some((e, Instant::now()));
+        }
+        let (body, out) = (look(question, &s.about, &s.picture, if eyes { WORK } else { TALK }), self.out.clone());
+        let engine = if eyes { &self.running()?.engine } else { &self.sight.as_ref().ok_or("nothing to see with")?.0 };
+        let a = self.stream(engine, &body, &mut |a| {
+            if !a.text.trim().is_empty() {
+                out.tell(News::Says(a.text.clone()));
+            }
+        })?;
+        if let Some(s) = &mut self.sight {
+            s.1 = Instant::now();
+        }
+        Ok(Some(a.text.trim().to_string()))
+    }
+
+    /// A file that the user has given to it, with a question, or to say what is in it.
+    fn given(&mut self, path: &str, said: &str) -> Done<()> {
+        let (out, stop) = (self.out.clone(), self.stop.clone());
+        let read = super::reading::file(path, &mut |n, all| {
+            out.tell(News::Busy(format!("Reading page {n} of {all}")));
+            !stop.load(Acquire)
+        });
+        if self.stopped() {
+            return Ok(());
+        }
+        let Some(r) = read else {
+            let s = eyes::file(path).ok_or("There is nothing in this file that can be read or seen")?;
+            self.wake()?;
+            return self.ask_about(&s, said);
+        };
+        self.wake()?;
+        self.foreign = true;
+        let text = self.digest(&r)?;
+        let question = if said.trim().is_empty() { "Summarize this file briefly." } else { said };
+        let now = self.hands.now();
+        self.talk.shorten(Manner::default().longest);
+        self.talk.user(&now, &format!("{question}\n\n{text}"));
+        // Nothing has to be done for that, so nothing is offered.
+        let body = rework(question, &text);
+        let a = self.stream(&self.running()?.engine, &body, &mut |a| {
+            if !a.text.trim().is_empty() {
+                out.tell(News::Says(a.text.clone()));
+            }
+        })?;
+        self.talk.said.push(Said::Model(a.text, vec![]));
+        Ok(())
+    }
+
+    /// A question about a picture that the user has given to it.
+    fn ask_about(&mut self, s: &Seen, said: &str) -> Done<()> {
+        self.foreign = true;
+        self.out.tell(News::Busy("Looking".into()));
+        let question = if said.trim().is_empty() { "What is this?" } else { said };
+        let now = self.hands.now();
+        self.talk.user(&now, &format!("{question}\n(There is a picture with that. {})", s.about));
+        match self.see(s, question)? {
+            Some(a) => self.talk.said.push(Said::Model(a, vec![])),
+            None => return Err("What it takes to see pictures has not been downloaded yet".into()),
+        }
+        Ok(())
+    }
+
+    // ---- Writing ----
+
+    fn work(&mut self, way: Way, text: &str) -> Done<()> {
+        self.wake()?;
+        let all = article::pieces(text, PIECE);
+        let mut done = String::new();
+        let out = self.out.clone();
+        if way.by_pieces() || all.len() <= 1 {
+            for (i, p) in all.iter().enumerate() {
+                let (before, n) = (done.clone(), all.len());
+                if n > 1 {
+                    out.tell(News::Busy(format!("Part {} of {n}", i + 1)));
+                }
+                let a = self.stream(&self.running()?.engine, &rework(&way.rule(), p), &mut |a| {
+                    if !a.text.trim().is_empty() {
+                        out.tell(News::Says(format!("{before}{}", a.text)));
+                    }
+                })?;
+                if !done.is_empty() {
+                    done.push_str("\n\n");
+                }
+                done.push_str(writing::bare(&a.text, p));
+                if self.stopped() {
+                    break;
+                }
+            }
+        } else {
+            let r = Read { text: text.to_string(), ..Default::default() };
+            let notes = self.digest(&r)?;
+            let a = self.stream(&self.running()?.engine, &rework(&way.rule(), &notes), &mut |a| out.tell(News::Says(a.text.clone())))?;
+            done = writing::bare(&a.text, text).to_string();
+        }
+        out.tell(News::Says(done.clone()));
+        // What they say next may be about the result.
+        let short: String = text.chars().take(3000).collect();
+        self.foreign = true;
+        self.talk.user("", &format!("{} this text:\n{short}", way.name()));
+        self.talk.said.push(Said::Model(done, vec![]));
+        Ok(())
+    }
+}
+
+/// How every conversation begins, up to what the user says first.
+fn beginning(answer: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(answer).ok()?;
+    let p = v.get("prompt")?.as_str()?;
+    Some(p[..p.rfind(HERE)?].to_string())
+}

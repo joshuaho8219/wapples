@@ -53,14 +53,23 @@ pub static ENGINE: Part = Part {
 #[derive(Debug)]
 pub struct Mind {
     pub part: Part,
+    /// What it takes for it to look at pictures too.
+    pub eyes: Part,
     /// What it is good for, in a few words.
     pub about: &'static str,
     /// How much memory it takes, in gigabytes.
     pub needs: f32,
 }
 
+impl Mind {
+    /// Whether it needs to be shown how everything is done.
+    pub fn small(&self) -> bool {
+        self.needs < 3.0
+    }
+}
+
 macro_rules! mind {
-    ($id:literal, $size:literal, $about:literal, $needs:literal, $rev:literal, $bytes:literal, $sum:literal) => {
+    ($id:literal, $size:literal, $about:literal, $needs:literal, $rev:literal, $bytes:literal, $sum:literal, $eyes:literal, $their:literal) => {
         Mind {
             part: Part {
                 id: $id,
@@ -80,6 +89,16 @@ macro_rules! mind {
                     keep: Keep::File("model.gguf"),
                 }],
             },
+            eyes: Part {
+                id: concat!($id, "-eyes"),
+                name: "Seeing",
+                pieces: &[Piece {
+                    url: concat!("https://huggingface.co/unsloth/Qwen3.5-", $size, "-GGUF/resolve/", $rev, "/mmproj-F16.gguf"),
+                    size: $eyes,
+                    sum: $their,
+                    keep: Keep::File("sight.gguf"),
+                }],
+            },
             about: $about,
             needs: $needs,
         }
@@ -95,7 +114,9 @@ pub static MINDS: [Mind; 4] = [
         1.1,
         "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
         532_517_120,
-        "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"
+        "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+        204_987_232,
+        "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453"
     ),
     mind!(
         "qwen-2b",
@@ -104,7 +125,9 @@ pub static MINDS: [Mind; 4] = [
         2.1,
         "f6d5376be1edb4d416d56da11e5397a961aca8ae",
         1_280_835_840,
-        "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+        "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+        668_227_264,
+        "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"
     ),
     mind!(
         "qwen-4b",
@@ -113,7 +136,9 @@ pub static MINDS: [Mind; 4] = [
         3.8,
         "e87f176479d0855a907a41277aca2f8ee7a09523",
         2_740_937_888,
-        "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+        "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+        672_423_616,
+        "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"
     ),
     mind!(
         "qwen-9b",
@@ -122,7 +147,9 @@ pub static MINDS: [Mind; 4] = [
         7.0,
         "3885219b6810b007914f3a7950a8d1b469d598a5",
         5_680_522_464,
-        "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+        "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+        918_166_080,
+        "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
     ),
 ];
 
@@ -200,7 +227,8 @@ pub fn mind(id: &str) -> Option<&'static Mind> {
 
 /// Every part that there is, by its folder.
 pub fn by_id(id: &str) -> Option<&'static Part> {
-    [&ENGINE, &EARS, &VOICE, &WAKE].into_iter().find(|p| p.id == id).or(mind(id).map(|m| &m.part))
+    let minds = MINDS.iter().flat_map(|m| [&m.part, &m.eyes]);
+    [&ENGINE, &EARS, &VOICE, &WAKE].into_iter().chain(minds).find(|p| p.id == id)
 }
 
 /// The model that suits a computer with this much memory of its own and on its graphics card, in gigabytes.
@@ -227,7 +255,7 @@ mod tests {
 
     #[test]
     fn every_part_can_be_fetched_and_checked() {
-        let all: Vec<&Part> = [&ENGINE, &EARS, &VOICE, &WAKE].into_iter().chain(MINDS.iter().map(|m| &m.part)).collect();
+        let all: Vec<&Part> = [&ENGINE, &EARS, &VOICE, &WAKE].into_iter().chain(MINDS.iter().flat_map(|m| [&m.part, &m.eyes])).collect();
         for p in &all {
             assert!(std::ptr::eq(by_id(p.id).unwrap(), *p), "{}", p.id);
             assert!(!p.pieces.is_empty() && p.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'));

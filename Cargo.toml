@@ -1,6 +1,6 @@
 [package]
 name = "wapples"
-version = "0.5.3"
+version = "0.6.0"
 edition = "2021"
 description = "A liquid-glass desktop for Windows: dock, global menu bar, control center, search and window overview, without touching system files."
 publish = false
@@ -50,6 +50,7 @@ features = [
   "Graphics_Imaging",
   "Management_Deployment",
   "Media_Control",
+  "Media_Core",
   "Media_Ocr",
   "Media_SpeechSynthesis",
   "Networking_Connectivity",

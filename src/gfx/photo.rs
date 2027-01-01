@@ -237,9 +237,18 @@ pub fn save(path: &Path, px: &Pixels, f: Format) -> Result<()> {
 
 /// The same as bytes, for the clipboard.
 pub fn png(px: &Pixels) -> Result<Vec<u8>> {
+    bytes(px, Format::Png)
+}
+
+/// The same for the assistant to look at.
+pub fn jpeg(px: &Pixels) -> Result<Vec<u8>> {
+    bytes(px, Format::Jpeg)
+}
+
+fn bytes(px: &Pixels, f: Format) -> Result<Vec<u8>> {
     unsafe {
         let st = windows::Win32::UI::Shell::SHCreateMemStream(None).ok_or_else(|| Error::from(E_OUTOFMEMORY))?;
-        encode(&wic_factory()?, &st, px, Format::Png)?;
+        encode(&wic_factory()?, &st, px, f)?;
         let mut stat = STATSTG::default();
         st.Stat(&mut stat, STATFLAG_NONAME)?;
         st.Seek(0, STREAM_SEEK_SET, None)?;

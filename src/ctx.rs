@@ -71,6 +71,8 @@ pub enum Cmd {
     Settings(&'static str),
     /// One of our own apps.
     App(&'static str),
+    /// Something for the assistant, or only its panel.
+    Assistant(String),
     About,
     Previews(String, IRect),
     ClosePreviews,

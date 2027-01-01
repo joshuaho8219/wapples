@@ -22,13 +22,16 @@ use windows::Win32::System::Threading::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Role {
     Talk,
+    /// Look at a picture, and be done.
+    See,
     Listen,
     Speak,
 }
 
 pub struct Engine {
-    child: Child,
-    _job: Job,
+    /// Its process, unless a test has started one.
+    child: Option<Child>,
+    _job: Option<Job>,
     port: u16,
     key: String,
     begun: Instant,
@@ -36,8 +39,13 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Start it with a model. It takes a moment until it is ready.
-    pub fn start(role: Role, model: &Part, graphics: bool) -> Result<Engine> {
+    /// Start it with a model, and with what that takes to look at pictures. It takes a moment until it is ready.
+    pub fn start(role: Role, model: &Part, eyes: Option<&Part>) -> Result<Engine> {
+        // For tests where the engine itself does not run: one that runs elsewhere, by its port and the word it wants.
+        if let Some((port, key)) = std::env::var("WAPPLES_ENGINE").ok().as_deref().and_then(|e| e.split_once(':')) {
+            let port = port.parse().unwrap_or(0);
+            return Ok(Engine { child: None, _job: None, port, key: key.into(), begun: Instant::now(), ready: false });
+        }
         let (home, files) = (store::place(&ENGINE), store::place(model));
         // Whoever is asked for a free one gets one.
         let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
@@ -45,22 +53,31 @@ impl Engine {
         let mut c = Command::new(home.join("llama-server.exe"));
         c.current_dir(&home).env("LLAMA_API_KEY", &key);
         c.arg("-m").arg(files.join("model.gguf"));
-        if role != Role::Talk {
+        if matches!(role, Role::Listen | Role::Speak) {
             c.arg("--mmproj").arg(files.join("sound.gguf"));
         }
-        c.args(["--host", "127.0.0.1", "--port", &port.to_string(), "-np", "1", "--no-webui", "--offline"]);
+        if let Some(e) = eyes {
+            c.arg("--mmproj").arg(store::place(e).join("sight.gguf"));
+        }
+        c.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--no-webui", "--offline"]);
         match role {
             Role::Talk => {
-                let warm = store::folder().join("warm");
+                let warm = warm();
                 std::fs::create_dir_all(&warm)?;
-                c.args(["-c", "8192", "--slot-save-path"]).arg(warm);
+                // Two conversations at the same time, which share the room.
+                c.args(["-np", "2", "-c", "16384", "--slot-save-path"]).arg(warm);
+            }
+            Role::See => {
+                c.args(["-np", "1", "-c", "4096"]);
             }
             Role::Listen => {
-                c.args(["-c", "2048", "-ub", "256"]);
+                c.args(["-np", "1", "-c", "2048", "-ub", "256"]);
             }
-            Role::Speak => {}
+            Role::Speak => {
+                c.args(["-np", "1"]);
+            }
         }
-        if !graphics || !good_graphics() {
+        if !matches!(role, Role::Talk | Role::See) || !good_graphics() {
             c.args(["--device", "none"]);
         }
         let log = store::folder().join(format!("{role:?}.log").to_lowercase());
@@ -72,16 +89,25 @@ impl Engine {
         let job = Job::new()?;
         let child = c.spawn()?;
         job.add(HANDLE(child.as_raw_handle() as _))?;
-        Ok(Engine { child, _job: job, port, key, begun: Instant::now(), ready: false })
+        Ok(Engine { child: Some(child), _job: Some(job), port, key, begun: Instant::now(), ready: false })
     }
 
     /// Whether it can be asked by now. An error if it has ended, or never comes up.
     pub fn ready(&mut self) -> std::result::Result<bool, String> {
-        if let Ok(Some(s)) = self.child.try_wait() {
+        if let Some(Ok(Some(s))) = self.child.as_mut().map(Child::try_wait) {
             self.ready = false;
             return Err(format!("the engine has ended ({s})"));
         }
         if !self.ready {
+            // Windows tries for two seconds before it says that nobody is there.
+            let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, self.port));
+            if std::net::TcpStream::connect_timeout(&at, Duration::from_millis(60)).is_err() {
+                return if self.begun.elapsed() > Duration::from_secs(180) {
+                    Err("the engine does not get ready".into())
+                } else {
+                    Ok(false)
+                };
+            }
             let mut said = vec![];
             let never = AtomicBool::new(false);
             let r = wire::ask(self.port, &self.key, "/health", None, &never, &mut |b| said.extend_from_slice(b));
@@ -114,19 +140,24 @@ impl Engine {
 
     /// Its process, for the tests and Activity Monitor.
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        self.child.as_ref().map_or(0, Child::id)
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(c) = &mut self.child {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
     }
 }
 
 /// Ends everything in it when it is closed, which also happens if this process is killed.
 struct Job(HANDLE);
+
+// It is only a number, which means the same to every thread.
+unsafe impl Send for Job {}
 
 impl Job {
     fn new() -> windows::core::Result<Job> {
@@ -162,6 +193,10 @@ pub fn memory() -> f32 {
 /// The most memory that a graphics card has to itself, in gigabytes. The ones inside processors have hardly
 /// any, and borrow the rest.
 pub fn graphics() -> f32 {
+    // For tests, where a graphics card may only pretend to be one.
+    if let Some(n) = std::env::var("WAPPLES_GRAPHICS").ok().and_then(|v| v.parse().ok()) {
+        return n;
+    }
     let look = || -> windows::core::Result<u64> {
         unsafe {
             let f: IDXGIFactory1 = CreateDXGIFactory1()?;
@@ -173,8 +208,13 @@ pub fn graphics() -> f32 {
     (look().unwrap_or(0) as f64 / (1u64 << 30) as f64) as f32
 }
 
+/// Where it is kept what a model has read before every conversation, so that it does not have to read that again.
+pub fn warm() -> std::path::PathBuf {
+    store::folder().join("warm")
+}
+
 /// Whether the graphics card does better than the processor.
-fn good_graphics() -> bool {
+pub fn good_graphics() -> bool {
     graphics() >= 1.8
 }
 

@@ -122,6 +122,23 @@ fn load(path: &str, password: Option<&str>) -> Result<PdfDocument> {
     }
 }
 
+/// The words on the pages of a file, which Windows recognises in pictures of them. `tell` hears how far it is,
+/// and says whether to go on.
+pub fn words(path: &str, most: u32, tell: &mut dyn FnMut(u32, u32) -> bool) -> Result<String> {
+    let doc = load(path, None)?;
+    let (all, mut out) = (doc.PageCount()?, String::new());
+    for n in 0..all.min(most) {
+        if !tell(n + 1, all.min(most)) {
+            break;
+        }
+        // As wide as a page that is easy to read.
+        let Ok(w) = draw(&doc, n, 1500).and_then(|px| super::ocr::read(&px)) else { continue };
+        out.push_str(&crate::logic::article::lines(w.iter().map(|w| (w.text.as_str(), w.line))));
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 fn draw(doc: &PdfDocument, n: u32, width: u32) -> Result<Pixels> {
     // Written down and read again at once, so there is no point in making it small.
     draw_as(doc, n, width, true).or_else(|e| {

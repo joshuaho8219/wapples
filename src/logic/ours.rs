@@ -17,7 +17,7 @@ pub struct Ours {
     pub many: bool,
 }
 
-pub const ALL: [Ours; 11] = [
+pub const ALL: [Ours; 13] = [
     Ours {
         id: "settings",
         name: "System Settings",
@@ -73,6 +73,17 @@ pub const ALL: [Ours; 11] = [
         many: false,
     },
     Ours { id: "clock", name: "Clock", icon: Icon::Clock, of: "Clock", exes: &[], packages: &["microsoft.windowsalarms_"], many: false },
+    Ours {
+        id: "calendar",
+        name: "Calendar",
+        icon: Icon::Calendar,
+        of: "Calendar",
+        exes: &[],
+        // Mail is in the same package.
+        packages: &["microsoft.windowscommunicationsapps_8wekyb3d8bbwe!microsoft.windowslive.calendar"],
+        many: false,
+    },
+    Ours { id: "qwen", name: "Qwen", icon: Icon::Qwen, of: "", exes: &[], packages: &[], many: false },
     Ours {
         id: "screenshot",
         name: "Screenshot",

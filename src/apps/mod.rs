@@ -6,10 +6,12 @@
 
 pub mod activity;
 pub mod calculator;
+pub mod calendar;
 pub mod camera;
 pub mod clock;
 pub mod player;
 pub mod preview;
+pub mod qwen;
 pub mod recorder;
 pub mod screenshot;
 pub mod settings;
@@ -40,6 +42,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const OPEN: u32 = 1;
 /// Settings that everything shares have changed.
 pub const RELOAD: u32 = 2;
+/// Write down what is in a window, or only what is selected there: a 1 or a 0 for that, the number of the window,
+/// and the file to put it in, with a | in between.
+pub const TELL: u32 = 3;
 
 /// Open one of our apps, with a file or whatever else it takes.
 pub fn show(id: &'static str, what: &str) {
@@ -103,12 +108,21 @@ pub fn able(t: &str) -> Vec<&'static Ours> {
 }
 
 /// It is called what files with nothing but text in them are called.
-fn is_text(t: &str) -> bool {
+pub fn is_text(t: &str) -> bool {
     const TEXT: [&str; 26] = [
         "txt", "md", "log", "ini", "cfg", "conf", "csv", "tsv", "json", "xml", "yml", "yaml", "toml", "html", "htm", "css", "js", "ts",
         "py", "rs", "c", "h", "cpp", "sql", "bat", "ps1",
     ];
     TEXT.contains(&crate::logic::files::ending(t).as_str())
+}
+
+/// Put a text where another process of ours waits for it.
+pub fn hand_over(path: &str, text: &str) {
+    let tmp = format!("{path}.part");
+    let done = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path));
+    if let Err(e) = done {
+        crate::log!("nothing was handed over: {e}");
+    }
 }
 
 /// Let those that are running know that the settings file has changed, and the Finder too.
@@ -134,9 +148,13 @@ fn make(o: &'static Ours, cx: &mut Ctx, what: &str) -> Option<Box<dyn App>> {
         },
         "player" => Box::new(player::Player::new(cx, what)),
         "preview" => Box::new(preview::Preview::new(cx, what)),
+        "calendar" if what.starts_with("ring:") => Box::new(calendar::Reminder::new(cx, what)?),
+        "calendar" => Box::new(calendar::Calendar::new(cx, what)),
         "clock" if what.starts_with("ring:") => Box::new(clock::Ring::new(cx, what)?),
         "clock" => Box::new(clock::Clock::new(cx, what)),
         "activity" => Box::new(activity::Activity::new(cx, what)),
+        "qwen" if what == "dictate" => Box::new(qwen::Dictation::new(cx)?),
+        "qwen" => Box::new(qwen::Qwen::new(cx, what)),
         "stickies" => Box::new(stickies::Sticky::new(cx, what)),
         "settings" => Box::new(settings::SystemSettings::new(cx, what)),
         "textedit" => Box::new(textedit::TextEdit::new(cx, what)),
@@ -277,7 +295,7 @@ fn leave() -> bool {
     HOST.with(|h| {
         let mut h = h.borrow_mut();
         let h = h.as_mut().unwrap();
-        if !h.wins.is_empty() {
+        if !h.wins.is_empty() || qwen::stays() {
             return false;
         }
         unsafe {
@@ -352,6 +370,12 @@ impl Host {
         match ev {
             Ev::Wake => self.replies(),
             Ev::Request(OPEN, what) => self.open(&what),
+            Ev::Request(TELL, what) => {
+                let mut p = what.splitn(3, '|');
+                let (selected, h) = (p.next() == Some("1"), p.next().and_then(|h| h.parse().ok()).unwrap_or(0));
+                let t = self.wins.iter().find(|w| w.owns(h)).and_then(|w| w.app.told(selected));
+                hand_over(p.next().unwrap_or_default(), &t.unwrap_or_default());
+            }
             Ev::Request(..) => self.reload(),
             Ev::DisplayChange => {
                 self.cx.monitors = monitors();
@@ -366,12 +390,14 @@ impl Host {
             Ev::GrabbedKey(vk) => self.menu.key(&mut self.cx, vk),
             // There may be no time left to ask anything.
             Ev::EndSession => {
+                qwen::quit();
                 for w in &mut self.wins {
                     w.app.ending();
                     w.closing = true;
                 }
             }
             Ev::Close => {
+                qwen::quit();
                 for w in &mut self.wins {
                     if w.app.parked() {
                         w.closing = true;
@@ -415,9 +441,16 @@ impl Host {
         if self.o.id == "clock" && what == "ring" {
             return clock::due().iter().for_each(|d| self.open(d));
         }
+        if self.o.id == "calendar" && what == "ring" {
+            return calendar::due().iter().for_each(|d| self.open(d));
+        }
         // Set from elsewhere, which takes no window.
-        if self.o.id == "clock" && what.starts_with("set:") {
-            clock::set(what);
+        if self.o.id == "clock" && what.starts_with("set:") || self.o.id == "calendar" && what.starts_with("add:") {
+            if what.starts_with("add:") {
+                calendar::add(what);
+            } else {
+                clock::set(what);
+            }
             self.wins.iter_mut().for_each(|w| w.dirty = true);
             return;
         }
@@ -440,8 +473,12 @@ impl Host {
         if what.starts_with("wait:") {
             self.shut_covers();
         }
+        // Again while somebody dictates is for ending it, without a window coming to the front.
+        if self.o.id == "qwen" && what == "dictate" && qwen::end_dictation() {
+            return;
+        }
         // Something that rings has a small window of its own.
-        let alone = |s: &str| ["ring:", "cover:", "wait:", "thumb:"].iter().any(|p| s.starts_with(p));
+        let alone = |s: &str| ["ring:", "cover:", "wait:", "thumb:", "dictate"].iter().any(|p| s.starts_with(p));
         let same = self.wins.iter().position(|w| match w.app.about() {
             Some(a) if self.o.many || alone(a) => !what.is_empty() && a.eq_ignore_ascii_case(what),
             _ => !self.o.many && !alone(what),
@@ -474,6 +511,7 @@ impl Host {
                 self.cx.back.arrived(v);
             }
         }
+        qwen::hear(&mut self.cx);
         for w in &mut self.wins {
             w.answered(&mut self.cx);
         }

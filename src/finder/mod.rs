@@ -40,6 +40,8 @@ const SELECT: u32 = 2;
 /// Settings that everything shares have changed.
 pub const RELOAD: u32 = 9;
 const RUN: u32 = 3;
+/// Write down which files are selected: the number of a window, and the file to put that in, with a | in between.
+pub const TELL: u32 = 12;
 
 /// Something to do in a Finder window, from a menu or a key.
 #[derive(Clone, Debug, PartialEq)]
@@ -453,6 +455,11 @@ impl Host {
         match ev {
             Ev::Wake => self.replies(),
             Ev::Request(RELOAD, _) => self.reload(),
+            Ev::Request(TELL, what) => {
+                let (h, path) = what.split_once('|').unwrap_or_default();
+                let w = self.wins.iter().find(|w| w.win.id().to_string() == h);
+                crate::apps::hand_over(path, &w.map(|w| w.picked().join("\n")).unwrap_or_default());
+            }
             Ev::Request(what, path) => self.request(what, &path),
             Ev::DisplayChange => {
                 self.cx.monitors = monitors();

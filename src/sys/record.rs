@@ -175,23 +175,48 @@ impl Writer {
 
 // ---- The microphone ----------------------------------------------------------------------------
 
-enum Mic {
+pub enum Mic {
     Real(IAudioClient, IAudioCaptureClient),
-    Tone { from: f64, given: usize },
+    /// For computers without one, to test with: a sound, or whatever is in a file, and then silence.
+    Tone {
+        from: f64,
+        given: usize,
+        rate: u32,
+    },
+    File {
+        from: f64,
+        given: usize,
+        rate: u32,
+        sound: Vec<i16>,
+    },
 }
 
 impl Mic {
-    unsafe fn open() -> Result<Mic> {
-        if std::env::var_os("WAPPLES_MIC").is_some_and(|v| v == "tone") {
-            return Ok(Mic::Tone { from: now(), given: 0 });
+    /// Open the microphone, and have Windows make so many numbers a second of what it gives.
+    pub fn open(rate: u32) -> Result<Mic> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
+        match std::env::var("WAPPLES_MIC").ok().filter(|v| !v.is_empty()) {
+            Some(v) if v == "tone" => Ok(Mic::Tone { from: now(), given: 0, rate }),
+            Some(file) => {
+                let (sound, its) = std::fs::read(file).ok().and_then(|b| crate::logic::ears::heard(&b)).ok_or_else(missing)?;
+                let n = sound.len() as u64 * rate as u64 / its.max(1) as u64;
+                let sound = (0..n).map(|i| sound[(i * its as u64 / rate as u64) as usize]).collect();
+                Ok(Mic::File { from: now(), given: 0, rate, sound })
+            }
+            None => unsafe { Mic::real(rate) },
+        }
+    }
+
+    unsafe fn real(rate: u32) -> Result<Mic> {
         let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let c: IAudioClient = all.GetDefaultAudioEndpoint(eCapture, eConsole)?.Activate(CLSCTX_ALL, None)?;
         let f = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
             nChannels: 1,
-            nSamplesPerSec: RATE,
-            nAvgBytesPerSec: RATE * 2,
+            nSamplesPerSec: rate,
+            nAvgBytesPerSec: rate * 2,
             nBlockAlign: 2,
             wBitsPerSample: 16,
             cbSize: 0,
@@ -205,9 +230,10 @@ impl Mic {
     }
 
     /// Everything since the last time.
-    unsafe fn read(&mut self, out: &mut Vec<i16>) -> Result<()> {
+    pub fn read(&mut self, out: &mut Vec<i16>) -> Result<()> {
+        let so_far = |from: f64, rate: u32| ((now() - from) * rate as f64) as usize;
         match self {
-            Mic::Real(_, cap) => {
+            Mic::Real(_, cap) => unsafe {
                 while cap.GetNextPacketSize()? > 0 {
                     let (mut p, mut n, mut flags) = (null_mut(), 0, 0);
                     cap.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
@@ -218,13 +244,18 @@ impl Mic {
                     }
                     cap.ReleaseBuffer(n)?;
                 }
-            }
-            Mic::Tone { from, given } => {
-                let to = ((now() - *from) * RATE as f64) as usize;
+            },
+            Mic::Tone { from, given, rate } => {
+                let to = so_far(*from, *rate);
                 out.extend((*given..to).map(|i| {
-                    let t = i as f64 / RATE as f64;
+                    let t = i as f64 / *rate as f64;
                     ((t * 440.0 * std::f64::consts::TAU).sin() * (t * 2.0).sin().abs() * 20_000.0) as i16
                 }));
+                *given = to;
+            }
+            Mic::File { from, given, rate, sound } => {
+                let to = so_far(*from, *rate);
+                out.extend((*given..to).map(|i| sound.get(i).copied().unwrap_or(0)));
                 *given = to;
             }
         }
@@ -292,7 +323,7 @@ fn finish(w: Option<JoinHandle<()>>, seconds: usize) {
     crate::log!("a device does not answer any more");
 }
 
-fn trouble(e: &Error) -> Trouble {
+pub fn trouble(e: &Error) -> Trouble {
     match e.code() {
         E_ACCESSDENIED => Trouble::Denied,
         E_NOTIMPL => Trouble::Unable,
@@ -409,7 +440,7 @@ fn meanwhile<T: 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Rece
 }
 
 unsafe fn listen(path: &str, orders: &Receiver<Order>, tell: &impl Fn(Heard)) -> Result<String> {
-    let mut mic = Mic::open()?;
+    let mut mic = Mic::open(RATE)?;
     let mut file = path.to_string();
     let making = meanwhile(move || Tape::new(&mut file).map(|t| (t, file)));
     let mut tape: Option<(Tape, String)> = None;
@@ -707,7 +738,7 @@ unsafe fn watch(
             Ok(Do::Photo(p)) => photo = Some(p),
             Ok(Do::EndFilm) => end(&mut out),
             Ok(Do::Film(p)) => {
-                let mic = Mic::open().inspect_err(|e| crate::log!("a film without sound: {e}")).ok();
+                let mic = Mic::open(RATE).inspect_err(|e| crate::log!("a film without sound: {e}")).ok();
                 let (to, sound) = (p.clone(), mic.is_some());
                 soon = Some((p, meanwhile(move || Writer::new(&to, sound, Some(q))), mic));
             }

@@ -569,7 +569,7 @@ pub fn wapples(m: &Model) -> Vec<G> {
         let on = !m.cfg.originals.iter().any(|q| q == o.id);
         row(
             o.name,
-            format!("Instead of {}", o.of),
+            if o.of.is_empty() { "An assistant that runs on this PC".into() } else { format!("Instead of {}", o.of) },
             toggle(on, move |m, v| {
                 m.edit(|s| {
                     s.originals.retain(|q| q != o.id);

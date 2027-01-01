@@ -516,6 +516,19 @@ impl App for TextEdit {
         self.path.as_deref()
     }
 
+    fn told(&self, selected: bool) -> Option<String> {
+        let d = &self.ed.doc;
+        Some(if selected {
+            if d.picked() {
+                d.selection()
+            } else {
+                String::new()
+            }
+        } else {
+            d.text("\n")
+        })
+    }
+
     fn view(&mut self, ui: &mut Ui) {
         if ui.st.active && !self.active {
             self.look_again(ui.st);

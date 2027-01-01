@@ -19,12 +19,14 @@ pub fn find_keyboard(m: &mut Model) {
 
 type Short = (&'static str, fn(&mut Settings) -> &mut Hotkey);
 
-pub const SHORTCUTS: [Short; 5] = [
+pub const SHORTCUTS: [Short; 7] = [
     ("Search", |s| &mut s.shortcuts.search),
     ("Overview", |s| &mut s.shortcuts.overview),
     ("Launchpad", |s| &mut s.shortcuts.library),
     ("Control Center", |s| &mut s.shortcuts.control_center),
     ("Next window of this app", |s| &mut s.shortcuts.next_window),
+    ("Ask Qwen", |s| &mut s.shortcuts.assistant),
+    ("Dictation", |s| &mut s.shortcuts.dictation),
 ];
 
 pub fn shortcut(m: &Model, i: usize) -> R {

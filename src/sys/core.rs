@@ -76,6 +76,17 @@ pub fn app_pids() -> Vec<(u32, &'static str, crate::logic::icons::Icon)> {
     v
 }
 
+/// Have one of them end, and wait until it has.
+pub fn end_app(id: &str) {
+    for _ in 0..60 {
+        let Ok(h) = (unsafe { FindWindowW(&app_class(id), None) }) else { return };
+        unsafe {
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Ask all of them to close their windows, as far as nothing would be lost.
 pub fn close_apps() {
     for o in &crate::logic::ours::ALL {

@@ -3,53 +3,6 @@
 
 /// What speech recognition works with: this many numbers a second.
 pub const RATE: u32 = 16_000;
-/// What the microphone gives.
-pub const MIC: u32 = 48_000;
-
-/// Brings sound from 48,000 numbers a second down to 16,000. What is too high for that is taken out first, or it
-/// would come back as noise.
-pub struct Thin {
-    /// The last few, which the next ones are mixed with.
-    past: Vec<f32>,
-    sieve: Vec<f32>,
-    at: usize,
-}
-
-impl Default for Thin {
-    fn default() -> Self {
-        // A short window over the wave that cuts at 7,200 a second.
-        const N: usize = 47;
-        let cut = 7_200.0 / MIC as f32;
-        let mid = (N - 1) as f32 / 2.0;
-        let pi = std::f32::consts::PI;
-        let mut sieve: Vec<f32> = (0..N)
-            .map(|i| {
-                let x = i as f32 - mid;
-                let wave = if x == 0.0 { 2.0 * cut } else { (2.0 * pi * cut * x).sin() / (pi * x) };
-                wave * (0.54 - 0.46 * (2.0 * pi * i as f32 / (N - 1) as f32).cos())
-            })
-            .collect();
-        let all: f32 = sieve.iter().sum();
-        sieve.iter_mut().for_each(|v| *v /= all);
-        Thin { past: vec![0.0; N - 1], sieve, at: 0 }
-    }
-}
-
-impl Thin {
-    pub fn add(&mut self, from: &[i16], to: &mut Vec<i16>) {
-        let n = self.sieve.len();
-        self.past.extend(from.iter().map(|s| *s as f32));
-        while self.at + n <= self.past.len() {
-            let v: f32 = self.past[self.at..self.at + n].iter().zip(&self.sieve).map(|(a, b)| a * b).sum();
-            to.push(v.round().clamp(-32768.0, 32767.0) as i16);
-            self.at += (MIC / RATE) as usize;
-        }
-        let gone = self.at.min(self.past.len());
-        self.past.drain(..gone);
-        self.at -= gone;
-    }
-}
-
 /// How things stand with somebody who is being listened to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Turn {
@@ -147,6 +100,11 @@ impl Ear {
         }
     }
 
+    /// Nobody has said anything yet.
+    pub fn is_quiet(&self) -> bool {
+        self.began.is_none()
+    }
+
     /// From where on there is speech, in seconds, with a little of what was before that.
     pub fn from(&self) -> f32 {
         (self.began.unwrap_or(0) as f32 / MOMENTS as f32 - 0.3).max(0.0)
@@ -158,6 +116,35 @@ pub fn wav(s: &[i16], rate: u32) -> Vec<u8> {
     let mut out = super::waves::wav_head(rate, s.len() as u32 * 2).to_vec();
     out.extend(s.iter().flat_map(|v| v.to_le_bytes()));
     out
+}
+
+/// The sound in such a file, as one channel, and how many numbers there are in a second.
+pub fn heard(file: &[u8]) -> Option<(Vec<i16>, u32)> {
+    let word = |i: usize| Some(u16::from_le_bytes(file.get(i..i + 2)?.try_into().ok()?));
+    let long = |i: usize| Some(u32::from_le_bytes(file.get(i..i + 4)?.try_into().ok()?));
+    if file.get(..4)? != b"RIFF" || file.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    let (mut at, mut shape) = (12, None);
+    loop {
+        let (name, size) = (file.get(at..at + 4)?, long(at + 4)? as usize);
+        let body = at + 8;
+        if name == b"fmt " {
+            shape = Some((word(body)?, word(body + 2)? as usize, long(body + 4)?, word(body + 14)?));
+        } else if name == b"data" {
+            let (kind, channels, rate, bits) = shape?;
+            if !matches!(kind, 1 | 0xfffe) || bits != 16 || channels == 0 || rate == 0 {
+                return None;
+            }
+            // Files that are written while they are read do not know how long they are.
+            let data = &file[body..(body.saturating_add(size)).min(file.len())];
+            let all: Vec<i16> = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+            let one = all.chunks_exact(channels).map(|c| (c.iter().map(|v| *v as i32).sum::<i32>() / channels as i32) as i16);
+            return Some((one.collect(), rate));
+        }
+        // Every part begins at an even place.
+        at = body.checked_add(size)?.checked_add(size & 1)?;
+    }
 }
 
 /// What was said after calling the assistant by its name, if it was.
@@ -198,31 +185,42 @@ pub fn after_name(text: &str) -> &str {
     }
 }
 
+/// What to type for something that was dictated: whoever says "new line" wants one.
+pub fn typed(text: &str) -> String {
+    let mut out = String::new();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let bare = |w: &str| w.trim_matches(|c: char| c.is_ascii_punctuation()).to_lowercase();
+    let mut i = 0;
+    while i < words.len() {
+        let two = (bare(words[i]), words.get(i + 1).map(|w| bare(w)).unwrap_or_default());
+        let gap = match (two.0.as_str(), two.1.as_str()) {
+            ("new", "line") => "\n",
+            ("new", "paragraph") => "\n\n",
+            _ => {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push(' ');
+                }
+                out.push_str(words[i]);
+                i += 1;
+                continue;
+            }
+        };
+        // The pause before it was taken for a comma.
+        let end = out.trim_end_matches([',', ' ']).len();
+        out.truncate(end);
+        out.push_str(gap);
+        i += 2;
+    }
+    // With room for the next piece, where there is any between words.
+    if out.chars().last().is_some_and(|c| !c.is_whitespace() && (c as u32) < 0x2e80) {
+        out.push(' ');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn tone(hz: f32, rate: u32, secs: f32, loud: f32) -> Vec<i16> {
-        (0..(rate as f32 * secs) as usize)
-            .map(|i| ((i as f32 * hz * std::f32::consts::TAU / rate as f32).sin() * loud * 32767.0) as i16)
-            .collect()
-    }
-    fn power(s: &[i16]) -> f32 {
-        (s.iter().map(|v| (*v as f32 / 32768.0).powi(2)).sum::<f32>() / s.len() as f32).sqrt()
-    }
-
-    #[test]
-    fn sound_is_thinned_out_without_noise() {
-        for (hz, want) in [(300.0, 0.35), (3000.0, 0.35), (11_000.0, 0.0), (15_500.0, 0.0)] {
-            let (mut t, mut out) = (Thin::default(), vec![]);
-            // In pieces of any length, as they come.
-            for c in tone(hz, MIC, 0.5, 0.5).chunks(731) {
-                t.add(c, &mut out);
-            }
-            assert!((7900..=8000).contains(&out.len()), "{}", out.len());
-            assert!((power(&out[200..]) - want).abs() < 0.02, "{hz}: {}", power(&out[200..]));
-        }
-    }
 
     /// Seconds of silence or speech one after the other, in a room with some noise.
     fn listen(ear: &mut Ear, parts: &[(bool, f32)]) -> (Turn, f32) {
@@ -246,6 +244,35 @@ mod tests {
             }
         }
         (ear.turn(), t)
+    }
+
+    #[test]
+    fn what_to_type() {
+        for (said, want) in [
+            ("Hello there.", "Hello there. "),
+            ("Dear Anna, new line, thank you.", "Dear Anna\nthank you. "),
+            ("The end. New paragraph. Chapter two", "The end.\n\nChapter two "),
+            ("a new line of work", "a\nof work "),
+            ("现在是中午。", "现在是中午。"),
+            ("", ""),
+        ] {
+            assert_eq!(typed(said), want, "{said}");
+        }
+    }
+
+    #[test]
+    fn files_with_sound_in_them() {
+        let sound: Vec<i16> = (0..50).map(|i| i * 300).collect();
+        assert_eq!(heard(&wav(&sound, RATE)), Some((sound.clone(), RATE)));
+        // Two channels, with something else in front.
+        let mut f = b"RIFF\0\0\0\0WAVELIST\x03\0\0\0abc\0fmt \x10\0\0\0".to_vec();
+        f.extend([1, 0, 2, 0, 0x22, 0x56, 0, 0, 0, 0, 0, 0, 4, 0, 16, 0]);
+        f.extend(b"data\x08\0\0\0");
+        f.extend([100i16, 300, -50, -150].iter().flat_map(|v| v.to_le_bytes()));
+        assert_eq!(heard(&f), Some((vec![200, -100], 22_050)));
+        for bad in [&b""[..], b"RIFF", b"RIFF\0\0\0\0WAVEdata\xff\xff\xff\xff", &f[..30]] {
+            assert_eq!(heard(bad), None);
+        }
     }
 
     #[test]

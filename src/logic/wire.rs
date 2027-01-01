@@ -119,7 +119,6 @@ fn talk(port: u16, key: &str, path: &str, body: Option<(&str, &[u8])>, stop: &At
     let at = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut s = TcpStream::connect_timeout(&at, Duration::from_secs(3))?;
     s.set_nodelay(true)?;
-    s.set_read_timeout(Some(Duration::from_millis(100)))?;
     let (method, kind, body) = if let Some((k, b)) = body { ("POST", k, b) } else { ("GET", "application/json", &[][..]) };
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\nContent-Type: {kind}\r\n\
@@ -128,6 +127,9 @@ Content-Length: {}\r\nConnection: close\r\n\r\n",
     );
     s.write_all(head.as_bytes())?;
     s.write_all(body)?;
+    // After a time limit, Windows makes no promises about a connection any more. So nobody waits in it, and it is
+    // looked at again and again: soon after there was something, and less often the longer there is nothing.
+    s.set_nonblocking(true)?;
     let (mut r, mut buf, mut last) = (Reader::default(), [0u8; 8192], Instant::now());
     while !r.done {
         if stop.load(Ordering::Relaxed) {
@@ -146,6 +148,7 @@ Content-Length: {}\r\nConnection: close\r\n\r\n",
                 if last.elapsed() > Duration::from_secs(300) {
                     return Err(ErrorKind::TimedOut.into());
                 }
+                std::thread::sleep((last.elapsed() / 8).clamp(Duration::from_millis(2), Duration::from_millis(25)));
             }
             Err(e) => return Err(e),
         }

@@ -72,11 +72,23 @@ pub struct Spec {
     pub dense: f32,
     /// Without round buttons.
     pub bare: bool,
+    /// A panel over everything else, which somebody can write in.
+    pub over: bool,
 }
 
 impl Spec {
     pub const fn sheet(w: f32, h: f32) -> Spec {
-        Spec { size: (w, h), least: (320, 200), most: (0, 0), look: Look::Paper, bar: 52.0, row: 25.0, dense: 0.46, bare: false }
+        Spec {
+            size: (w, h),
+            least: (320, 200),
+            most: (0, 0),
+            look: Look::Paper,
+            bar: 52.0,
+            row: 25.0,
+            dense: 0.46,
+            bare: false,
+            over: false,
+        }
     }
     pub const fn glass(w: f32, h: f32) -> Spec {
         Spec { look: Look::Glass, ..Spec::sheet(w, h) }
@@ -188,6 +200,11 @@ pub trait App {
     }
     /// Settings that everything shares have changed.
     fn reloaded(&mut self, _: &mut Ctx) {}
+    /// What is in it, or only what is selected there, for the assistant. Nobody can read that from outside,
+    /// because these windows are only pictures. A file can be named instead, as `file:` and its path.
+    fn told(&self, _selected: bool) -> Option<String> {
+        None
+    }
     /// Another request for the window that is open already.
     fn asked(&mut self, _: &mut Ctx, _: &mut State, _: &str) {}
 }
@@ -491,6 +508,11 @@ impl Ui<'_> {
     }
 
     /// Where something is on the screen, in pixels.
+    /// Where the window is, in pixels.
+    pub fn screen_at(&self) -> (i32, i32) {
+        self.screen
+    }
+
     pub fn on_screen(&self, r: Rect) -> IRect {
         let (k, o) = (self.c.scale(), self.screen);
         irect(
@@ -880,6 +902,7 @@ impl Pane {
         let (x, y) = if x + w > m.work.r || y + h > m.work.b { (m.work.l + px(40.0), m.work.t + px(16.0)) } else { (x, y) };
         let kind = match spec.look {
             _ if app.quiet() => Kind::Panel,
+            _ if spec.over => Kind::Focus,
             Look::Cover => Kind::Focus,
             _ if spec.sizes() => Kind::Frame,
             _ => Kind::Fixed,

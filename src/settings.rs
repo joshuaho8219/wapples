@@ -287,6 +287,8 @@ pub struct Shortcuts {
     pub library: Hotkey,
     pub control_center: Hotkey,
     pub next_window: Hotkey,
+    pub assistant: Hotkey,
+    pub dictation: Hotkey,
 }
 
 impl Default for Shortcuts {
@@ -297,7 +299,43 @@ impl Default for Shortcuts {
             library: Hotkey { mods: 3, key: 0x41 },
             control_center: Hotkey { mods: 3, key: 0x43 },
             next_window: Hotkey { mods: 1, key: 0xC0 },
+            // With Ctrl, these would be letters on some keyboards.
+            assistant: Hotkey { mods: 5, key: 0x20 },
+            dictation: Hotkey { mods: 5, key: 0x44 },
         }
+    }
+}
+
+/// When the assistant speaks its answers.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Speak {
+    Never,
+    /// Whoever asks by voice is answered by voice.
+    #[default]
+    Asked,
+    Always,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Assistant {
+    /// Which model to use, or nothing for the one that suits the computer.
+    pub mind: String,
+    /// Listen for "Hey Qwen".
+    pub wake: bool,
+    pub speak: Speak,
+    /// The voice, by what Windows calls it, or "natural" for the one that runs here. Nothing for the usual one.
+    pub voice: String,
+    /// How fast it speaks.
+    pub pace: f32,
+    /// Show it in the menu bar.
+    pub icon: bool,
+}
+
+impl Default for Assistant {
+    fn default() -> Self {
+        Assistant { mind: String::new(), wake: false, speak: Speak::default(), voice: String::new(), pace: 1.0, icon: true }
     }
 }
 
@@ -376,6 +414,7 @@ pub struct Settings {
     /// Top-left, top-right, bottom-left, bottom-right.
     pub corners: [CornerAction; 4],
     pub shortcuts: Shortcuts,
+    pub assistant: Assistant,
     pub wallpaper: Wallpaper,
     pub restore: Restore,
 }
@@ -402,6 +441,7 @@ impl Default for Settings {
             peek: true,
             corners: [CornerAction::None; 4],
             shortcuts: Shortcuts::default(),
+            assistant: Assistant::default(),
             wallpaper: Wallpaper::default(),
             restore: Restore::default(),
         }

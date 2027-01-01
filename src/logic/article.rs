@@ -142,9 +142,45 @@ pub fn lines<'a>(words: impl Iterator<Item = (&'a str, usize)>) -> String {
     out
 }
 
+/// The words in a document of Word, PowerPoint or LibreOffice, which are XML inside.
+pub fn markup(xml: &str) -> String {
+    let (mut out, mut rest) = (String::new(), xml);
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let Some(end) = rest[i..].find('>') else { break };
+        let tag = &rest[i + 1..i + end];
+        let name = tag.trim_start_matches('/').split([' ', '/', '\n', '\t']).next().unwrap_or("");
+        match (name, tag.starts_with('/')) {
+            // The end of a paragraph, of a heading, or of a row in a table.
+            ("w:p" | "a:p" | "text:p" | "text:h" | "w:tr", true) | ("w:br" | "a:br" | "text:line-break", _) => out.push('\n'),
+            ("w:tab" | "text:tab" | "text:s", _) | ("w:tc" | "table:table-cell", true) => out.push(' '),
+            _ => {}
+        }
+        rest = &rest[i + end + 1..];
+    }
+    if !rest.contains('<') {
+        out.push_str(rest);
+    }
+    for (a, b) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&#xa0;", " "), ("&amp;", "&")] {
+        out = out.replace(a, b);
+    }
+    out.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn documents_are_words_in_between_marks() {
+        let word = "<?xml version=\"1.0\"?><w:document><w:body><w:p w:rsid=\"1\"><w:r><w:t>Dear </w:t></w:r><w:r><w:t xml:space=\"preserve\">Ms. Lee,</w:t></w:r></w:p>\
+<w:p><w:r><w:t>profit &amp;amp; loss &lt; 5</w:t><w:br/><w:t>next</w:t></w:r></w:p><w:p/></w:body></w:document>";
+        assert_eq!(markup(word), "Dear Ms. Lee,\nprofit &amp; loss < 5\nnext");
+        assert_eq!(markup("<text:h>Title</text:h><text:p>One<text:tab/>two</text:p>"), "Title\nOne two");
+        assert_eq!(markup("plain"), "plain");
+        assert_eq!(markup("cut <off"), "cut");
+        assert_eq!(markup(""), "");
+    }
 
     const PAGE: &str = "Skip to content\nHome\nWorld\nScience\nSign in\nSubscribe\n\u{fffc}\nScience\nOrange trees can grow much older than most people think\nBy A. Writer\n4 min read\nShare\n\
 Some orange trees in the south of Europe are more than three hundred years old, and they still bear fruit every winter.\n\

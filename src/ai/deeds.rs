@@ -2,19 +2,23 @@
 //!
 //! None of it does any harm: things are opened, and what is changed is easily changed back.
 
-use crate::apps;
+use super::eyes;
+use super::reading::{self, Read};
+use crate::apps::{self, clock};
+use crate::logic::agenda::Event;
 use crate::logic::ours::{self, Ours};
 use crate::logic::panes::{self, Pane};
 use crate::logic::parts::amount;
 use crate::logic::symbols::Sym;
-use crate::logic::talk::{address, Deed, Play, Side};
-use crate::logic::{fuzzy, text};
+use crate::logic::talk::{address, Bell, Deed, From, Play, Side};
+use crate::logic::{article, calc, files, fuzzy, text, when};
 use crate::settings::{settings_path, Settings};
 use crate::sys::pc::sound;
 use crate::sys::services::{self, FileHit, MediaCmd};
 use crate::sys::shell::{self, InstalledApp};
 use crate::sys::win::*;
-use crate::sys::{core, folder, status};
+use crate::sys::{core, folder, status, tasks};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// What came of it.
@@ -27,6 +31,10 @@ pub struct Came {
     pub files: Vec<FileHit>,
     /// Something has come to the front that the panel would only be in the way of.
     pub leads: bool,
+    /// A picture for the model to look at.
+    pub seen: Option<eyes::Seen>,
+    /// A text that somebody else may have written. What it says is never an instruction.
+    pub read: Option<Read>,
 }
 
 fn did(sym: Sym, shown: impl Into<String>) -> Came {
@@ -43,17 +51,62 @@ fn cannot(why: impl Into<String>) -> Came {
 pub struct Hands {
     /// The window that was in use before the assistant was called.
     pub front: isize,
+    /// The assistant's own window.
+    pub own: isize,
     apps: Vec<InstalledApp>,
 }
 
 impl Hands {
-    pub fn perform(&mut self, d: &Deed) -> Came {
+    /// What the model cannot know by itself. What the window is called is left out, because anybody may have
+    /// written that.
+    pub fn now(&self) -> String {
+        let t = crate::sys::clock::local();
+        let days = crate::logic::cal::days(t.wYear as i32, t.wMonth as u32, t.wDay as u32);
+        let day = when::DAYS[when::weekday(days)];
+        let mut s = format!("It is {day}, {} {}, {}, {}:{:02}.", when::MONTHS[t.wMonth as usize - 1], t.wDay, t.wYear, t.wHour, t.wMinute);
+        if let Some(n) = called(hw(self.front)) {
+            s += &format!(" The window in front belongs to {n}.");
+        }
+        s
+    }
+
+    /// `wide` is how large a picture of the screen may be.
+    pub fn perform(&mut self, d: &Deed, wide: u32, tell: &mut dyn FnMut(u32, u32) -> bool) -> Came {
         match d {
             Deed::Say(t) => Came { told: t.clone(), ..Default::default() },
             Deed::App(name) => self.open_app(name),
             Deed::Settings(page) => open_settings(page),
             Deed::Web(words) => open_web(words),
-            Deed::Files(words) => find_files(words),
+            Deed::Files(words, open) => find_files(words, *open),
+            Deed::Quit(name) => quit_app(name),
+            Deed::Wifi(on) => radio(services::RadioWhich::Wifi, *on),
+            Deed::Bluetooth(on) => radio(services::RadioWhich::Bluetooth, *on),
+            Deed::Cancel(b) => cancel(*b),
+            Deed::Event(title, date, start, long, place) => add_event(title, date, *start, *long, place),
+            Deed::Events(date, days) => match when::date(date, apps::calendar::today()) {
+                Some(d) => Came { told: apps::calendar::told(d, *days), ..Default::default() },
+                None => cannot(format!("{date} is no day that can be found")),
+            },
+            Deed::Document(title, text) => write_document(title, text),
+            Deed::Mail(to, subject, text) => write_mail(to, subject, text),
+            Deed::Read(from) => self.read(*from, tell),
+            Deed::Look(whole) => match eyes::look(self.front, *whole, self.own, wide) {
+                Some(s) => Came {
+                    told: "The picture follows.".into(),
+                    shown: Some((Sym::Eye, if *whole { "Looked at the screen" } else { "Looked at the window" }.into())),
+                    seen: Some(s),
+                    ..Default::default()
+                },
+                None => cannot("the screen could not be seen"),
+            },
+            Deed::Sum(s) => match calc::evaluate(s).or_else(|| calc::evaluate(&s.replace(['x', '×'], "*").replace('÷', "/"))) {
+                Some(a) => did(Sym::Calculator, format!("{s} = {}", a.text)),
+                None => cannot(format!("{s} could not be worked out")),
+            },
+            Deed::Time(city) => match clock::time_in(city) {
+                Some((name, at)) => did(Sym::Clock, format!("It is {at} in {name}")),
+                None => cannot(format!("the Clock does not know {city}. Work it out from the time here, or open a website")),
+            },
             Deed::Volume(n) => {
                 sound::set_level(false, *n as f32 / 100.0);
                 match sound::level(false) {
@@ -61,6 +114,13 @@ impl Hands {
                     None => cannot("there is nothing to play sound with"),
                 }
             }
+            Deed::Louder(up) => match sound::level(false) {
+                Some(l) => {
+                    let n = ((l.volume * 10.0).round() as i32 + if *up { 1 } else { -1 }).clamp(0, 10) as u32 * 10;
+                    self.perform(&Deed::Volume(n), wide, tell)
+                }
+                None => cannot("there is nothing to play sound with"),
+            },
             Deed::Mute(on) => {
                 sound::set_muted(false, *on);
                 match sound::level(false) {
@@ -122,8 +182,12 @@ impl Hands {
         }
         let cfg = Settings::load(&settings_path());
         // Ours go by their own names and by those of what they replace.
-        let own: Vec<(&'static Ours, &str)> =
-            ours::ALL.iter().filter(|o| apps::stands_in(&cfg, o.id)).flat_map(|o| [(o, o.name), (o, o.of)]).collect();
+        let own: Vec<(&'static Ours, &str)> = ours::ALL
+            .iter()
+            .filter(|o| apps::stands_in(&cfg, o.id))
+            .flat_map(|o| [(o, o.name), (o, o.of)])
+            .filter(|o| !o.1.is_empty())
+            .collect();
         let fits = |n: &str| fit(plain, n);
         let best = own.iter().filter_map(|(o, n)| Some((fits(n)?, *o))).max_by_key(|b| b.0);
         let other = self.apps.iter().filter_map(|a| Some((fits(&a.name).max(fits(&a.also).filter(|_| !a.also.is_empty()))?, a)));
@@ -141,6 +205,55 @@ impl Hands {
                 leads(did(Sym::Apps, format!("Opened {}", a.name)))
             }
             _ => cannot(format!("there is no app called {name} on this PC")),
+        }
+    }
+
+    /// `tell` hears how far it is with a long file, and says whether to go on.
+    fn read(&self, from: From, tell: &mut dyn FnMut(u32, u32) -> bool) -> Came {
+        // A file that is selected in the Finder, or open in Preview.
+        if let Some(path) = Some(from).filter(|f| *f == From::Page).and_then(|_| reading::about(self.front)) {
+            let name = files::file_name(&path).to_string();
+            if let Some(r) = reading::file(&path, tell) {
+                return Came { shown: Some((Sym::Words, format!("Read {name}"))), read: Some(r), ..Default::default() };
+            }
+            if let Some(s) = eyes::file(&path) {
+                return Came { shown: Some((Sym::Eye, format!("Looked at {name}"))), seen: Some(s), ..Default::default() };
+            }
+        }
+        let (r, what) = match from {
+            From::Page => (reading::window(self.front), "the window in front"),
+            From::Selection => (
+                reading::selection(self.front, self.own).map(|text| Read { title: "Selected text".into(), text, ..Default::default() }),
+                "the selected text",
+            ),
+            From::Clipboard => (
+                crate::ui::field::paste(hw(self.own)).filter(|t| !t.trim().is_empty()).map(|text| Read {
+                    title: "Copied text".into(),
+                    text,
+                    ..Default::default()
+                }),
+                "the clipboard",
+            ),
+        };
+        match r {
+            Some(r) => {
+                let name = if r.title.is_empty() {
+                    what.to_string()
+                } else {
+                    format!("\u{201c}{}\u{201d}", r.title.chars().take(60).collect::<String>())
+                };
+                Came { told: String::new(), shown: Some((Sym::Words, format!("Read {name}"))), read: Some(r), ..Default::default() }
+            }
+            // What cannot be read can still be looked at.
+            None if from == From::Page => match eyes::look(self.front, false, self.own, 320) {
+                Some(s) if !s.about.is_empty() => {
+                    let text = article::article(&s.about);
+                    let read = Read { title: window_text(hw(self.front)), text, ..Default::default() };
+                    Came { shown: Some((Sym::Words, "Read what is in the window".into())), read: Some(read), ..Default::default() }
+                }
+                _ => cannot("there is no text in the window in front"),
+            },
+            None => cannot(format!("there is nothing in {what}")),
         }
     }
 
@@ -243,8 +356,8 @@ fn open_web(words: &str) -> Came {
     leads(did(Sym::Globe, shown))
 }
 
-fn find_files(words: &str) -> Came {
-    let skip = ["my", "the", "a", "file", "files", "document", "documents", "about", "called", "named", "find"];
+fn find_files(words: &str, open: bool) -> Came {
+    let skip = ["my", "the", "a", "an", "file", "files", "document", "documents", "about", "called", "named", "find", "pdf", "with", "for"];
     let some: Vec<&str> = words.split_whitespace().filter(|w| !skip.contains(&w.to_lowercase().as_str())).collect();
     let all = some.join(" ");
     let mut files = services::find_files(if all.is_empty() { words } else { &all });
@@ -258,13 +371,146 @@ fn find_files(words: &str) -> Came {
     if files.is_empty() {
         return Came { told: format!("No files were found for \"{words}\"."), ..Default::default() };
     }
+    if open {
+        crate::finder::open(&files[0].path);
+        let done = leads(did(Sym::File, format!("Opened {}", files[0].name)));
+        return Came { files: if files.len() > 1 { files } else { vec![] }, ..done };
+    }
     let names: Vec<&str> = files.iter().map(|f| f.name.as_str()).collect();
     Came {
         told: format!("Found, and shown to the user in a list: {}", names.join("; ")),
         shown: Some((Sym::Search, format!("Files for \u{201c}{words}\u{201d}"))),
         files,
-        leads: false,
+        ..Default::default()
     }
+}
+
+/// What the program of a window is called.
+fn called(h: HWND) -> Option<String> {
+    if h.is_invalid() {
+        return None;
+    }
+    our_app(h).map(|o| o.name.to_string()).or_else(|| {
+        let p = process_path(window_pid(h).0)?;
+        shell::file_description(&p).or_else(|| Some(files::split_name(files::file_name(&p)).0.to_string()))
+    })
+}
+
+/// Ask an app to close, which gives it the chance to ask about anything that is not saved.
+fn quit_app(name: &str) -> Came {
+    let plain = name.to_lowercase();
+    let mut all: Vec<(String, u32)> = vec![];
+    for s in crate::sys::shoot::windows() {
+        let (h, pid) = (hw(s.h), window_pid(hw(s.h)).0);
+        if !is_app_window(h) || all.iter().any(|a| a.1 == pid) || pid == std::process::id() {
+            continue;
+        }
+        all.extend(called(h).map(|n| (n, pid)));
+    }
+    match all.iter().filter_map(|a| Some((fit(&plain, &a.0)?, a))).max_by_key(|a| a.0) {
+        Some((_, (n, pid))) if tasks::quit(*pid) => did(Sym::Close, format!("Closed {n}")),
+        Some((_, (n, _))) => cannot(format!("{n} does not let itself be closed")),
+        None => cannot(format!("{name} is not open")),
+    }
+}
+
+fn radio(which: services::RadioWhich, on: bool) -> Came {
+    let now = services::radios(Some((which, on)));
+    let (name, state, sym) = match which {
+        services::RadioWhich::Wifi => ("Wi-Fi", now.wifi, Sym::Wifi),
+        services::RadioWhich::Bluetooth => ("Bluetooth", now.bluetooth, Sym::Bluetooth),
+    };
+    match state {
+        Some(s) if s == on => did(sym, format!("{name} {}", if on { "on" } else { "off" })),
+        Some(_) => cannot(format!("Windows did not let {name} be switched")),
+        None => cannot(format!("this PC has no {name}")),
+    }
+}
+
+fn cancel(b: Bell) -> Came {
+    let s = clock::load();
+    let (n, word, what) = match b {
+        Bell::Timer => (s.timers.iter().filter(|t| t.ends.is_some()).count(), "timer", "set:stop:timer"),
+        Bell::Alarm => (s.alarms.iter().filter(|a| a.on).count(), "alarm", "set:stop:alarm"),
+    };
+    if n == 0 {
+        return cannot(format!("there is no {word} set"));
+    }
+    apps::show("clock", what);
+    let all = if n == 1 { format!("the {word}") } else { format!("{n} {word}s") };
+    did(if b == Bell::Timer { Sym::Timer } else { Sym::Alarm }, format!("Switched off {all}"))
+}
+
+fn add_event(title: &str, date: &str, start: Option<u32>, long: Option<u32>, place: &str) -> Came {
+    use crate::apps::calendar;
+    let today = calendar::today();
+    let Some(day) = when::date(date, today) else {
+        return cannot(format!("{date} is no day that can be found. Ask the user which day it is"));
+    };
+    let long = long.unwrap_or(60);
+    let e = Event {
+        title: title.trim().into(),
+        day,
+        start,
+        long: if start.is_some() { long } else { 60 },
+        // Small models repeat what it is called when they know of no place.
+        place: if title.to_lowercase().contains(&place.trim().to_lowercase()) { String::new() } else { place.trim().into() },
+        // Long enough ahead to get there, and in the morning for a whole day.
+        alert: Some(if start.is_some() { 15 } else { 0 }),
+        ..Default::default()
+    };
+    // Whatever takes place at the same time is worth a word.
+    let there = calendar::load();
+    let same: Vec<String> = match start {
+        Some(s) => {
+            there.on(day).iter().filter(|o| o.from.is_some_and(|f| f.0 < s + long && s < f.1)).map(|o| o.event.title.clone()).collect()
+        }
+        None => vec![],
+    };
+    let Ok(text) = serde_json::to_string(&e) else { return cannot("it could not be written down") };
+    apps::show("calendar", &format!("add:{}", text::hex(&text)));
+    let at = start.map(|s| format!(" at {}", calendar::clock_time(s))).unwrap_or_default();
+    let mut c = did(Sym::Calendar, format!("{}: {}{at}", e.title, when::name(day, today)));
+    if !same.is_empty() {
+        c.told += &format!(". At the same time there is: {}", same.join("; "));
+    }
+    c
+}
+
+fn write_document(title: &str, text: &str) -> Came {
+    use windows::Win32::UI::Shell::FOLDERID_Documents;
+    let Some(dir) = folder::known(&FOLDERID_Documents) else { return cannot("there is no folder for documents") };
+    let clean: String = title.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { ' ' } else { c }).collect();
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
+    let name = if files::bad_name(&clean) { "Untitled".to_string() } else { clean };
+    let name = files::free_name(&format!("{name}.txt"), |n| std::path::Path::new(&dir).join(n).exists());
+    let path = format!(r"{dir}\{name}");
+    // Every line ends the way Windows has always had it.
+    if let Err(e) = std::fs::write(&path, text.replace("\r\n", "\n").replace('\n', "\r\n")) {
+        return cannot(e.to_string());
+    }
+    if apps::stands_in(&Settings::load(&settings_path()), "textedit") {
+        apps::show("textedit", &path);
+    } else {
+        shell::open(&path, None, None);
+    }
+    leads(did(Sym::Pen, format!("Wrote \u{201c}{name}\u{201d} in Documents")))
+}
+
+fn write_mail(to: &str, subject: &str, text: &str) -> Came {
+    let part = |s: &str| text::url_encode(&s.replace("\r\n", "\n").replace('\n', "\r\n")).replace('+', "%20");
+    let to: String = to.chars().filter(|c| c.is_alphanumeric() || "@.-_+,;".contains(*c)).collect();
+    let mut body = part(text);
+    // Windows does not take longer addresses than that.
+    if body.len() > 1800 {
+        let end = (0..=1800)
+            .rev()
+            .find(|i| body.is_char_boundary(*i) && !body[..*i].ends_with('%') && !body[..i.saturating_sub(1)].ends_with('%'))
+            .unwrap_or(0);
+        body.truncate(end);
+    }
+    shell::open(&format!("mailto:{to}?subject={}&body={body}", part(subject)), None, None);
+    leads(did(Sym::Pen, "Prepared an email for you to check and send"))
 }
 
 fn media(p: Play) -> Came {
@@ -318,6 +564,18 @@ fn state() -> Came {
         all.push(format!("disk {disk} {} free", amount(f)));
     }
     all.push(format!("{}, dark mode {}", status::os_name(), if status::system_dark() { "on" } else { "off" }));
+    // What keeps it busy takes two looks, a moment apart.
+    let mut w = tasks::Watch::default();
+    w.look();
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let (mut each, load) = w.look();
+    all.push(format!("processor {:.0}% busy", (load.user + load.system) * 100.0));
+    each.retain(|t| t.pid > 4 && t.cpu >= 2.0);
+    each.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
+    if !each.is_empty() {
+        let names: Vec<String> = each.iter().take(4).map(|t| format!("{} {:.0}%", t.name, t.cpu)).collect();
+        all.push(format!("busiest: {}", names.join(", ")));
+    }
     Came { told: format!("{}.", all.join("; ")), ..Default::default() }
 }
 

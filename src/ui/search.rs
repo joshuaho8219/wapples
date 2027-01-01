@@ -270,7 +270,17 @@ impl Search {
                 });
             }
             v.sort_by_key(|h| std::cmp::Reverse(h.score));
-            v.truncate(MAX_ROWS - 1);
+            let ask = crate::apps::stands_in(&cx.cfg, "qwen");
+            v.truncate(MAX_ROWS - 1 - ask as usize);
+            if ask {
+                v.push(Hit {
+                    title: format!("Ask Qwen “{q}”"),
+                    detail: "On this PC".into(),
+                    look: Look::Symbol(Sym::Spark, hex(0x6a5cf0)),
+                    act: Act::Do(Cmd::Assistant(format!("ask:{}", crate::logic::text::hex(&q)))),
+                    score: 0,
+                });
+            }
             v.push(Hit {
                 title: format!("Search the web for “{q}”"),
                 detail: crate::settings::WebEngine::ALL.iter().find(|e| e.0 == cx.cfg.web_engine).map_or("", |e| e.1).into(),

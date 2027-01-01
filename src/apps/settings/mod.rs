@@ -1,5 +1,6 @@
 //! System Settings, in place of Windows' Settings and with our own settings in it.
 
+mod assistant;
 mod input;
 mod links;
 mod looks;
@@ -50,6 +51,7 @@ fn parts(id: &str) -> Parts {
         "printers" => (input::printers, Some(input::find_printers), 5.0),
         "appearance" => (looks::appearance, None, 0.0),
         "menubar" => (looks::menubar, None, 0.0),
+        "qwen" => (assistant::qwen, None, 4.0),
         "desktop" => (looks::desktop, None, 0.0),
         "displays" => (looks::displays, Some(looks::find_displays), 0.0),
         "saver" => (looks::screen_saver, Some(looks::find_saver), 0.0),

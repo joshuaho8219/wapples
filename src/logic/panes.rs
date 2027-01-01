@@ -101,6 +101,15 @@ pub static ALL: &[Pane] = &[
         ..p("menubar", "Menu Bar", Sym::TopBar, 0x5a6272, 1)
     },
     Pane {
+        find: &[
+            ("Qwen", "assistant ai siri copilot model chat ask"),
+            ("Hey Qwen", "listen microphone voice wake word call by name"),
+            ("Spoken answers", "voice speak read aloud speed"),
+            ("Dictation", "speech to text typing"),
+        ],
+        ..p("qwen", "Qwen", Sym::Spark, 0x6a5cf0, 1)
+    },
+    Pane {
         more: "multitasking",
         find: &[
             ("Dock", "icon size magnify hide taskbar launchpad"),

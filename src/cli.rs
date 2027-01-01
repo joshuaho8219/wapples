@@ -73,6 +73,8 @@ pub fn main() -> i32 {
         "--quit" => return !core::command(ipc::QUIT) as i32,
         // Asked by another process of ours, which cannot afford to find out for itself.
         "--check-glass" => return !crate::gfx::live::check() as i32,
+        // Waits for "Hey Qwen", for as long as the program with this number runs.
+        "--ear" => return crate::ai::wake::main(args.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
         "--files" | "--select" | "--errands" => {
             unsafe {
                 let _ = OleInitialize(None);

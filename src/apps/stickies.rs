@@ -152,6 +152,19 @@ impl App for Sticky {
         Some(&self.key)
     }
 
+    fn told(&self, selected: bool) -> Option<String> {
+        let d = &self.ed.doc;
+        Some(if selected {
+            if d.picked() {
+                d.selection()
+            } else {
+                String::new()
+            }
+        } else {
+            d.text("\n")
+        })
+    }
+
     fn placed(&self) -> Option<IRect> {
         self.n.at.map(|a| irect(a.0, a.1, a.2, a.3)).filter(|r| r.w() > 40 && r.h() > 40)
     }

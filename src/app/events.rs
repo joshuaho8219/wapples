@@ -208,6 +208,8 @@ impl App {
                     1 => self.cx.cmd(Cmd::Overview),
                     2 => self.cx.cmd(Cmd::Library),
                     3 => self.cx.cmds.extend(control.map(Cmd::Control)),
+                    5 => self.cx.cmd(Cmd::Assistant("toggle".into())),
+                    6 => self.cx.cmd(Cmd::Assistant("dictate".into())),
                     _ => self.cx.cmd(Cmd::NextWindow),
                 }
             }
@@ -270,6 +272,7 @@ impl App {
             }
             Ev::SessionLock(on) => {
                 self.locked = on;
+                self.sync_ear();
                 if on {
                     self.rest_eyes();
                 } else {

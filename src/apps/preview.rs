@@ -1067,6 +1067,10 @@ impl App for Preview {
         Some(&self.path)
     }
 
+    fn told(&self, selected: bool) -> Option<String> {
+        (!selected && !self.path.is_empty()).then(|| format!("file:{}", self.path))
+    }
+
     fn bald(&self) -> bool {
         self.slides.is_some()
     }

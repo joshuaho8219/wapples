@@ -288,6 +288,7 @@ impl App {
                 crate::apps::show("settings", page);
             }
             Cmd::App(id) => crate::apps::show(id, ""),
+            Cmd::Assistant(what) => crate::apps::show("qwen", &what),
             Cmd::About => cx.cmd(Cmd::Settings("wapples")),
             Cmd::DesktopSize(n) => {
                 cx.cfg.desktop.size = n as f32;
