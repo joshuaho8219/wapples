@@ -108,6 +108,38 @@ public static class U {
   // Edges of one of our surfaces, or of a given window.
   public static string Bounds(string name) { return Bounds(name, Surface(name)); }
   public static string Bounds(string name, IntPtr h) { RECT r; GetWindowRect(h, out r); return r.L + "," + r.T + "," + r.R + "," + r.B; }
+  // Processor time, counted in cycles. The usual figure goes by the clock tick: it leaves out most work that is
+  // over sooner than that, and counts the rest as a whole tick.
+  [DllImport("kernel32.dll")] static extern bool QueryProcessCycleTime(IntPtr p, out ulong c);
+  [DllImport("kernel32.dll")] static extern bool QueryThreadCycleTime(IntPtr t, out ulong c);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentThread();
+  [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint id);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] static extern int GetThreadDescription(IntPtr t, out IntPtr s);
+  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+  static double rate = 0;
+  // Cycles in a millisecond: the most in any of several short stretches, since others take their turns too.
+  public static double Rate() {
+    if (rate > 0) return rate;
+    var w = System.Diagnostics.Stopwatch.StartNew();
+    for (int i = 0; i < 40; i++) {
+      ulong a, b; double from = w.Elapsed.TotalMilliseconds; QueryThreadCycleTime(GetCurrentThread(), out a);
+      while (w.Elapsed.TotalMilliseconds < from + 5) { }
+      QueryThreadCycleTime(GetCurrentThread(), out b); rate = Math.Max(rate, (b - a) / (w.Elapsed.TotalMilliseconds - from));
+    }
+    return rate;
+  }
+  public static double Spent(IntPtr p) { ulong c; QueryProcessCycleTime(p, out c); return c / Rate(); }
+  public static System.Collections.Generic.Dictionary<string, double> ByThread(System.Diagnostics.Process p) {
+    var d = new System.Collections.Generic.Dictionary<string, double>();
+    foreach (System.Diagnostics.ProcessThread t in p.Threads) {
+      IntPtr h = OpenThread(0x800, false, (uint)t.Id), s; ulong c; if (h == IntPtr.Zero) continue;
+      string n = ""; if (GetThreadDescription(h, out s) >= 0) { n = Marshal.PtrToStringUni(s); LocalFree(s); }
+      if (String.IsNullOrEmpty(n)) n = "unnamed"; QueryThreadCycleTime(h, out c); CloseHandle(h);
+      double v; d.TryGetValue(n, out v); d[n] = v + c / Rate();
+    }
+    return d;
+  }
   delegate bool Each(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
   // Every window on screen, to see what an action brings up.
@@ -228,6 +260,14 @@ function Set-Theme($light) {
   $k = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize"
   Set-ItemProperty $k AppsUseLightTheme $light; Set-ItemProperty $k SystemUsesLightTheme $light
   $o = [IntPtr]::Zero; [U]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [IntPtr]::Zero, "ImmersiveColorSet", 2, 500, [ref]$o) | Out-Null
+}
+# What a program has cost in ms of processor time, and since an earlier reading
+function Spent($p) { [U]::Spent($p.Handle) }
+function Since($p, $before) { [math]::Round((Spent $p) - $before, 1) }
+function By-Thread($p) { $p.Refresh(); [U]::ByThread($p) }
+function Who-Since($p, $before) {
+  $now = By-Thread $p; $all = foreach ($n in $now.Keys) { [pscustomobject]@{ Name = $n; Ms = [math]::Round($now[$n] - ($before.ContainsKey($n) ? $before[$n] : 0), 1) } }
+  ($all | Sort-Object Ms -Descending | Select-Object -First 5 | ForEach-Object { "$($_.Name) $($_.Ms)" }) -join ", "
 }
 function Memory($p) { $p.Refresh(); "private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB; handles $($p.HandleCount)" }
 

@@ -97,12 +97,12 @@ Toggle-Icons; Start-Sleep 1; Click 1300 900; Check "and come back when it is on 
 # ---- Something new from elsewhere, and Explorer starting afresh
 "new" | Set-Content "$desk/arrived.txt"
 Check "a new file turns up by itself" (Until { "$(Last-Log 'desktop icons:')" -match "arrived" } 6)
-Move-To 960 300; Start-Sleep 5; $t0 = (Get-Process -Id $p.Id).TotalProcessorTime; Start-Sleep 10; $p.Refresh(); $t = ($p.TotalProcessorTime - $t0).TotalMilliseconds
-"idle: $t ms CPU in 10 s; $(Memory $p)"; Check "idle CPU under 0.5% of a core" ($t -lt 50)
+Move-To 960 300; Start-Sleep 5; $b0 = By-Thread $p; $c0 = Spent $p; Start-Sleep 10; $t = Since $p $c0
+"idle: $t ms CPU in 10 s; by thread: $(Who-Since $p $b0); $(Memory $p)"; Check "idle CPU under 0.5% of a core" ($t -lt 50)
 # A file that never stops growing, as a download does, and one that turns up meanwhile
-$p.Refresh(); $t0 = $p.TotalProcessorTime; $late = $false
+$b0 = By-Thread $p; $c0 = Spent $p; $late = $false
 foreach ($i in 1..120) { [IO.File]::AppendAllText("$desk/growing.log", "line $i`n"); if ($i -eq 50) { "late" | Set-Content "$desk/latecomer.txt" }; if ($i -eq 110) { $late = "$(Last-Log 'desktop icons:')" -match "latecomer" }; Start-Sleep -Milliseconds 75 }
-$p.Refresh(); $t = ($p.TotalProcessorTime - $t0).TotalMilliseconds; "with a file being written: $t ms CPU in 10 s"
+$t = Since $p $c0; "with a file being written: $t ms CPU in 10 s; by thread: $(Who-Since $p $b0)"
 Check "a file being written costs under 10% of a core" ($t -lt 1000); Check "and does not hold up the others" $late
 Remove-Item "$desk/growing.log", "$desk/latecomer.txt"; Start-Sleep 4
 Stop-Process -Name explorer -Force; Start-Sleep 12; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep 8 }

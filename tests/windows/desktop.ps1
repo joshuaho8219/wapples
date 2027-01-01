@@ -38,17 +38,17 @@ Check "and give it back" ([U]::Work() -eq "0,58,$W,$($H - 81)")
 
 # Idle cost
 Move-To ([int]($W / 2)) ([int]($H / 2)); Start-Sleep 3
-$p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 10; $p.Refresh(); $c1 = $p.TotalProcessorTime
-"idle: $([math]::Round(($c1 - $c0).TotalMilliseconds, 1)) ms CPU in 10 s; private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB; threads $($p.Threads.Count); handles $($p.HandleCount)"
-Check "idle CPU under 0.5% of a core" (($c1 - $c0).TotalMilliseconds -lt 50)
+$b0 = By-Thread $p; $c0 = Spent $p; Start-Sleep 10; $t = Since $p $c0; "$([math]::Round([U]::Rate() / 1000)) cycles in a microsecond; by thread: $(Who-Since $p $b0)"
+"idle: $t ms CPU in 10 s; private $([math]::Round($p.PrivateMemorySize64 / 1MB, 1)) MB; working set $([math]::Round($p.WorkingSet64 / 1MB, 1)) MB; threads $($p.Threads.Count); handles $($p.HandleCount)"
+Check "idle CPU under 0.5% of a core" ($t -lt 50)
 # Task Manager sends a new tray icon every second, which must not disturb anything else up there
 $x = Cell "File"; $p0 = Pixel $x 6; Move-To $x 14; Start-Sleep -Milliseconds 500; $p1 = Pixel $x 6; Start-Sleep 3; $p2 = Pixel $x 6; "a menu title: $p0, under the pointer: $p1, 3 s later: $p2"
 Check "a menu title stays lit while icons change" ($p1 -ne $p0 -and $p2 -eq $p1); Move-To ([int]($W / 2)) ([int]($H / 2)); Start-Sleep -Milliseconds 500
 # A title that never stops changing, like that of a terminal at work
 $tf = New-Object System.Windows.Forms.Form; $tf.Text = "Working"; $tf.StartPosition = "Manual"; $tf.SetBounds(1100, 150, 500, 200); $tf.Show()
 function Wait-Busy($n, $ms) { foreach ($i in 1..$n) { if ($ms -gt 60) { $tf.Text = "Working $i" }; [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds $ms } }
-Wait-Busy 60 50; $p.Refresh(); $c0 = $p.TotalProcessorTime; Wait-Busy 100 95; Shot "01b-busy-title"; $p.Refresh(); $t = [math]::Round(($p.TotalProcessorTime - $c0).TotalMilliseconds, 1)
-"a title changing ten times a second: $t ms CPU in 10 s"; Check "a busy title costs under 3% of a core" ($t -lt 300); $tf.Close(); Wait-Busy 10 50
+Wait-Busy 60 50; $b0 = By-Thread $p; $c0 = Spent $p; Wait-Busy 100 95; $t = Since $p $c0; Shot "01b-busy-title"
+"a title changing ten times a second: $t ms CPU in 10 s; by thread: $(Who-Since $p $b0)"; Check "a busy title costs under 3% of a core" ($t -lt 300); $tf.Close(); Wait-Busy 10 50
 
 # ---- Does it behave? Outcomes, not pixels.
 $np = $apps[2]; $nh = Window-Of $np; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
@@ -133,9 +133,8 @@ $g1 = Glass; "live glass over a pale window: $g1"
 Check "live glass shows the window beneath" ([int]$g1.Split(",")[0] -gt 215)
 [U]::MoveWindow($n.MainWindowHandle, 620, 420, 760, 480, $true) | Out-Null; Start-Sleep -Milliseconds 450
 [U]::MoveWindow($n.MainWindowHandle, 620, 620, 760, 380, $true) | Out-Null; Start-Sleep 1
-$p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 5; $p.Refresh()
-"live but still: $([math]::Round(($p.TotalProcessorTime - $c0).TotalMilliseconds, 1)) ms CPU in 5 s"
-Check "live glass rests when nothing moves" (($p.TotalProcessorTime - $c0).TotalMilliseconds -lt 250)
+$b0 = By-Thread $p; $c0 = Spent $p; Start-Sleep 5; $t = Since $p $c0; "live but still: $t ms CPU in 5 s; by thread: $(Who-Since $p $b0)"
+Check "live glass rests when nothing moves" ($t -lt 250)
 [U]::MoveWindow($n.MainWindowHandle, 680, 300, 760, 480, $true) | Out-Null; Start-Sleep 2; Shot "15d-dock-back"
 
 # Dark mode, switched the way Windows Settings does it

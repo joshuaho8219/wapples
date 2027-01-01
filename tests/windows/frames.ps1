@@ -125,9 +125,9 @@ $left = @([U]::Windows() | Where-Object { $_ -match "wapples/WapplesSurface" }).
 Set-Theme 0; Start-Sleep 2; Shot "12-dark"; Set-Theme 1; Start-Sleep 1
 
 # ---- At rest, and gone again
-Move-To 960 900; Start-Sleep 3; $p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 10; $p.Refresh()
-"idle with $($wins.Count) windows: $([math]::Round(($p.TotalProcessorTime - $c0).TotalMilliseconds, 1)) ms CPU in 10 s; $(Memory $p)"
-Check "idle CPU under 0.5% of a core" (($p.TotalProcessorTime - $c0).TotalMilliseconds -lt 50)
+Move-To 960 900; Start-Sleep 3; $b0 = By-Thread $p; $c0 = Spent $p; Start-Sleep 10; $t = Since $p $c0
+"idle with $($wins.Count) windows: $t ms CPU in 10 s; by thread: $(Who-Since $p $b0); $(Memory $p)"
+Check "idle CPU under 0.5% of a core" ($t -lt 50)
 & $Exe --quit | Out-Null; Start-Sleep 3
 Check "nothing is left behind" ($p.HasExited -and [U]::Strip($n1) -eq [IntPtr]::Zero); Shot "13-after"
 Get-Process chrome, firefox, notepad -ErrorAction SilentlyContinue | Stop-Process -Force

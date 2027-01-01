@@ -87,16 +87,16 @@ Set-Theme 0; Start-Sleep 3; Shot "16-dark"; Set-Theme 1; Start-Sleep 2
 # ---- A large folder that never stops changing, as when an archive is being unpacked into it. The
 # slash the other way round is how some programs would ask for it
 $big = "$docs/Big"; New-Item -ItemType Directory -Force $big | Out-Null; foreach ($i in 1..3000) { [IO.File]::WriteAllText("$big/file $i.txt", "") }
-$f = Open-Here $big; Check "a path with other slashes works" ([U]::Text($f) -eq "Big"); Start-Sleep 1; $q = Its-Process; $t0 = $q.TotalProcessorTime; $seen = $false
+$f = Open-Here $big; Check "a path with other slashes works" ([U]::Text($f) -eq "Big"); Start-Sleep 1; $q = Its-Process; $c0 = Spent $q; $seen = $false
 foreach ($i in 1..100) { [IO.File]::WriteAllText("$big/a new one $i.txt", "$i"); if ($i -eq 75) { $seen = "$(Last-Log 'finder at Big')" -match "a new one"; Shot "18-busy" }; Start-Sleep -Milliseconds 75 }
-$q.Refresh(); $t = ($q.TotalProcessorTime - $t0).TotalMilliseconds; [IO.File]::WriteAllText("$big/a last one.txt", ""); "3000 files and counting: $t ms CPU in 8 s"
+$t = Since $q $c0; [IO.File]::WriteAllText("$big/a last one.txt", ""); "3000 files and counting: $t ms CPU in 8 s"
 Check "a busy folder shows what is new meanwhile" $seen; Check "without taking up half a core" ($t -lt 4000)
 Check "and the last of it in the end" (Until { "$(Last-Log 'finder at Big')" -match "a last one" } 8)
 $f = Open-Here $docs; Remove-Item -Recurse -Force $big; Start-Sleep 4
 
 # ---- Apart from the rest
 Move-To 960 20; Start-Sleep 5; $q = Its-Process
-$t0 = $q.TotalProcessorTime; Start-Sleep 10; $q.Refresh(); $t = ($q.TotalProcessorTime - $t0).TotalMilliseconds
+$c0 = Spent $q; Start-Sleep 10; $t = Since $q $c0
 "idle with a window open: $t ms CPU in 10 s; $(Memory $q)"; Check "idle CPU under 0.5% of a core" ($t -lt 50)
 Stop-Process $q -Force; Start-Sleep 2; Check "if it crashes, the dock does not notice" (-not $p.HasExited -and [U]::Shown("Dock"))
 $f = Open-Here $docs; Check "and it opens again" ($f -ne [IntPtr]::Zero)
