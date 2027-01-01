@@ -3,8 +3,6 @@
 name: more machines
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
 permissions:
   contents: read
 jobs:

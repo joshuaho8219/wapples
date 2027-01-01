@@ -49,7 +49,7 @@ Everything Windows does still works: the Windows key, Snap Layouts, Task View, n
 - It steps aside completely when something is full screen.
 - Without a graphics card, as in most virtual machines, panels appear at once instead of animating.
 
-Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with software graphics, by the tests in this repository: 0 to 31 ms of processor time over 10 idle seconds, and 24 to 31 MB of private memory after starting, desktop icons included. Opening every panel once brings that to between 40 and 51 MB. An open Finder takes another 31 to 35 MB, and gives it back after it is closed. A real graphics driver adds memory of its own. The program is a single file under 3 MB.
+Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with software graphics, by the tests in this repository: 1 to 11 ms of processor time in 10 idle seconds, which is about 0.1% of one core at most, and 24 to 31 MB of private memory after starting, desktop icons included. Opening every panel once brings that to between 40 and 51 MB. An open Finder takes another 31 to 36 MB, and gives it back after it is closed. A window title that changes ten times a second, or a file that is being written on the desktop, costs about 1% of a core while it lasts. A real graphics driver adds memory of its own. The program is a single file under 3 MB.
 
 ## Limits
 
