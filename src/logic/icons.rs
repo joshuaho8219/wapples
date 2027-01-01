@@ -809,12 +809,50 @@ pub fn document(size: u32, badge: Option<&Pixels>) -> Pixels {
     a.fill(&fold, Paint::Linear((61.0, 27.0), (72.0, 16.0), vec![(0.0, hex(0xffffff)), (1.0, hex(0xd6dbe3))]));
     a.inner(&fold, 0.0, 0.0, 0.4, hex(0x9aa3b2).alpha(0.55));
     match badge {
-        Some(b) => a.image(b, 27.0, 36.0, 43.0),
+        Some(b) => a.picture(b, 27.0, 36.0, 43.0),
         None => {
             let m = a.stroke("M27 42H70 M27 53H70 M27 64H70 M27 75H53", 2.6);
             a.fill(&m, hex(0xc3c9d3));
         }
     }
+    a.pixels()
+}
+
+/// A sheet of paper closed with a zip.
+pub fn archive(size: u32) -> Pixels {
+    let plain = document(size, None);
+    let mut a = Art::new(size, 0);
+    a.picture(&plain, 0.0, 0.0, 100.0);
+    let blank = a.path("M21 32H76V88H21z");
+    a.fill(&blank, down(5.0, hex(0xffffff), 95.0, hex(0xeef0f4)));
+    for i in 0..9 {
+        let y = 10.0 + i as f32 * 5.4;
+        let m = a.round(if i % 2 == 0 { 41.5 } else { 48.5 }, y, 7.0, 3.6, 1.2);
+        a.fill(&m, hex(0x8f99a9));
+    }
+    let pull = a.round(41.0, 60.0, 15.0, 21.0, 4.5);
+    a.shadow(&pull, 1.2, 1.4, BLACK.alpha(0.3));
+    a.fill(&pull, down(60.0, hex(0xaab3c1), 81.0, hex(0x7d889a)));
+    let eye = a.round(45.0, 69.0, 7.0, 8.0, 2.5);
+    a.fill(&eye, hex(0xf0f2f6));
+    a.pixels()
+}
+
+/// A picture with a thin white border, keeping its own shape.
+pub fn photo(size: u32, p: &Pixels) -> Pixels {
+    let mut a = Art::new(size, 0);
+    let k = 86.0 / p.w.max(p.h).max(1) as f32;
+    let (w, h) = (p.w as f32 * k, p.h as f32 * k);
+    // Set low rather than in the middle, so a row of pictures stands on one line.
+    let (x, y) = (50.0 - w * 0.5, (93.0 - h).min(50.0 - h * 0.5 + 12.0).max(4.0));
+    let r = 3.0f32.min(w.min(h) * 0.2);
+    let frame = a.round(x - 1.8, y - 1.8, w + 3.6, h + 3.6, r + 1.6);
+    a.shadow(&frame, 1.4, 1.8, BLACK.alpha(0.34));
+    a.fill(&frame, WHITE);
+    let hole = a.round(x, y, w, h, r);
+    a.clip(Some(hole));
+    a.picture(p, x, y, w);
+    a.clip(None);
     a.pixels()
 }
 

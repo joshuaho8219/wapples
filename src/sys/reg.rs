@@ -9,6 +9,8 @@ use windows::Win32::System::Registry::*;
 pub enum Root {
     User,
     Machine,
+    /// File types and programs: what both of the others say about them, combined.
+    Classes,
 }
 
 impl Root {
@@ -16,7 +18,17 @@ impl Root {
         match self {
             Root::User => HKEY_CURRENT_USER,
             Root::Machine => HKEY_LOCAL_MACHINE,
+            Root::Classes => HKEY_CLASSES_ROOT,
         }
+    }
+}
+
+pub fn exists(root: Root, path: &str) -> bool {
+    unsafe {
+        let mut k = HKEY::default();
+        let r = RegOpenKeyExW(root.key(), &HSTRING::from(path), None, KEY_READ, &mut k);
+        let _ = RegCloseKey(k);
+        r == ERROR_SUCCESS
     }
 }
 

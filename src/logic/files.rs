@@ -80,7 +80,7 @@ pub fn natural(a: &str, b: &str) -> Ordering {
             (None, _) => return Ordering::Less,
             (_, None) => return Ordering::Greater,
             (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
-                let mut number = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                let number = |it: &mut std::iter::Peekable<std::str::Chars>| {
                     let mut s = String::new();
                     while let Some(c) = it.next_if(char::is_ascii_digit) {
                         s.push(c);

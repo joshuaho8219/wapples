@@ -373,7 +373,6 @@ impl Frame {
                 let under = p.filter(|p| top || ex_style(*p) & WS_EX_TOPMOST.0 == 0);
                 after = Some(under.unwrap_or(if top { HWND_TOPMOST } else { HWND_TOP }));
             }
-            let Ok(mut batch) = BeginDeferWindowPos(all.len() as i32) else { return };
             for (w, x, y, size) in all {
                 let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_SHOWWINDOW | SWP_NOREDRAW;
                 if size.is_none() {
@@ -383,17 +382,11 @@ impl Frame {
                     flags |= SWP_NOZORDER;
                 }
                 let (cx, cy) = size.unwrap_or((0, 0));
-                match DeferWindowPos(batch, w, after, x, y, cx, cy, flags) {
-                    Ok(b) => batch = b,
-                    Err(e) => {
-                        crate::log!("placing a title strip: {e}");
-                        return;
-                    }
+                if let Err(e) = SetWindowPos(w, after, x, y, cx, cy, flags) {
+                    crate::log!("placing a title strip: {e}");
+                    return;
                 }
                 after = after.map(|_| w);
-            }
-            if let Err(e) = EndDeferWindowPos(batch) {
-                crate::log!("placing title strips: {e}");
             }
         }
         self.shown = true;

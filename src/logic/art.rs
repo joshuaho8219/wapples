@@ -316,18 +316,20 @@ impl Art {
         }
     }
 
-    /// Place a square picture with its top-left corner at (x, y), `w` units wide.
-    pub fn image(&mut self, p: &Pixels, x: f32, y: f32, w: f32) {
+    /// Place a picture with its top-left corner at (x, y), `w` units wide.
+    pub fn picture(&mut self, p: &Pixels, x: f32, y: f32, w: f32) {
         let (x0, y0, n) = (x * self.k + self.ox, y * self.k + self.oy, w * self.k);
         let step = p.w as f32 / n.max(1.0);
-        for py in y0.max(0.0) as usize..((y0 + n).ceil() as usize).min(self.h) {
-            for px in x0.max(0.0) as usize..((x0 + n).ceil() as usize).min(self.w) {
+        let tall = p.h as f32 / step;
+        for py in y0.max(0.0) as usize..((y0 + tall).ceil().max(0.0) as usize).min(self.h) {
+            for px in x0.max(0.0) as usize..((x0 + n).ceil().max(0.0) as usize).min(self.w) {
                 let (sx, sy) = ((px as f32 + 0.5 - x0) * step, (py as f32 + 0.5 - y0) * step);
                 let e = step * 0.5;
                 let c = if e > 0.5 { p.sample(sx - e, sy - e, sx + e, sy + e) } else { p.bilinear(sx, sy) };
-                let d = &mut self.px[py * self.w + px];
-                for (v, s) in d.iter_mut().zip([c[2], c[1], c[0], c[3]]) {
-                    *v = s + *v * (1.0 - c[3]);
+                let i = py * self.w + px;
+                let cut = self.clip.as_ref().map_or(1.0, |m| m.a[i]);
+                for (v, s) in self.px[i].iter_mut().zip([c[2], c[1], c[0], c[3]]) {
+                    *v = s * cut + *v * (1.0 - c[3] * cut);
                 }
             }
         }

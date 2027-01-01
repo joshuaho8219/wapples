@@ -116,24 +116,29 @@ unsafe fn item_image(it: &IShellItem, size: i32, flags: SIIGBF) -> Option<Pixels
     Some(px)
 }
 
-/// A preview picture of a file, or its icon when it has none.
-pub fn thumbnail(path: &str, size: i32) -> Option<Pixels> {
+/// A picture of what is in a file, when its type has such a thing.
+pub fn thumbnail_only(path: &str, size: i32) -> Option<Pixels> {
     unsafe {
         let it: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
         let f: IShellItemImageFactory = it.cast().ok()?;
-        if let Ok(b) = f.GetImage(SIZE { cx: size, cy: size }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) {
-            let px = image::from_hbitmap(b);
-            let _ = DeleteObject(b.into());
-            if let Some(mut px) = px {
-                if !px.has_alpha() {
-                    px.data.chunks_exact_mut(4).for_each(|p| p[3] = 255);
-                }
-                image::premultiply(&mut px.data);
-                return Some(px);
-            }
+        let b = f.GetImage(SIZE { cx: size, cy: size }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+        let px = image::from_hbitmap(b);
+        let _ = DeleteObject(b.into());
+        let mut px = px?;
+        if !px.has_alpha() {
+            px.data.chunks_exact_mut(4).for_each(|p| p[3] = 255);
         }
-        item_image(&it, size.min(256), SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+        image::premultiply(&mut px.data);
+        Some(px)
     }
+}
+
+/// A preview picture of a file, or its icon when it has none.
+pub fn thumbnail(path: &str, size: i32) -> Option<Pixels> {
+    thumbnail_only(path, size).or_else(|| unsafe {
+        let it: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+        item_image(&it, size.min(256), SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+    })
 }
 
 unsafe fn file_icon(path: &str) -> Option<Pixels> {

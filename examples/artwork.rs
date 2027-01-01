@@ -40,5 +40,11 @@ fn main() {
             save(&format!("drive-{d:?}"), &drive(n, d));
         }
         save("computer", &computer(n));
+        save("archive", &archive(n));
+        let mut shot = Pixels::new(160, 100);
+        for (i, p) in shot.data.chunks_exact_mut(4).enumerate() {
+            p.copy_from_slice(&[200, (i % 160) as u8, (i / 160 * 2) as u8, 255]);
+        }
+        save("photo", &photo(n, &shot));
     }
 }
