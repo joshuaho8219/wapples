@@ -30,7 +30,7 @@ wapples --restore
 | **Menu bar** | The active app's real menus where it has them, useful general ones where it does not. Tray icons, network, volume, battery, clock. |
 | **Window frames** | Every app gets round red, yellow and green buttons on the left, a centered title, and rounder corners. Rest on the green one for tiling. Drag to an edge to snap, as always. |
 | **Finder** (`Win+E`) | Your files as icons, a list, columns or a gallery, with a sidebar, search, quick looks, drag and drop, and the full Windows menu one click away under **More Options**. |
-| **Desktop** | Icons from the top right down, without shortcut arrows, and with everything Explorer's can do. |
+| **Desktop** | Icons from the top right down, without shortcut arrows. Open, drag, rename, copy and delete as before; they stay where you put them. |
 | **Search** (`Alt+Space`) | Apps, open windows, files, Windows settings, actions, sums and unit conversions. |
 | **Overview** (`Ctrl+Alt+Up`) | Every open window at once, live. |
 | **Launchpad** (`Ctrl+Alt+A`) | All installed apps. |
@@ -43,8 +43,8 @@ Everything Windows does still works: the Windows key, Snap Layouts, Task View, n
 
 ## Staying light
 
-- Nothing is redrawn unless it changed. When nothing is moving, the program is asleep.
-- Glass is refracted from the wallpaper. The screen is captured only while a window is actually underneath the dock, and only that strip of it.
+- Nothing is redrawn unless it changed. When nothing is moving, the program is asleep, apart from a glance every few seconds at what lies behind the rounded corners of overlapping windows.
+- Glass is refracted from the wallpaper. The screen is captured only while a window is actually underneath the dock, and only that strip of it. Title bars and corners look at the few pixels next to them, to match their colors.
 - Live thumbnails are drawn by the Windows compositor, not by this program.
 - It steps aside completely when something is full screen.
 - Without a graphics card, as in most virtual machines, panels appear at once instead of animating.
@@ -54,9 +54,9 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 ## Limits
 
 - Only the frame around an app changes. What is inside it, such as buttons, scroll bars and dialogs, keeps its own look, because changing that would mean putting code into other programs.
-- An app with tabs or menus in its title bar, such as a browser, gets its frame as an extra strip on top. Maximized windows leave room for that strip, 28 pixels at normal scale.
+- An app with tabs or menus in its title bar, such as a browser, gets its frame as an extra strip on top. All maximized windows leave room for one, 28 pixels at normal scale.
 - Apps that draw their own window buttons without telling Windows keep those as well. Apps running as administrator keep their own frame, unless Wapples is running as administrator too.
-- **Show in folder** in other programs still opens File Explorer. They ask for it by name.
+- Folders opened by other programs, such as with **Show in folder** in a browser, still open in File Explorer.
 - Sync marks, such as OneDrive's, are not shown on icons in the Finder or on the desktop.
 - `Alt+Space` normally opens a window's system menu. Wapples uses it for Search; you can pick another shortcut in Settings.
 - The dock appears on the main display only. Every display gets a menu bar.

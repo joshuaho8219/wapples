@@ -269,8 +269,9 @@ struct Frame {
     feet: [Window; 2],
     /// Where the corner patches were last shown, and what was on them.
     soles: [Option<((i32, i32), Vec<u8>)>; 2],
-    /// What lies behind a corner can change by itself.
+    /// What lies behind a corner can change by itself, and did since the last look.
     restless: bool,
+    changed: bool,
     feet_on: bool,
     /// The window's visible frame, as of the last time it was followed.
     at: IRect,
@@ -305,6 +306,7 @@ impl Frame {
             feet: [Window::layered("Corner")?, Window::layered("Corner")?],
             soles: [None, None],
             restless: false,
+            changed: false,
             feet_on: false,
             at: frame_rect(h),
             color: None,
@@ -496,7 +498,7 @@ impl Frame {
 
     /// Round the lower corners further, continuing what is on screen just outside them.
     fn round_feet(&mut self, round: bool) -> bool {
-        self.restless = false;
+        (self.restless, self.changed) = (false, false);
         let r = self.at;
         let rad = (if round { CORNER } else { CORNER_SQUARE } * self.k).round() as i32;
         let screen = on_monitor(self.target).map(|m| m.rect).unwrap_or_default();
@@ -512,6 +514,7 @@ impl Frame {
             if self.soles[i].as_ref() != Some(&(at, p.data.clone())) {
                 show_pixels(self.feet[i].hwnd, &p, at);
                 self.soles[i] = Some((at, p.data));
+                self.changed = true;
             }
             // The desktop stays as it is, but another window may change at any time.
             let out = POINT { x: if i == 0 { r.l - 3 } else { r.r + 2 }, y: r.b + 2 };
@@ -633,6 +636,8 @@ struct Deck {
     /// Shows where a dragged window would go.
     ghost: Option<Window>,
     later: Vec<(f64, isize, Later)>,
+    /// How many looks at the corners in a row have found nothing new.
+    lull: i32,
     sprites: HashMap<(u32, u32), Rc<Pixels>>,
     quit: bool,
 }
@@ -685,6 +690,7 @@ impl Deck {
             drag: None,
             ghost: None,
             later: vec![],
+            lull: 0,
             sprites: HashMap::new(),
             quit: false,
         }
@@ -1042,12 +1048,13 @@ impl Deck {
             f.feet_on = f.round_feet(round);
             f.place(round);
         }
+        self.lull = 0;
         self.look_again();
     }
 
     /// Nothing says so when what another window shows changes, and with it what belongs on a corner in
-    /// front of it. So look again now and then: more often while the computer is in use, and not at all
-    /// while there is only the desktop behind them.
+    /// front of it. So look again now and then: more often while the computer is in use, less and less
+    /// while nothing changes, and not at all while there is only the desktop behind them.
     fn look_again(&mut self) {
         if self.frames.iter().any(|f| f.shown && f.feet_on && f.restless) {
             let mut i = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
@@ -1055,15 +1062,19 @@ impl Deck {
                 let _ = GetLastInputInfo(&mut i);
                 windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) < 3000
             };
-            self.after(if used { 0.7 } else { 4.0 }, 0, Later::Corners);
+            let pace = if used { 0.7 } else { 4.0 };
+            self.after(pace * 2f64.powi(self.lull.min(2)), 0, Later::Corners);
         }
     }
 
     fn freshen(&mut self) {
         let (round, held) = (self.want.round, self.drag.as_ref().map_or(self.moving, |d| d.target));
+        let mut news = false;
         for f in self.frames.iter_mut().filter(|f| f.shown && f.feet_on && f.restless && id(f.target) != held) {
             f.round_feet(round);
+            news |= f.changed;
         }
+        self.lull = if news { 0 } else { self.lull + 1 };
         self.look_again();
     }
 
@@ -1182,9 +1193,9 @@ impl Deck {
                     },
                 );
                 if self.drag.is_some() {
-                    if left_button_down() {
-                        self.drag_on();
-                    } else {
+                    // When this lags behind, the button may be up already, and the pointer further on.
+                    self.drag_on();
+                    if !left_button_down() {
                         self.drag_end();
                     }
                 } else if let Some(p) = self.press.as_ref().filter(|p| p.target == target && p.button.is_none()) {
@@ -1197,6 +1208,9 @@ impl Deck {
                 }
             }
             Ev::Leave => {
+                if cursor() != self.offered {
+                    self.offered = (i32::MIN, 0);
+                }
                 if self.hover.take().is_some_and(|v| v.0 == target) {
                     self.draw(i);
                 }

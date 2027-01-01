@@ -3,7 +3,7 @@
 
 use crate::geom::{rect, Rect};
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Class {
@@ -185,7 +185,12 @@ impl Picks {
 
     /// Keep the same files picked after the list around them has changed.
     pub fn carry(&self, old: &[Entry], new: &[Entry]) -> Picks {
-        let find = |i: usize| old.get(i).and_then(|e| new.iter().position(|n| n.path == e.path));
+        if *self == Picks::default() {
+            return Picks::default();
+        }
+        // By name, as there may be thousands on both sides.
+        let place: HashMap<&str, usize> = new.iter().enumerate().map(|(i, e)| (e.path.as_str(), i)).collect();
+        let find = |i: usize| old.get(i).and_then(|e| place.get(e.path.as_str()).copied());
         Picks { set: self.set.iter().filter_map(|i| find(*i)).collect(), at: self.at.and_then(find), anchor: self.anchor.and_then(find) }
     }
 }
@@ -325,6 +330,18 @@ mod tests {
         assert_eq!(names(&v), ["z", "c", "b.txt", "a.txt"]);
         sort(&mut v, SortBy::Date, false);
         assert_eq!(names(&v), ["c", "z", "b.txt", "a.txt"]);
+    }
+
+    #[test]
+    fn carrying_over_many_picks_is_quick() {
+        let old: Vec<Entry> = (0..20_000).map(|i| e(&format!("file {i}"), Class::Document, 0, 0)).collect();
+        let new: Vec<Entry> = old.iter().rev().skip(1).cloned().collect();
+        let mut p = Picks::default();
+        p.all(old.len());
+        let t = std::time::Instant::now();
+        let q = p.carry(&old, &new);
+        assert_eq!((q.set.len(), q.at), (19_999, None));
+        assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
     }
 
     #[test]

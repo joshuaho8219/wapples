@@ -192,17 +192,20 @@ impl FileWindow {
         &mut self.cols[self.at]
     }
 
+    fn picked_files(&self) -> impl Iterator<Item = &Entry> {
+        let c = self.col();
+        c.picks.set.iter().filter_map(|i| c.files.get(*i))
+    }
+
     /// Paths of everything picked.
     pub fn picked(&self) -> Vec<String> {
-        let c = self.col();
-        c.picks.set.iter().filter_map(|i| c.files.get(*i)).map(|e| e.path.clone()).collect()
+        self.picked_files().map(|e| e.path.clone()).collect()
     }
 
     /// Everything picked that can be moved, copied or thrown away: real files, and never a whole drive.
     fn loose(&self) -> Vec<String> {
-        let c = self.col();
         let fit = |e: &&Entry| folder::is_path(&e.path) && !matches!(e.class, Class::Drive) && parent(&e.path).is_some();
-        c.picks.set.iter().filter_map(|i| c.files.get(*i)).filter(fit).map(|e| e.path.clone()).collect()
+        self.picked_files().filter(fit).map(|e| e.path.clone()).collect()
     }
 
     /// The one file that is picked, if it is only one.
@@ -469,7 +472,7 @@ impl FileWindow {
 
     fn open_files(&mut self, cx: &mut Ctx, sh: &mut Shared) {
         let (elsewhere, paths) = (key_down(VK_CONTROL), self.picked());
-        let files: Vec<Entry> = self.col().files.iter().filter(|e| paths.contains(&e.path)).cloned().collect();
+        let files: Vec<Entry> = self.picked_files().cloned().collect();
         if self.place() == folder::BIN {
             sh.todo.push(Todo::Verb { win: self.win.id(), about: About::Items(paths), verb: "properties".into() });
             return;
@@ -560,7 +563,7 @@ impl FileWindow {
                 }
             }
             FileCmd::OpenNew => {
-                for p in self.col().files.iter().filter(|e| paths.contains(&e.path) && e.is_place()).map(|e| e.path.clone()).take(8) {
+                for p in self.picked_files().filter(|e| e.is_place()).map(|e| e.path.clone()).take(8) {
                     cx.cmd(Cmd::File(FileCmd::NewWindowAt(p)));
                 }
             }

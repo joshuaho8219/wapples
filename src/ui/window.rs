@@ -416,24 +416,20 @@ fn headroom(h: HWND) -> i32 {
     }
 }
 
-/// Have a maximised window take the room above it that others need for their strip. On the main display
-/// it does so by itself, going by WM_GETMINMAXINFO; on others, Windows may have ideas of its own.
+/// Move a maximised window up into the room that others need above them for their strip. Windows lets one
+/// be moved, but not be any larger than the work area, so what it gains at the top is spare at the bottom.
 pub unsafe fn reach_up(h: HWND) {
     let room = headroom(h);
     if room == 0 || !IsZoomed(h).as_bool() || IsIconic(h).as_bool() || REACHING.get() {
         return;
     }
     let Some(m) = monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) else { return };
-    let r = window_rect(h);
-    let (top, bottom) = (m.work.t - room - border(h), m.work.b + border(h));
-    if (r.t, r.b) != (top, bottom) {
+    let (r, top) = (window_rect(h), m.work.t - room - border(h));
+    if r.t != top {
         // Only once: whatever comes of it has to do.
         REACHING.set(true);
-        let done = SetWindowPos(h, None, r.l, top, r.w(), bottom - top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        let _ = SetWindowPos(h, None, r.l, top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         REACHING.set(false);
-        if crate::log::verbose() {
-            crate::log!("maximised at {r:?}, asked for {top} to {bottom}: {done:?}, {:?}", window_rect(h));
-        }
     }
 }
 
@@ -446,7 +442,9 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             let b = border(h);
             r.left += b;
             r.right -= b;
-            r.bottom -= b;
+            if headroom(h) == 0 || !IsZoomed(h).as_bool() {
+                r.bottom -= b;
+            }
             if IsZoomed(h).as_bool() {
                 // Maximised windows hang over the edges by the width of their borders.
                 r.top += b;
@@ -473,13 +471,6 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             let (w, k) = (SMALLEST.get(), GetDpiForWindow(h) as f32 / 96.0);
             let m = &mut *(lp.0 as *mut MINMAXINFO);
             m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32, y: (w.1 as f32 * k) as i32 };
-            // What is there already is the whole display, and Windows makes the work area of it afterwards.
-            // Anything smaller is taken as it is, measured from the corner of the display.
-            let (room, b) = (headroom(h), border(h));
-            if let Some(i) = monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)).filter(|_| room > 0) {
-                m.ptMaxPosition = POINT { x: i.work.l - i.rect.l - b, y: i.work.t - i.rect.t - room - b };
-                m.ptMaxSize = POINT { x: i.work.w() + 2 * b, y: i.work.h() + room + 2 * b };
-            }
             Some(LRESULT(0))
         }
         WM_WINDOWPOSCHANGED => {
