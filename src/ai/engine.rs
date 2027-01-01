@@ -36,6 +36,8 @@ pub struct Engine {
     key: String,
     begun: Instant,
     ready: bool,
+    /// It computes on the graphics card.
+    card: bool,
 }
 
 impl Engine {
@@ -44,7 +46,7 @@ impl Engine {
         // For tests where the engine itself does not run: one that runs elsewhere, by its port and the word it wants.
         if let Some((port, key)) = std::env::var("WAPPLES_ENGINE").ok().as_deref().and_then(|e| e.split_once(':')) {
             let port = port.parse().unwrap_or(0);
-            return Ok(Engine { child: None, _job: None, port, key: key.into(), begun: Instant::now(), ready: false });
+            return Ok(Engine { child: None, _job: None, port, key: key.into(), begun: Instant::now(), ready: false, card: false });
         }
         let (home, files) = (store::place(&ENGINE), store::place(model));
         // Whoever is asked for a free one gets one.
@@ -77,7 +79,8 @@ impl Engine {
                 c.args(["-np", "1"]);
             }
         }
-        if !matches!(role, Role::Talk | Role::See) || !good_graphics() {
+        let card = matches!(role, Role::Talk | Role::See) && good_graphics();
+        if !card {
             c.args(["--device", "none"]);
         }
         let log = store::folder().join(format!("{role:?}.log").to_lowercase());
@@ -89,7 +92,20 @@ impl Engine {
         let job = Job::new()?;
         let child = c.spawn()?;
         job.add(HANDLE(child.as_raw_handle() as _))?;
-        Ok(Engine { child: Some(child), _job: Some(job), port, key, begun: Instant::now(), ready: false })
+        Ok(Engine { child: Some(child), _job: Some(job), port, key, begun: Instant::now(), ready: false, card })
+    }
+
+    /// Whether it has failed on the graphics card: some drivers end whoever asks them to compute something, and
+    /// some never answer. The end of a process can take a moment.
+    pub fn fell(&mut self) -> bool {
+        let t = Instant::now();
+        while self.card && t.elapsed() < Duration::from_secs(3) {
+            if self.ready().is_err() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
     }
 
     /// Whether it can be asked by now. An error if it has ended, or never comes up.
@@ -213,15 +229,54 @@ pub fn warm() -> std::path::PathBuf {
     store::folder().join("warm")
 }
 
-/// Whether the graphics card does better than the processor.
-pub fn good_graphics() -> bool {
+/// Whether there is a graphics card that is good enough for the engine.
+pub fn has_graphics() -> bool {
     graphics() >= 1.8
+}
+
+/// Whether the engine uses it. It does, unless the user does not want that, or it has failed on it lately.
+pub fn good_graphics() -> bool {
+    let wanted = || match std::fs::read_to_string(without()) {
+        Ok(s) => s == FAILED && !failed_graphics(),
+        Err(_) => true,
+    };
+    has_graphics() && wanted()
+}
+
+/// Says to leave the graphics card alone.
+fn without() -> std::path::PathBuf {
+    store::folder().join("without-graphics.txt")
+}
+
+/// Whether the engine has failed on it lately. It may have been a game that took all of its memory, so this is
+/// forgotten after a day.
+pub fn failed_graphics() -> bool {
+    let day = Duration::from_secs(86_400);
+    let lately = || without().metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|t| t < day));
+    std::fs::read_to_string(without()).is_ok_and(|s| s == FAILED) && lately()
+}
+
+const FAILED: &str = "failed";
+
+/// Use the graphics card from now on, or leave it alone. It takes an engine that is started after that.
+pub fn use_graphics(on: bool, failed: bool) {
+    let r = match on {
+        true => std::fs::remove_file(without()),
+        false => std::fs::create_dir_all(store::folder()).and_then(|_| std::fs::write(without(), if failed { FAILED } else { "" })),
+    };
+    if let Err(e) = r.as_ref().err().filter(|e| e.kind() != std::io::ErrorKind::NotFound).map_or(Ok(()), Err) {
+        crate::log!("graphics card: {e}");
+    }
+}
+
+/// The model that suits this computer best.
+pub fn best() -> &'static Mind {
+    suited(memory(), if good_graphics() { graphics() } else { 0.0 })
 }
 
 /// The model in use: the chosen one, or the one that suits this computer best, as long as there is no other here
 /// that would do.
 pub fn mind(chosen: &str) -> &'static Mind {
-    let best = || suited(memory(), graphics());
     let there = |m: &&Mind| store::has(&m.part);
     crate::logic::parts::mind(chosen)
         .unwrap_or_else(|| Some(best()).filter(there).or_else(|| MINDS.iter().rev().find(there)).unwrap_or_else(best))

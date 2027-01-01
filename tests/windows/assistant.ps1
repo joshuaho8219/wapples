@@ -96,15 +96,22 @@ if ($ok) {
 }
 Stop-Process $np -Force -ErrorAction SilentlyContinue
 
+# ---- A graphics card on which the engine fails. There is none here, so it is ended by somebody else in the middle of an answer
+End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; $env:WAPPLES_GRAPHICS = "8"; $n = Lines; Ask-For "qwen"; $null = Until { (After $n "how to begin").Count -gt 0 -and (After $n "window Qwen:").Count -gt 0 } 120; Start-Sleep 1
+$null = Tap "Ask Qwen"; Write-Keys "who wrote Romeo and Juliet{ENTER}"; Start-Sleep -Milliseconds 800; Engines | Stop-Process -Force; $null = Until { (After $n " done: ").Count -gt 0 } 150; $a = "$(After $n ' done: ' | Select-Object -Last 1)"; $a; After $n "graphics card", "is ready after", "how to begin" | ForEach-Object { "$_" }
+Check "where the engine fails on the graphics card, it goes on without that" ($a -match "Shakespeare" -and (Test-Path "$ai/without-graphics.txt")); $env:WAPPLES_GRAPHICS = $null; Remove-Item "$ai/without-graphics.txt" -ErrorAction SilentlyContinue
+
 # ---- By voice
 Say "What is the capital of France?" "$tmp/france.wav" 1; Say "Hello there, this is a test of dictation.", "The second sentence follows right after the first one." "$tmp/hello.wav" 1; Say "Hey Qwen, set a timer for five minutes." "$tmp/hey.wav" 6
-End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; Check "closing it for good gives the memory back" ((Engines).Count -eq 0 -and -not (Open-Panel))
+End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; Check "closing it for good gives the memory back" ((Engines).Count -eq 0 -and -not (Open-Panel)); Chord 0x5B, 0x10, 0x86; Check "the Copilot key opens it" (Until { Open-Panel } 10); End-Qwen
 $env:WAPPLES_MIC = "$tmp/france.wav"; $n = Lines; Ask-For "qwen" "listen"; Start-Sleep 3; Cam "11-listening"; $null = Until { (After $n " done: ").Count -gt 0 } 120; Start-Sleep 4; $a = "$(After $n ' done: ' | Select-Object -Last 1)"; $a; After $n "of speech took", " heard: ", "says something", "speaking:", "listening:" | ForEach-Object { "$_" }; Cam "12-heard"
 Check "it understands a question that is spoken" ($a -match "Paris"); Check "and speaks the answer" ((After $n "says something").Count -gt 0)
 End-Qwen
+# By the shortcut that Windows has for that. Whoever takes the shortcut starts the one who listens, and hands on what the microphone is here
+$env:WAPPLES_MIC = "$tmp/hello.wav"; Start-With ""
 "" | Set-Content "$tmp/dictated.txt"; $np = Start-Process notepad "$tmp/dictated.txt" -PassThru; $win = Window-Of $np; if (-not $win -or $win -eq [IntPtr]::Zero) { $win = Titled "dictated" }; Start-Sleep 2; [U]::SetForegroundWindow($win) | Out-Null; Start-Sleep 1
-$env:WAPPLES_MIC = "$tmp/hello.wav"; $n = Lines; Ask-For "qwen" "dictate"; Start-Sleep 4; Cam "13-dictating"; $null = Until { (After $n "of speech took").Count -gt 1 } 60; Start-Sleep 2; Ask-For "qwen" "dictate"; Start-Sleep 1
-[U]::SetForegroundWindow($win) | Out-Null; Write-Keys "^s"; Start-Sleep 1; $now = Get-Content "$tmp/dictated.txt" -Raw; "dictated: $now"; Cam "14-dictated"; Check "it types what is dictated into another program" ($now -match "(?i)hello" -and $now -match "(?i)dictation"); Check "also what is said while it is still writing" ($now -match "(?i)second sentence follows"); Stop-Process $np -Force -ErrorAction SilentlyContinue
+$n = Lines; Chord 0x5B, 0x48; Start-Sleep 4; Cam "13-dictating"; $null = Until { (After $n "of speech took").Count -gt 1 } 60; Start-Sleep 2; Chord 0x5B, 0x48; Start-Sleep 1
+[U]::SetForegroundWindow($win) | Out-Null; Write-Keys "^s"; Start-Sleep 1; $now = Get-Content "$tmp/dictated.txt" -Raw; "dictated: $now"; Cam "14-dictated"; Check "Win+H types what is dictated into another program" ($now -match "(?i)hello" -and $now -match "(?i)dictation"); Check "also what is said while it is still writing" ($now -match "(?i)second sentence follows"); Stop-Process $np -Force -ErrorAction SilentlyContinue
 $env:WAPPLES_MIC = "$tmp/hey.wav"; $n = Lines; Start-With ',"wake":true,"voice":"natural"'; $ear = Until { @(Get-CimInstance Win32_Process -Filter "Name='wapples.exe'" | Where-Object { $_.CommandLine -match "--ear" }).Count -eq 1 } 15
 Check "a small process waits for its name" $ear; $null = Until { (After $n "called by name").Count -gt 0 } 40; Start-Sleep 1; Cam "15-called"; $ok = Until { @((Kept "clock").timers | ForEach-Object { $_.length }) -contains 300000 } 60; After $n "listening for", "called by name", "of speech took", " heard: ", " done: " | ForEach-Object { "$_" }
 Check "it is called by its name" ((After $n "called by name").Count -gt 0); Check "and does what was said after that" $ok

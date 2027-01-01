@@ -48,6 +48,19 @@ pub fn qwen(m: &Model) -> Vec<G> {
             ],
         ));
     }
+    if there && engine::has_graphics() {
+        let about = if engine::failed_graphics() {
+            "Qwen has just failed on it. It tries again tomorrow, or when this is switched on."
+        } else {
+            "Usually much faster than the processor."
+        };
+        let switch = toggle(engine::good_graphics(), |m, on| {
+            crate::sys::core::end_app("qwen");
+            engine::use_graphics(on, false);
+            m.stale = Some(crate::sys::win::now());
+        });
+        out.push(group("", vec![row("Use the graphics card", about, switch)]));
+    }
     let keys = ["Ask Qwen", "Dictation"].iter().filter_map(|n| SHORTCUTS.iter().position(|s| s.0 == *n));
     let mut open: Vec<R> = vec![row("Show in the menu bar", "", set(m, |s| &mut s.assistant.icon))];
     open.extend(keys.map(|i| shortcut(m, i)));

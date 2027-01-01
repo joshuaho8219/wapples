@@ -88,6 +88,7 @@ impl Brain {
             said: String::new(),
             foreign: false,
             count: 0,
+            did: false,
             used: Instant::now(),
         };
         let _ = std::thread::Builder::new().name("wapples-brain".into()).spawn(move || it.live());
@@ -165,6 +166,8 @@ struct Thinker {
     foreign: bool,
     /// How many questions there have been.
     count: u32,
+    /// Something has been done since the last one.
+    did: bool,
     used: Instant,
 }
 
@@ -229,6 +232,9 @@ impl Thinker {
             match r.engine.ready() {
                 Ok(true) => self.up(),
                 Ok(false) => {}
+                Err(_) if self.fell() => {
+                    let _ = self.start();
+                }
                 Err(e) => {
                     crate::log!("assistant: {e}");
                     self.run = None;
@@ -258,31 +264,28 @@ impl Thinker {
         }
     }
 
+    /// Whether the engine has failed on the graphics card. It is used without that for a while, which takes longer,
+    /// but works everywhere.
+    fn fell(&mut self) -> bool {
+        let fell = self.run.as_mut().is_some_and(|r| r.engine.fell());
+        if fell {
+            crate::log!("the engine has failed on the graphics card, and goes on without it");
+            engine::use_graphics(false, true);
+            self.run = None;
+        }
+        fell
+    }
+
     fn order(&mut self, o: Order) {
-        let r = match o {
-            Order::Warm => match self.start() {
-                Ok(()) => return,
-                Err(e) => Err(e),
-            },
-            Order::Ask { said, front, own, think } => {
-                (self.hands.front, self.hands.own) = (front, own);
-                self.ask(&said, think)
-            }
-            Order::Work { way, text } => self.work(way, &text),
-            Order::Look { path, said } => self.given(&path, &said),
-            Order::Allow(_) => return,
-            Order::New => {
-                self.talk.said.clear();
-                self.foreign = false;
-                return;
-            }
-            Order::Use(id) => {
-                if id != self.chosen {
-                    (self.chosen, self.run, self.sight) = (id, None, None);
-                }
-                return;
-            }
-        };
+        let before = self.talk.said.clone();
+        self.did = false;
+        let mut r = self.obey(&o);
+        // Nothing may be done twice, such as setting a timer.
+        if r.as_ref().is_some_and(Result::is_err) && !self.stopped() && self.fell() && !self.did {
+            self.talk.said = before;
+            r = self.obey(&o);
+        }
+        let Some(r) = r else { return };
         match r {
             _ if self.stopped() => self.out.tell(News::Done),
             Ok(()) => self.out.tell(News::Done),
@@ -299,6 +302,30 @@ impl Thinker {
             // It was done without a model, so there is nothing to keep this process for.
             self.out.tell(News::Asleep);
         }
+    }
+
+    /// Nothing comes of orders that only change something here.
+    fn obey(&mut self, o: &Order) -> Option<Done<()>> {
+        match o {
+            Order::Warm => return self.start().err().map(Err),
+            Order::Ask { said, front, own, think } => {
+                (self.hands.front, self.hands.own) = (*front, *own);
+                return Some(self.ask(said, *think));
+            }
+            Order::Work { way, text } => return Some(self.work(*way, text)),
+            Order::Look { path, said } => return Some(self.given(path, said)),
+            Order::Allow(_) => {}
+            Order::New => {
+                self.talk.said.clear();
+                self.foreign = false;
+            }
+            Order::Use(id) => {
+                if *id != self.chosen {
+                    (self.chosen, self.run, self.sight) = (id.clone(), None, None);
+                }
+            }
+        }
+        None
     }
 
     fn stopped(&self) -> bool {
@@ -557,6 +584,7 @@ impl Thinker {
         let worked = worked.or((!c.files.is_empty()).then(String::new));
         let plain = worked.as_ref().is_some_and(String::is_empty);
         if let Some((sym, t)) = c.shown {
+            self.did |= d.complete();
             self.out.tell(News::Did(sym, t, c.files));
         }
         if c.leads {

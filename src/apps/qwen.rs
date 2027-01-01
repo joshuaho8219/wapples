@@ -8,7 +8,7 @@ use crate::ai::{engine, reading, store};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::icons::Icon;
-use crate::logic::parts::{self, amount, Mind, Part, EARS, ENGINE, MINDS, VOICE, WAKE};
+use crate::logic::parts::{amount, Mind, Part, EARS, ENGINE, MINDS, VOICE, WAKE};
 use crate::logic::prose::{self, Block};
 use crate::logic::symbols::Sym;
 use crate::logic::text::unhex;
@@ -878,7 +878,7 @@ impl Qwen {
             ui.again();
         }
         y += 32.0;
-        let best = parts::suited(engine::memory(), engine::graphics());
+        let best = engine::best();
         let note = if best.part.id == mind.part.id { format!("{}. Suits this PC.", mind.about) } else { format!("{}.", mind.about) };
         let st = Style::new(11.5).wrapped();
         let h = ui.c.measure(&note, st, w - 64.0).1;
@@ -1040,7 +1040,7 @@ impl Qwen {
 fn save_mind(id: &str) {
     let mut s = Settings::load(&settings_path());
     // Nothing is for whichever suits the computer, now and later.
-    let id = if parts::suited(engine::memory(), engine::graphics()).part.id == id { "" } else { id };
+    let id = if engine::best().part.id == id { "" } else { id };
     if s.assistant.mind != id {
         s.assistant.mind = id.into();
         let _ = s.save(&settings_path());
