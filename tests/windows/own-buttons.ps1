@@ -23,6 +23,9 @@ public class OwnButtons : Form {
   }
   protected override void WndProc(ref Message m) {
     if (m.Msg == 0x83) { m.Result = IntPtr.Zero; return; }
+    // Without these two, Windows draws an old-fashioned frame over it whenever it gets or loses the focus
+    if (m.Msg == 0x85) { m.Result = IntPtr.Zero; return; }
+    if (m.Msg == 0x86) { m.Result = (IntPtr)1; return; }
     if (m.Msg == 0x84) { int l = (int)m.LParam.ToInt64(); m.Result = (IntPtr)Part(PointToClient(new Point((short)(l & 0xffff), (short)(l >> 16)))); return; }
     if (m.Msg == 0x8001) { full = true; Invalidate(); return; }
     base.WndProc(ref m);

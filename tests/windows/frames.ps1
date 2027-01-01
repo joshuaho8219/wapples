@@ -57,7 +57,7 @@ if ($wins.Contains("Edge")) {
   Check "windows that were hidden at first show none of their own buttons either" (@($n).Count -gt 0 -and @($n | Where-Object { [int]($_ -split ": | in ")[1] -gt 2 }).Count -eq 0)
 }
 foreach ($n in $wins.Keys) {
-  $null = Until { [U]::Strip($wins[$n]) -ne [IntPtr]::Zero } 20; $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"
+  [U]::SetForegroundWindow($wins[$n]) | Out-Null; $null = Until { [U]::Strip($wins[$n]) -ne [IntPtr]::Zero } 20; $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"
   Check "a strip for $n" ($s -ne [IntPtr]::Zero)
 }
 # ---- Windows that keep tabs or tools in their title row have the round buttons in there as well: at the right,
