@@ -12,7 +12,8 @@ foreach ($i in 1, 2) {
   $g.FillEllipse([System.Drawing.Brushes]::Gold, 160 * $i, 60, 180, 180); $g.FillRectangle([System.Drawing.Brushes]::SeaGreen, 0, 420, 900, 180); $g.Dispose(); $pic.Save("$docs/View $i.png"); $pic.Dispose()
 }
 function Window { [U]::Find("WapplesFinder") }
-function Open-Here($path) { & $Exe --files $path | Out-Null; Start-Sleep 2.5; Window }
+# The first one started is the Finder, and stays. Later ones only pass the word on
+function Open-Here($path) { Start-Process $Exe -ArgumentList "--files", "`"$path`"" | Out-Null; Until { [U]::Text((Window)) -eq (Split-Path $path -Leaf) } 12 | Out-Null; Start-Sleep 1; Window }
 function Spot($n) { Place "finder at" $n }
 
 $p = Start-Process $Exe -PassThru; Start-Sleep 9; Key 0x1B; Start-Sleep 1
@@ -37,9 +38,9 @@ Chord 0x11, 0x32; Start-Sleep 1; Shot "03-list"; Chord 0x11, 0x33; Start-Sleep 1
 $x = Spot "View 1$(if ($txt) { '.png' })"; Click $x[0] $x[1]; Start-Sleep 1.5; Shot "05-column-details"; Chord 0x11, 0x34; Start-Sleep 1.5; Shot "06-gallery"; Chord 0x11, 0x31; Start-Sleep 1
 
 # ---- Changing things
-$x = Spot "apple$txt"; Click $x[0] $x[1]; Start-Sleep -Milliseconds 300; Key 0x71; Start-Sleep -Milliseconds 500; Shot "07-rename"; Type "apricot{ENTER}"
+$x = Spot "apple$txt"; Click $x[0] $x[1]; Start-Sleep -Milliseconds 300; Key 0x71; Start-Sleep -Milliseconds 500; Shot "07-rename"; Write-Keys "apricot{ENTER}"
 Check "F2 renames" (Until { (Test-Path "$docs/apricot.txt") -and -not (Test-Path "$docs/apple.txt") }); Start-Sleep 1
-Chord 0x11, 0x10, 0x4E; Check "a new folder" (Until { Test-Path "$docs/untitled folder" }); Start-Sleep 1; Type "Fresh{ENTER}"; Check "named as it is made" (Until { Test-Path "$docs/Fresh" }); Start-Sleep 1
+Chord 0x11, 0x10, 0x4E; Check "a new folder" (Until { Test-Path "$docs/untitled folder" }); Start-Sleep 1; Write-Keys "Fresh{ENTER}"; Check "named as it is made" (Until { Test-Path "$docs/Fresh" }); Start-Sleep 1
 $x = Spot "banana$txt"; $y = Spot "Inside"; Drag $x[0] $x[1] $y[0] $y[1] 30
 Check "a file dragged onto a folder goes into it" (Until { (Test-Path "$docs/Inside/banana.txt") -and -not (Test-Path "$docs/banana.txt") }); Start-Sleep 1
 $x = Spot "cherry$txt"; Drag $x[0] $x[1] ($x[0] + 30) ($x[1] + 46) 12; Start-Sleep 1; Shot "08-dropped-here"
@@ -49,7 +50,7 @@ Check "a folder opens in place" ([U]::Text($f) -eq "Inside"); Chord 0x11, 0x56
 Check "copy and paste" (Until { (Test-Path "$docs/Inside/cherry.txt") -and (Test-Path "$docs/cherry.txt") } 10); Shot "09-pasted"
 Chord 0x12, 0x25; Start-Sleep 1.5; Check "Alt+Left goes back" ([U]::Text($f) -eq "Tests")
 $x = Spot "cherry$txt"; Click $x[0] $x[1]; Start-Sleep -Milliseconds 300; Key 0x2E; Check "Delete moves to the Trash" (Until { -not (Test-Path "$docs/cherry.txt") }); Start-Sleep 1
-Chord 0x11, 0x5A; $back = Until { Test-Path "$docs/cherry.txt" } 6; "Ctrl+Z brought it back: $back"
+Chord 0x11, 0x5A; Check "Ctrl+Z brings it back" (Until { Test-Path "$docs/cherry.txt" } 12); Start-Sleep 1
 $x = Spot "apricot$txt"; Click $x[0] $x[1]; Start-Sleep -Milliseconds 300; Chord 0x11, 0x44; Check "duplicate" (Until { Test-Path "$docs/apricot copy.txt" }); Start-Sleep 1
 
 # ---- Menus
@@ -59,7 +60,7 @@ Check "and the full one behind More Options" $ok; Key 0x1B; Start-Sleep -Millise
 [U]::SetForegroundWindow($f) | Out-Null; Start-Sleep 1; Click (Cell "Go") 14; Start-Sleep 1; Shot "12-bar-menu"; Check "its menus open in the bar" ([U]::Shown("Menu")); Key 0x1B; Start-Sleep -Milliseconds 400
 
 # ---- Searching
-[U]::SetForegroundWindow($f) | Out-Null; Chord 0x11, 0x46; Start-Sleep -Milliseconds 400; Type "banana"; Start-Sleep 2; Shot "13-search"
+[U]::SetForegroundWindow($f) | Out-Null; Chord 0x11, 0x46; Start-Sleep -Milliseconds 400; Write-Keys "banana"; Start-Sleep 2; Shot "13-search"
 Check "search looks in folders below" ("$(Last-Log 'finder at')" -match "banana"); Key 0x1B; Start-Sleep 1
 
 # ---- As a window

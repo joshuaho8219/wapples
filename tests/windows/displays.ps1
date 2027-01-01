@@ -41,7 +41,11 @@ function Shot-All($n) {
 }
 function Plug-In { $script:plugged = Start-Process $Plug -PassThru -WindowStyle Minimized; Start-Sleep 6; DisplaySwitch.exe /extend; Start-Sleep 6 }
 
+function Sheets { $c = 0; $h = [IntPtr]::Zero; while (($h = [U]::FindWindowEx([IntPtr]::Zero, $h, "WapplesDesktop", [NullString]::Value)) -ne [IntPtr]::Zero) { if ([U]::IsWindowVisible($h)) { $c++ } }; $c }
+function On($b, $at) { $b.Contains($at[0], $at[1]) }
+
 "one display:"; Describe
+$file = "$([Environment]::GetFolderPath('Desktop'))\traveller.log"; "on the move" | Set-Content $file
 Plug-In; "plugged in:"; Describe
 $all = @(Screens); $n = $all.Count
 Check "the virtual displays are there" ($n -gt 1)
@@ -54,6 +58,10 @@ $p = Start-Process $Exe -PassThru; Start-Sleep 8; Key 0x1B; Start-Sleep 1
 "running:"; Describe; Shot-All "50-displays"
 Check "displays: a menu bar on each" ([U]::Surfaces("Menu Bar") -eq $n)
 Check "displays: one dock" ([U]::Surfaces("Dock") -eq 1)
+Check "displays: a desktop on each" ((Sheets) -eq $n)
+$t = Place "desktop icons:" "traveller.log"; $icons = [U]::Surfaces("Icon"); "an icon at $($t -join ','), $icons in all"
+Drag $t[0] $t[1] ($s0.Right - 200) ($s0.Y + 400) 30; Start-Sleep 1.5; $t = Place "desktop icons:" "traveller.log"; "dragged to $($t -join ',')"; Shot-All "50-icon-moved"
+Check "displays: an icon can go to another" ((On $s0 $t) -and (Test-Path $file))
 $now = Screens | Where-Object DeviceName -eq $side.DeviceName
 "side display work area: $($now.WorkingArea)"
 Check "displays: the bar on the scaled one is scaled" ($now.WorkingArea.Y - $now.Bounds.Y -eq [int](30 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96) + [int](28 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96))
@@ -78,8 +86,12 @@ Stop-Process -Id $plugged.Id -Force; Start-Sleep 7; $p.Refresh(); "unplugged:"; 
 Check "displays: unplugging is survived" (-not $p.HasExited)
 Check "displays: one bar left" ([U]::Surfaces("Menu Bar") -eq 1)
 Check "displays: edges are right" ([U]::Work() -eq "0,58,$W,$($H - 81)")
+$t = Place "desktop icons:" "traveller.log"; "the icon is at $($t -join ',')"
+Check "displays: its icons move to the main one" ((On ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds) $t) -and [U]::Surfaces("Icon") -eq $icons -and (Sheets) -eq 1)
 Plug-In; "plugged in again:"; Describe; Shot-All "56-again"; $p.Refresh()
 Check "displays: bars return" ((-not $p.HasExited) -and [U]::Surfaces("Menu Bar") -eq @(Screens).Count)
+$t = Place "desktop icons:" "traveller.log"; "the icon is at $($t -join ',')"; Remove-Item $file
+Check "displays: and back when it returns" (@(Screens | Where-Object { -not $_.Primary -and (On $_.Bounds $t) }).Count -eq 1)
 & $Exe --quit | Out-Null; Start-Sleep 4; $p.Refresh(); "after quitting:"; Describe
 Check "displays: every taskbar and edge is back" ($p.HasExited -and [U]::Taskbar() -and @(Screens | Where-Object { $_.WorkingArea.Y -ne $_.Bounds.Y }).Count -eq 0)
 Shot-All "57-after-quit"; "memory: $(Memory $np)"

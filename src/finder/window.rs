@@ -198,6 +198,13 @@ impl FileWindow {
         c.picks.set.iter().filter_map(|i| c.files.get(*i)).map(|e| e.path.clone()).collect()
     }
 
+    /// Everything picked that can be moved, copied or thrown away: real files, and never a whole drive.
+    fn loose(&self) -> Vec<String> {
+        let c = self.col();
+        let fit = |e: &&Entry| folder::is_path(&e.path) && !matches!(e.class, Class::Drive) && parent(&e.path).is_some();
+        c.picks.set.iter().filter_map(|i| c.files.get(*i)).filter(fit).map(|e| e.path.clone()).collect()
+    }
+
     /// The one file that is picked, if it is only one.
     pub fn single(&self) -> Option<&Entry> {
         let c = self.col();
@@ -537,6 +544,7 @@ impl FileWindow {
     pub fn command(&mut self, cx: &mut Ctx, sh: &mut Shared, c: FileCmd) {
         let (win, paths, place) = (self.win.id(), self.picked(), self.place().to_string());
         let some = !paths.is_empty();
+        let loose = self.loose();
         let on_disk = folder::is_path(&place);
         let about = if some { About::Items(paths.clone()) } else { About::Folder(place.clone()) };
         let mut verb = |v: &str, a: About| sh.todo.push(Todo::Verb { win, about: a, verb: v.into() });
@@ -572,9 +580,9 @@ impl FileWindow {
             FileCmd::Copy if some => verb("copy", about),
             FileCmd::Cut if some => verb("cut", about),
             FileCmd::Paste => verb("paste", About::Folder(place)),
-            FileCmd::Undo if on_disk => verb("undo", About::Folder(place)),
-            FileCmd::Duplicate if some && on_disk => {
-                let names: Vec<(String, String)> = paths
+            FileCmd::Undo => sh.todo.push(Todo::Undo { win }),
+            FileCmd::Duplicate if !loose.is_empty() && on_disk => {
+                let names: Vec<(String, String)> = loose
                     .iter()
                     .map(|p| {
                         let (n, e) = (file_name(p), extension(p));
@@ -586,13 +594,13 @@ impl FileWindow {
                 self.change(sh, Change::Duplicate(names), show, false);
             }
             FileCmd::Trash if some && place == folder::BIN => verb("delete", about),
-            FileCmd::Trash if some => {
+            FileCmd::Trash if !loose.is_empty() => {
                 // What follows takes the place of what goes.
                 let next = self.col().picks.set.first().copied().and_then(|i| {
                     let c = self.col();
                     (i..c.files.len()).chain((0..i).rev()).find(|j| !c.picks.has(*j)).map(|j| c.files[j].path.clone())
                 });
-                self.change(sh, Change::Trash(paths), next, false);
+                self.change(sh, Change::Trash(loose), next, false);
             }
             FileCmd::PutBack if some => verb("undelete", about),
             FileCmd::EmptyTrash => shell::empty_trash(),
@@ -602,13 +610,13 @@ impl FileWindow {
                 }
             }
             FileCmd::Info => verb("properties", about),
-            FileCmd::Compress if some && on_disk => {
-                let first = file_name(&paths[0]);
-                let stem = if paths.len() == 1 { &first[..first.len() - extension(first).len()] } else { "Archive" };
+            FileCmd::Compress if !loose.is_empty() && on_disk => {
+                let first = file_name(&loose[0]);
+                let stem = if loose.len() == 1 { &first[..first.len() - extension(first).len()] } else { "Archive" };
                 let name = free_name(&format!("{stem}.zip"), |n| std::path::Path::new(&place).join(n).exists());
                 let show = format!("{}\\{name}", place.trim_end_matches('\\'));
                 let tell = sh.work.teller();
-                shell::compress(&place, &paths, &name, move |ok| {
+                shell::compress(&place, &loose, &name, move |ok| {
                     tell(Tell::Changed { win, ok, show: Some(show), then_rename: false });
                 });
             }
@@ -694,7 +702,8 @@ impl FileWindow {
             return v;
         }
         let with = one.map(|e| sh.openers.entry(e.extension()).or_insert_with(|| openers_of(e)).as_slice());
-        file_items(one, n, on_disk, on_disk || self.finding(), with.unwrap_or(&[]))
+        let loose = self.loose().len() == n;
+        file_items(one, n, on_disk && loose, loose, with.unwrap_or(&[]))
     }
 
     fn pop_up(&self, cx: &mut Ctx, items: Vec<Item>, anchor: IRect, place: At) {

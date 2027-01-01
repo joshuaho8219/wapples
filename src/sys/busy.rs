@@ -1,8 +1,8 @@
 //! Keeps a process going until its work on files is done. The shell copies and moves files on
 //! threads of its own, and ending the process would cut them off half way.
 
-use std::cell::RefCell;
 use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
+use std::sync::OnceLock;
 use windows::core::IUnknown;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -13,21 +13,29 @@ static OURS: AtomicI32 = AtomicI32::new(0);
 static SHELL: AtomicI32 = AtomicI32::new(0);
 static BASE: AtomicI32 = AtomicI32::new(0);
 
-thread_local!(static KEEP: RefCell<Option<IUnknown>> = const { RefCell::new(None) });
+/// What the shell is given to hold. Counting references is all it does, which is safe from any thread.
+struct Handle(IUnknown);
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
+static HANDLE: OnceLock<Option<Handle>> = OnceLock::new();
 
-/// Give the shell something to hold. Call this once, on the thread that has the windows.
+/// Give the shell something to hold. Call this on each thread that has windows files can be dropped on.
 pub fn begin() {
-    unsafe {
+    let make = || unsafe {
         let mut r = None;
-        if SHCreateThreadRef(SHELL.as_ptr(), &mut r).is_err() {
-            return;
-        }
-        if let Some(u) = &r {
-            let _ = SHSetThreadRef(u);
-            SHSetInstanceExplorer(u);
-        }
+        SHCreateThreadRef(SHELL.as_ptr(), &mut r).ok()?;
+        let r = r?;
+        SHSetInstanceExplorer(&r);
         BASE.store(SHELL.load(SeqCst), SeqCst);
-        KEEP.with(|k| *k.borrow_mut() = r);
+        Some(Handle(r))
+    };
+    if let Some(h) = HANDLE.get_or_init(make) {
+        let was = SHELL.load(SeqCst);
+        unsafe {
+            let _ = SHSetThreadRef(&h.0);
+        }
+        // Whether the thread's own hold counts as one is up to Windows.
+        BASE.fetch_add(SHELL.load(SeqCst) - was, SeqCst);
     }
 }
 
@@ -55,13 +63,18 @@ impl Drop for Work {
 /// Wait for everything to be finished. The shell may need this thread to answer in the meantime.
 pub fn finish() {
     while busy() {
-        unsafe {
-            MsgWaitForMultipleObjectsEx(None, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            let mut m = MSG::default();
-            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-                let _ = TranslateMessage(&m);
-                DispatchMessageW(&m);
-            }
+        unsafe { MsgWaitForMultipleObjectsEx(None, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        attend();
+    }
+}
+
+/// Deal with whatever messages have come in for this thread.
+pub fn attend() {
+    unsafe {
+        let mut m = MSG::default();
+        while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&m);
+            DispatchMessageW(&m);
         }
     }
 }

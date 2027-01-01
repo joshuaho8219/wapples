@@ -23,8 +23,17 @@ pub enum Onto {
 /// Says so for a point on screen in a given window.
 type Resolver = fn(isize, i32, i32) -> Option<Onto>;
 
+/// Moves or copies files to a folder in the window's own way. True as the last argument means copy.
+type Taker = fn(&[String], &str, bool);
+
 thread_local! {
     static RESOLVE: Cell<Option<Resolver>> = const { Cell::new(None) };
+    static TAKE: Cell<Option<Taker>> = const { Cell::new(None) };
+}
+
+/// Leave plain moves and copies to this. Without it, they are done by the shell in this process.
+pub fn set_taker(f: Taker) {
+    TAKE.set(Some(f));
 }
 
 pub fn set_resolver(f: Resolver) {
@@ -44,6 +53,8 @@ struct Target {
     data: RefCell<Option<IDataObject>>,
     /// The folder that what is being dragged comes from.
     from: RefCell<String>,
+    /// Dragged with the right button, which means asking what to do.
+    right: Cell<bool>,
     over: RefCell<Option<Over>>,
     image: Option<IDropTargetHelper>,
 }
@@ -83,6 +94,30 @@ impl Target {
         }
     }
 
+    /// Whether this is a plain move or copy of files into a folder, which the window sees to itself.
+    unsafe fn taken(&self, over: &Over, d: &IDataObject, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, offered: DROPEFFECT) -> bool {
+        let (Some(take), Some(t)) = (TAKE.get(), &over.target) else { return false };
+        // Some programs make the files just for this, and delete them as soon as the drop is over. Those
+        // that say there is no hurry do not.
+        let patient = d.cast::<IDataObjectAsyncCapability>().and_then(|a| a.GetAsyncMode()).is_ok_and(|b| b.as_bool());
+        if self.right.get() || !patient || !folder::is_path(&over.path) || !std::path::Path::new(&over.path).is_dir() {
+            return false;
+        }
+        let mut fx = offered;
+        let copy = match t.DragOver(keys, *pt, &mut fx).map(|_| fx) {
+            Ok(DROPEFFECT_COPY) => true,
+            Ok(DROPEFFECT_MOVE) => false,
+            _ => return false,
+        };
+        let v = super::drop::files(d, u32::MAX);
+        if v.is_empty() {
+            return false;
+        }
+        let _ = t.DragLeave();
+        take(&v, &over.path, copy);
+        true
+    }
+
     unsafe fn target_for(&self, path: &str) -> Option<IDropTarget> {
         let item = folder::item(path).ok()?;
         // A folder has one as a place to drop into; a program or an archive, as a thing to drop on.
@@ -103,6 +138,8 @@ impl IDropTarget_Impl for Target_Impl {
     }
 
     fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, fx: *mut DROPEFFECT) -> Result<()> {
+        const RIGHT: u32 = 0x2;
+        self.right.set(keys.0 & RIGHT != 0);
         unsafe {
             self.aim(keys, pt, &mut *fx);
             push(self.hwnd, Ev::DragOver(pt.x, pt.y));
@@ -146,6 +183,12 @@ impl IDropTarget_Impl for Target_Impl {
             if over.is_some() {
                 push(self.hwnd, Ev::Landed(pt.x, pt.y));
             }
+            if let (Some(o), Some(d)) = (&over, d.as_ref()) {
+                if self.taken(o, d, keys, pt, *fx) {
+                    *fx = DROPEFFECT_NONE;
+                    return Ok(());
+                }
+            }
             match (over.and_then(|o| o.target), d.as_ref()) {
                 (Some(t), Some(d)) => t.Drop(d, keys, *pt, fx)?,
                 // Whoever it came from must not think that it has been moved, and delete it.
@@ -161,8 +204,15 @@ impl IDropTarget_Impl for Target_Impl {
 pub fn accept(h: HWND) {
     unsafe {
         let image = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
-        let t: IDropTarget =
-            Target { hwnd: id(h), data: RefCell::new(None), from: RefCell::default(), over: RefCell::new(None), image }.into();
+        let t: IDropTarget = Target {
+            hwnd: id(h),
+            data: RefCell::new(None),
+            from: RefCell::default(),
+            right: Cell::new(false),
+            over: RefCell::new(None),
+            image,
+        }
+        .into();
         if let Err(e) = RegisterDragDrop(h, &t) {
             crate::log!("drag and drop unavailable: {e}");
         }

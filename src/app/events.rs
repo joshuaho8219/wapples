@@ -344,6 +344,7 @@ impl App {
         if matches!(what, "ShellState" | "SHELLSTATE" | "") || what == format!("#{}", SPI_SETSCREENREADER.0) {
             // "Show desktop icons" may have been switched on or off.
             self.cx.after(Tick::Desktop, 0.3);
+            self.claim_win_e();
         }
         if what == "intl" {
             self.relayout_bars();

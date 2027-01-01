@@ -210,6 +210,8 @@ pub unsafe fn entry(it: &IShellItem) -> Option<Entry> {
         _ if path.eq_ignore_ascii_case(COMPUTER) => Class::Computer,
         (true, true) => Class::Archive,
         (true, false) => Class::Folder,
+        // Something of the shell's own that opens like a program does.
+        _ if path.starts_with("::") => Class::App,
         // In the recycle bin the path is only a number; the name says what it was.
         _ if extension(&path).is_empty() => class_of(&name),
         _ => class_of(&path),
@@ -312,8 +314,12 @@ pub fn mark(path: &str) -> Option<Sym> {
     .chain(std::env::var("OneDrive").ok().map(|p| (p.to_lowercase(), Sym::Cloud)))
     .collect());
     let p = path.trim_end_matches('\\').to_lowercase();
-    if path == APPS {
-        return Some(Sym::Launch);
+    match path {
+        APPS => return Some(Sym::Launch),
+        NETWORK => return Some(Sym::Globe),
+        // Control Panel, by category and as one long list.
+        "::{26EE0668-A00A-44D7-9371-BEB064C98683}" | "::{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}" => return Some(Sym::Gear),
+        _ => {}
     }
     OWN.with(|o| o.iter().find(|x| x.0 == p).map(|x| x.1))
 }
@@ -519,6 +525,42 @@ unsafe fn invoke(m: &IContextMenu, owner: HWND, v: PCSTR, w: PCWSTR, at: (i32, i
         ..Default::default()
     };
     m.InvokeCommand(&i as *const _ as *const _)
+}
+
+/// Take back the last change this process made to any file. The shell keeps track of them, but only its
+/// own folder views have a command for that, so borrow one that nobody sees.
+pub fn undo() -> Result<()> {
+    const EDIT_UNDO: usize = 0x701b;
+    unsafe {
+        let r = RECT { left: 0, top: 0, right: 400, bottom: 300 };
+        let (class, inst) = (w!("STATIC"), crate::ui::window::instance());
+        let host = CreateWindowExW(WS_EX_TOOLWINDOW, class, None, WS_POPUP, 0, 0, r.right, r.bottom, None, None, Some(inst), None)?;
+        let done = (|| {
+            let b: IExplorerBrowser = CoCreateInstance(&ExplorerBrowser, None, CLSCTX_ALL)?;
+            b.Initialize(host, &r, Some(&FOLDERSETTINGS { ViewMode: FVM_DETAILS.0 as u32, fFlags: 0 }))?;
+            let _ = b.SetOptions(EBO_NOTRAVELLOG | EBO_NOWRAPPERWINDOW);
+            let home = known(&FOLDERID_Public).ok_or_else(|| Error::from(E_FAIL))?;
+            let view = b.BrowseToObject(&item(&home)?, SBSP_ABSOLUTE).and_then(|_| {
+                // The view is made in its own time.
+                for _ in 0..100 {
+                    if let Some(h) = b.GetCurrentView::<IShellView>().ok().and_then(|v| v.GetWindow().ok()).filter(|h| !h.is_invalid()) {
+                        return Ok(h);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    super::busy::attend();
+                }
+                Err(E_FAIL.into())
+            });
+            if let Ok(h) = &view {
+                SendMessageW(*h, WM_COMMAND, Some(WPARAM(EDIT_UNDO)), Some(LPARAM(0)));
+                super::busy::attend();
+            }
+            let _ = b.Destroy();
+            view.map(|_| ())
+        })();
+        let _ = DestroyWindow(host);
+        done
+    }
 }
 
 thread_local! {

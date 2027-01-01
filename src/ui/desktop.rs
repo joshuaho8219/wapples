@@ -177,6 +177,8 @@ struct Layer {
     /// Where everything was left, by lower-case path.
     spots: HashMap<String, Spot>,
     gen: u32,
+    /// What is on the desktop has been read at least once.
+    known: bool,
     press: Option<(Press, (i32, i32), bool)>,
     frame: Option<Window>,
     rename: Option<Rename>,
@@ -217,6 +219,10 @@ fn run(layer: Layer) {
         with(Layer::turn);
     });
     dnd::set_resolver(|_, x, y| with(|l| l.target_at(x, y)).flatten());
+    dnd::set_taker(|paths, to, copy| {
+        let (v, d) = (paths.to_vec(), to.to_string());
+        finder::run_errand(Errand::Change(if copy { Change::Copy(v, d) } else { Change::Move(v, d) }));
+    });
     loop {
         let wait = with(|l| l.wait()).unwrap_or(INFINITE);
         unsafe {
@@ -271,6 +277,7 @@ impl Layer {
             hooks: vec![],
             spots: std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             gen: 0,
+            known: false,
             press: None,
             frame: None,
             rename: None,
@@ -315,7 +322,11 @@ impl Layer {
                     self.show_all();
                 }
                 Msg::Do(c) => self.command(c),
-                Msg::Look => self.after(0.3, Later::Hide),
+                Msg::Look => {
+                    self.after(0.3, Later::Hide);
+                    // By then a new Explorer knows what is on the desktop.
+                    self.after(3.0, Later::Read);
+                }
                 Msg::Quit => self.quit = true,
             }
         }
@@ -344,7 +355,7 @@ impl Layer {
             match d {
                 Later::Read => self.read(),
                 Later::Order => self.order(),
-                Later::Hide => self.hide_explorers(0),
+                Later::Hide => self.hide_explorers(),
                 Later::Save => self.save(),
                 Later::Rename => {
                     if let Some(i) = self.single().filter(|_| self.active()) {
@@ -416,7 +427,6 @@ impl Layer {
         for e in v.iter_mut().filter(|e| e.class == Class::Trash) {
             e.name = "Trash".into();
         }
-        let first = self.icons.is_empty();
         let old: Vec<Entry> = self.icons.iter().map(|i| i.e.clone()).collect();
         self.follow_renames(&old, &v);
         self.picks = self.picks.carry(&old, &v);
@@ -424,7 +434,7 @@ impl Layer {
             v.iter().map(|e| self.spots.get(&e.path.to_lowercase()).copied().or_else(|| self.landed())).collect();
         let places = settle(&known, &self.grids);
         let mut had: HashMap<String, Icon> = self.icons.drain(..).map(|i| (i.e.path.clone(), i)).collect();
-        for (e, s) in v.into_iter().zip(places) {
+        for ((e, s), k) in v.into_iter().zip(places).zip(known) {
             let key = picture::key(&e);
             let mut i = match had.remove(&e.path) {
                 Some(mut i) => {
@@ -447,7 +457,10 @@ impl Layer {
                 }
             };
             i.spot = s;
-            self.spots.insert(i.e.path.to_lowercase(), s);
+            // A display that is away for now keeps its icons' places for when it is back.
+            if k.is_none_or(|k| k.screen < self.grids.len()) {
+                self.spots.insert(i.e.path.to_lowercase(), s);
+            }
             self.icons.push(i);
         }
         drop(had);
@@ -463,8 +476,8 @@ impl Layer {
         self.show_all();
         self.report();
         self.order();
-        if first {
-            self.hide_explorers(0);
+        if !std::mem::replace(&mut self.known, true) {
+            self.hide_explorers();
         }
         self.after(1.0, Later::Save);
     }
@@ -510,8 +523,8 @@ impl Layer {
     }
 
     /// Put Explorer's icons away, now that ours are there. It may still be starting up.
-    fn hide_explorers(&mut self, _: u32) {
-        if self.icons.is_empty() && self.gen < 2 && !desktop::icons_wanted() {
+    fn hide_explorers(&mut self) {
+        if !self.known {
             return;
         }
         if desktop::hide_icons() {
@@ -532,38 +545,74 @@ impl Layer {
     /// Stay directly in front of Explorer's desktop window, wherever that is. Normally it lies behind
     /// everything else, but "Show desktop" brings it forward.
     fn order(&mut self) {
-        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_SHOWWINDOW;
-        let prev = |h: HWND| unsafe { GetWindow(h, GW_HWNDPREV) }.ok().filter(|p| !p.is_invalid());
+        const KEEP: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(
+            SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0 | SWP_NOOWNERZORDER.0 | SWP_NOSENDCHANGING.0 | SWP_SHOWWINDOW.0,
+        );
         let mine: Vec<HWND> = self.icons.iter().map(|i| i.win.hwnd).chain(self.sheets.iter().map(|s| s.hwnd)).collect();
-        let ready = unsafe { mine.iter().all(|h| IsWindowVisible(*h).as_bool()) };
+        let stack = |first: HWND| {
+            let mut after = first;
+            for h in &mine {
+                unsafe {
+                    let _ = SetWindowPos(*h, Some(after), 0, 0, 0, 0, KEEP);
+                }
+                after = *h;
+            }
+        };
+        let ready = || unsafe { mine.iter().all(|h| IsWindowVisible(*h).as_bool() && !IsIconic(*h).as_bool()) };
         let Some(host) = desktop::host() else {
             // No Explorer to keep to, so behind everything there is.
-            if !ready {
+            if !ready() {
                 mine.iter().for_each(|h| unsafe {
-                    let _ = SetWindowPos(*h, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
+                    let _ = SetWindowPos(*h, Some(HWND_BOTTOM), 0, 0, 0, 0, KEEP);
                 });
             }
             return;
         };
-        let (mut p, mut n) = (prev(host), 0);
-        while let Some(w) = p {
-            if mine.contains(&w) {
-                n += 1;
-            } else if unsafe { IsWindowVisible(w).as_bool() } {
-                break;
+        // How many of ours are right in front of it, and the first visible window of anyone else's.
+        let look = || {
+            let (mut p, mut n) = (host, 0);
+            loop {
+                p = match unsafe { GetWindow(p, GW_HWNDPREV) } {
+                    Ok(w) if !w.is_invalid() => w,
+                    _ => return (None, n),
+                };
+                if mine.contains(&p) {
+                    n += 1;
+                } else if unsafe { IsWindowVisible(p).as_bool() } {
+                    return (Some(p), n);
+                }
             }
-            p = prev(w);
-        }
-        if n == mine.len() && ready {
+        };
+        let topmost = |h: HWND| ex_style(h) & WS_EX_TOPMOST.0 != 0;
+        let (next, n) = look();
+        if n == mine.len() && ready() {
             return;
         }
-        // Going in after a topmost window would make these topmost as well.
-        let mut after = p.filter(|p| ex_style(*p) & WS_EX_TOPMOST.0 == 0).unwrap_or(HWND_TOP);
-        for h in mine {
+        for h in &mine {
             unsafe {
-                let _ = SetWindowPos(h, Some(after), 0, 0, 0, 0, flags);
+                if IsIconic(*h).as_bool() {
+                    let _ = ShowWindow(*h, SW_SHOWNOACTIVATE);
+                }
             }
-            after = h;
+        }
+        match next.filter(|w| !topmost(*w)) {
+            Some(w) => stack(w),
+            None => {
+                stack(HWND_TOP);
+                // Windows lets nobody put a window in front of the one being used, except among those that
+                // are always in front. So join them, at the very back.
+                if let (Some(w), n) = look() {
+                    if n < mine.len() && topmost(w) {
+                        stack(HWND_TOPMOST);
+                        stack(look().0.unwrap_or(HWND_TOPMOST));
+                    }
+                }
+            }
+        }
+        if crate::log::verbose() {
+            let (w, n) = look();
+            let after = w.map_or(String::new(), class_name);
+            crate::log!("desktop: {n} of {} in front of {}, behind {after}", mine.len(), class_name(host));
         }
     }
 
@@ -1041,7 +1090,7 @@ impl Layer {
             FileCmd::Paste => {
                 finder::run_errand(Errand::Verb { about: About::Folder(home), verb: "paste".into() });
             }
-            FileCmd::Undo => finder::run_errand(Errand::Verb { about: About::Folder(home), verb: "undo".into() }),
+            FileCmd::Undo => finder::run_errand(Errand::Undo),
             FileCmd::Info => match some {
                 true => verb("properties"),
                 false => finder::run_errand(Errand::Verb { about: About::Folder(home), verb: "properties".into() }),

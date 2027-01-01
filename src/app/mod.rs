@@ -206,7 +206,7 @@ impl App {
 
     /// Win+E opens whichever file manager the dock does.
     fn claim_win_e(&mut self) {
-        if self.cx.cfg.finder {
+        if self.finder_on() {
             self.guard();
             win_e::claim();
         } else {
@@ -290,6 +290,7 @@ impl App {
         self.save();
         if let Some(t) = self.leaving.take() {
             // Files dropped on the desktop may still be on their way there.
+            core::retire(self.cx.core);
             let _ = t.join();
         }
         crate::log!("stopped");

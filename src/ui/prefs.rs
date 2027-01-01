@@ -95,7 +95,7 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
                     row("Dock", "Your apps, along the bottom. Right-click any icon for more.", Ctl::Point(Sym::DockBar)),
                     row("Menu bar", "The active app's menus, your tray icons and the clock.", Ctl::Point(Sym::TopBar)),
                     row("Search", "Press Alt + Space for apps, files, sums and settings.", Ctl::Point(Sym::Search)),
-                    row("Peek", "Press Space on a file in File Explorer for a quick look.", Ctl::Point(Sym::Eye)),
+                    row("Finder", "For your files. Press Space on one for a quick look.", Ctl::Point(Sym::Folder)),
                     row(
                         "Everything Windows",
                         "The Windows key, Snap, Task View and notifications work as before.",

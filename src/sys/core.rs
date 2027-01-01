@@ -106,6 +106,31 @@ pub fn create() -> Result<HWND> {
     }
 }
 
+static LOCK: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Be the one instance there may be. Returns false if there is another.
+pub fn claim() -> bool {
+    unsafe {
+        let m = windows::Win32::System::Threading::CreateMutexW(None, true, w!("Local\\Wapples.Running"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return false;
+        }
+        LOCK.store(m.map_or(0, |m| m.0 as isize), std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+}
+
+/// Make way for another instance, while this process has yet to finish some work of its own.
+pub fn retire(h: HWND) {
+    unsafe {
+        let _ = DestroyWindow(h);
+        let m = LOCK.swap(0, std::sync::atomic::Ordering::Relaxed);
+        if m != 0 {
+            let _ = CloseHandle(HANDLE(m as *mut _));
+        }
+    }
+}
+
 pub fn running() -> bool {
     unsafe { FindWindowW(CLASS, None) }.is_ok()
 }

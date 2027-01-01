@@ -269,4 +269,5 @@ pub enum Todo {
     Drag { win: isize, paths: Vec<String> },
     Menu { win: isize, about: folder::About, at: (i32, i32) },
     Verb { win: isize, about: folder::About, verb: String },
+    Undo { win: isize },
 }

@@ -15,11 +15,12 @@ New-Item -ItemType Directory -Force "$temp/firefox" | Out-Null
 $wins = [ordered]@{}
 $np = Start-Process notepad.exe -PassThru; $rg = Start-Process regedit.exe -PassThru
 foreach ($app in $web) { if (Test-Path $app.exe) { Start-Process $app.exe -ArgumentList ($app.args | ForEach-Object { if ($_ -match " ") { "`"$_`"" } else { $_ } }) } else { "no $($app.n) here" } }
-Start-Process explorer.exe $env:USERPROFILE
+Start-Process explorer.exe $env:USERPROFILE; Start-Process "ms-settings:about"
 Start-Sleep 16
 $np.Refresh(); $wins["Notepad"] = $np.MainWindowHandle; $rg.Refresh(); $wins["Registry Editor"] = $rg.MainWindowHandle
 foreach ($app in $web) { $x = [U]::Find($app.class); while ($x -ne [IntPtr]::Zero -and -not [U]::IsWindowVisible($x)) { $x = [U]::FindWindowEx([IntPtr]::Zero, $x, $app.class, [NullString]::Value) }; if ($x -ne [IntPtr]::Zero) { $wins[$app.n] = $x } }
 $x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { $wins["Explorer"] = $x }
+$x = [U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "ApplicationFrameWindow", "Settings"); if ($x -ne [IntPtr]::Zero -and [U]::IsWindowVisible($x)) { $wins["Settings"] = $x } else { "no Settings window here" }
 $wins.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value) $([U]::Class($_.Value)) '$([U]::Text($_.Value))'" }
 $i = 0; foreach ($win in $wins.Values) { [U]::ShowWindow($win, 9) | Out-Null; [U]::MoveWindow($win, 40 + 190 * $i, 110 + 95 * $i, 900, 520, $true) | Out-Null; $i++ }
 Start-Sleep 1; Shot "00-before"

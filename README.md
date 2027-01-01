@@ -1,22 +1,22 @@
 # Wapples
 
-A liquid-glass desktop for Windows 10 and 11: a dock, a menu bar with each app's own menus, search, a control center and a window overview, all drawn on refracting glass.
+A liquid-glass, Mac-style desktop for Windows 10 and 11: a dock, a menu bar with each app's own menus, round window buttons on the left, a Finder for your files, and desktop icons to match.
 
 It is one small program. It does not replace Explorer, inject code into other apps, or change system files. Quit it and Windows is back exactly as it was.
 
 ![The Wapples desktop](docs/desktop.jpg)
 
-The layout follows the way a Mac works. The artwork is original: the logo, icons, window buttons and wallpapers were made for this project, and nothing from Apple is included.
+It looks and works the way a Mac does, but the artwork is original: the orange, the icons and the wallpapers were drawn for this project, and nothing from Apple is included.
 
 ## Start
 
 1. Run `wapples.exe`. There is no installer.
 2. The first run brings over your pinned taskbar apps and shows a short welcome.
-3. To stop, open the **W** menu at the top left and choose **Quit Wapples**.
+3. To stop, open the **orange** menu at the top left and choose **Quit Wapples**.
 
 The program is not code-signed, so Windows SmartScreen will warn you the first time.
 
-If something ever goes wrong, a tiny helper process puts the taskbar back when Wapples ends for any reason. This puts back the wallpaper as well:
+If something ever goes wrong, a tiny helper process puts the taskbar and Explorer's desktop icons back when Wapples ends for any reason. This puts back the wallpaper as well:
 
 ```
 wapples --restore
@@ -28,16 +28,18 @@ wapples --restore
 |---|---|
 | **Dock** | Pinned and running apps with magnification, live window previews, badges and progress bars. Right-click for an app's jump list: its tasks and recent files. Drag to rearrange, drop files on an app to open them. Imports your taskbar pins. |
 | **Menu bar** | The active app's real menus where it has them, useful general ones where it does not. Tray icons, network, volume, battery, clock. |
+| **Window frames** | Every app gets round red, yellow and green buttons on the left, a centered title, and rounder corners. Rest on the green one for tiling. Drag to an edge to snap, as always. |
+| **Finder** (`Win+E`) | Your files as icons, a list, columns or a gallery, with a sidebar, search, quick looks, drag and drop, and the full Windows menu one click away under **More Options**. |
+| **Desktop** | Icons from the top right down, without shortcut arrows, and with everything Explorer's can do. |
 | **Search** (`Alt+Space`) | Apps, open windows, files, Windows settings, actions, sums and unit conversions. |
 | **Overview** (`Ctrl+Alt+Up`) | Every open window at once, live. |
-| **Library** (`Ctrl+Alt+A`) | All installed apps. |
+| **Launchpad** (`Ctrl+Alt+A`) | All installed apps. |
 | **Control Center** (`Ctrl+Alt+C`) | Wi-Fi, Bluetooth, dark mode, brightness, volume, now playing. |
-| **Peek** (`Space` in File Explorer) | Preview the selected file; arrow keys move to the next one. |
-| **Window buttons** | Colored beads over the real minimize, maximize and close buttons, plus translucent title bars on Windows 11. |
+| **Quick Look** (`Space`) | Preview the selected file in the Finder, on the desktop or in File Explorer; arrow keys move to the next one. |
 | **Next window** (`` Alt+` ``) | Step through the windows of the current app. |
 | **Hot corners, wallpapers, themes** | In Settings, along with one **Clarity** slider that takes every glass surface from clear to tinted. |
 
-Everything Windows does still works: the Windows key, Snap Layouts, Task View, notifications, `Alt+Tab`, and right-click menus. **Show Windows Taskbar** in the W menu brings the taskbar back without quitting.
+Everything Windows does still works: the Windows key, Snap Layouts, Task View, notifications, `Alt+Tab`, and right-click menus. **Show Windows Taskbar** in the orange menu brings the taskbar back without quitting. File Explorer is still there too: choose **Open in File Explorer** in the Finder, or turn the Finder, the window frames or the desktop icons off one by one in Settings.
 
 ## Staying light
 
@@ -51,14 +53,17 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 
 ## Limits
 
-- Only the desktop and window frames change. Buttons, scroll bars and dialogs inside other apps keep their own look, and window corners stay the size Windows makes them.
-- Apps that draw their own window buttons without telling Windows keep theirs. So do apps running as administrator, unless Wapples is too.
+- Only the frame around an app changes. What is inside it, such as buttons, scroll bars and dialogs, keeps its own look, because changing that would mean putting code into other programs.
+- An app with tabs or menus in its title bar, such as a browser, gets its frame as an extra strip on top. Maximized windows leave room for that strip, 28 pixels at normal scale.
+- Apps that draw their own window buttons without telling Windows keep those as well. Apps running as administrator keep their own frame, unless Wapples is running as administrator too.
+- **Show in folder** in other programs still opens File Explorer. They ask for it by name.
+- Sync marks, such as OneDrive's, are not shown on icons in the Finder or on the desktop.
 - `Alt+Space` normally opens a window's system menu. Wapples uses it for Search; you can pick another shortcut in Settings.
 - The dock appears on the main display only. Every display gets a menu bar.
 - Badges come from apps that put one on their Windows taskbar button. Store apps that badge through Windows' notification service do not show theirs.
 - Choosing a built-in wallpaper switches off Windows Spotlight, if that was picking yours. Quitting brings back its last picture; Spotlight itself has to be turned on again in Windows Settings.
 - While a window is under the dock, the dock is left out of screenshots and recordings, because the glass would otherwise capture itself. Turn off **Refract moving windows** in Settings to avoid that.
-- The interface is English only and has no screen-reader support yet.
+- The interface is English only and has no screen-reader support yet. While a screen reader is running, folders open in File Explorer and the desktop keeps its own icons, which it can read.
 
 ## Privacy
 
@@ -74,10 +79,10 @@ cargo build --release
 
 From Linux, install `mingw-w64` and add `--target x86_64-pc-windows-gnu`.
 
-`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, and `features.ps1` checks that Windows' own features keep working beside it. They are meant for a throwaway machine, because they change display, language and theme settings and restart Explorer. GitHub Actions runs both on every push; the *more machines* workflow adds several displays and the older Windows shell.
+`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, `frames.ps1`, `finder.ps1` and `icons.ps1` cover window frames, files and the desktop, and `features.ps1` checks that Windows' own features keep working beside it. They are meant for a throwaway machine, because they change files, display, language and theme settings and restart Explorer. GitHub Actions runs them on every push; the *more machines* workflow adds several displays and the older Windows shell.
 
 ## Credits
 
 The interface typeface is [Inter](https://github.com/rsms/inter) by The Inter Project Authors, under the SIL Open Font License 1.1 ([license](assets/fonts/OFL.txt)).
 
-Wapples is an independent project, not made by or connected with Apple or Microsoft.
+Wapples is an independent project, not made by or connected with Apple or Microsoft. Finder and Launchpad are Apple's names for its own programs.

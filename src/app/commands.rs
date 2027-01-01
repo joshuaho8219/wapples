@@ -18,16 +18,22 @@ impl App {
 
     /// Whether an app is File Explorer, and the Finder stands in for it.
     fn is_finder(&self, key: &str) -> bool {
-        self.cx.cfg.finder && key == apps::exe_key(&shell::explorer_path())
+        self.finder_on() && key == apps::exe_key(&shell::explorer_path())
+    }
+
+    /// Folders open in the Finder. Not while a screen reader is running: it can read File Explorer, but
+    /// could make nothing of a window that is only a picture.
+    pub(super) fn finder_on(&self) -> bool {
+        self.cx.cfg.finder && !status::screen_reader()
     }
 
     /// Open a file, a folder or an address. Folders go to the Finder, if it is in charge of them.
     fn open(&self, t: &str) {
         let shell_folder = t.starts_with("shell:") && !t.contains(r"AppsFolder\");
         let on_disk = folder::is_path(t) || t.starts_with("::");
-        if self.cx.cfg.finder && shell_folder {
+        if self.finder_on() && shell_folder {
             crate::finder::show(t, false);
-        } else if self.cx.cfg.finder && on_disk {
+        } else if self.finder_on() && on_disk {
             crate::finder::open(t);
         } else if t.starts_with("::") {
             shell::open(&format!("shell:{t}"), None, None);
@@ -63,6 +69,7 @@ impl App {
     }
 
     pub(super) fn command(&mut self, c: Cmd) {
+        let finder = self.finder_on();
         let cx = &mut self.cx;
         match c {
             Cmd::Launch(k) | Cmd::NewWindow(k) => self.launch(&k),
@@ -188,7 +195,7 @@ impl App {
                 }
             }
             Cmd::Jump(key, e) => {
-                if cx.cfg.finder && e.file && std::path::Path::new(&e.target).is_dir() {
+                if finder && e.file && std::path::Path::new(&e.target).is_dir() {
                     return crate::finder::show(&e.target, false);
                 }
                 // Recent files open with the app they are listed under, if it is a plain program.
@@ -200,7 +207,7 @@ impl App {
                     shell::open_in(&e.target, args, None, (!e.dir.is_empty()).then_some(e.dir.as_str()));
                 }
             }
-            Cmd::Reveal(p) if cx.cfg.finder => crate::finder::show(&p, true),
+            Cmd::Reveal(p) if finder => crate::finder::show(&p, true),
             Cmd::Reveal(p) => shell::reveal(&p),
             // Of the files here, only those on the desktop are ours to deal with.
             Cmd::File(c) => {

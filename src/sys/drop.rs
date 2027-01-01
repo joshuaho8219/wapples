@@ -36,12 +36,13 @@ fn local(h: isize, p: &POINTL) -> (i32, i32) {
     (q.x, q.y)
 }
 
-fn files(d: &IDataObject) -> Vec<String> {
+/// Paths of the files being dragged, or of the first `most` of them.
+pub fn files(d: &IDataObject, most: u32) -> Vec<String> {
     unsafe {
         let Ok(mut st) = d.GetData(&FORMAT) else { return vec![] };
         let h = HDROP(st.u.hGlobal.0);
         let n = DragQueryFileW(h, u32::MAX, None);
-        let v = (0..n.min(512))
+        let v = (0..n.min(most))
             .map(|i| {
                 let len = DragQueryFileW(h, i, None) as usize;
                 let mut b = vec![0u16; len + 1];
@@ -72,7 +73,7 @@ impl IDropTarget_Impl for Sink_Impl {
         Ok(())
     }
     fn Drop(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, fx: *mut DROPEFFECT) -> Result<()> {
-        let v = d.as_ref().map(files).unwrap_or_default();
+        let v = d.as_ref().map(|d| files(d, 512)).unwrap_or_default();
         let (x, y) = local(self.hwnd, pt);
         push(self.hwnd, if v.is_empty() { Ev::DragLeave } else { Ev::Drop(x, y, v) });
         unsafe { *fx = effect(*fx) };

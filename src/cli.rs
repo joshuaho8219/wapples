@@ -3,7 +3,6 @@
 use crate::app::ipc;
 use crate::settings::{settings_path, Settings};
 use crate::sys::{core, taskbar, wall};
-use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Console::*;
 use windows::Win32::System::Ole::OleInitialize;
@@ -18,7 +17,7 @@ Wapples - a liquid-glass desktop for Windows
   wapples --restore    put the taskbar and wallpaper back if something went wrong
   wapples --settings   open Settings
   wapples --search     open Search
-  wapples --library    open the app Library
+  wapples --library    open Launchpad
   wapples --overview   show all windows
   wapples --files DIR  open a folder in the Finder
 ";
@@ -105,14 +104,10 @@ pub fn main() -> i32 {
         "--control" => ipc::CONTROL,
         _ => ipc::SETTINGS,
     };
-    let _lock = unsafe {
-        let m = CreateMutexW(None, true, w!("Local\\Wapples.Running"));
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            core::command(wanted);
-            return 0;
-        }
-        m
-    };
+    if !core::claim() {
+        core::command(wanted);
+        return 0;
+    }
     // A previous run may have ended without cleaning up.
     taskbar::restore_if_needed(None);
     crate::app::start(Settings::load(&settings_path()))

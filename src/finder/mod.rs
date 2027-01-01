@@ -95,6 +95,7 @@ pub enum FileCmd {
 pub enum Errand {
     Menu { about: About, at: (i32, i32) },
     Verb { about: About, verb: String },
+    Undo,
     Change(Change),
     Compress { dir: String, paths: Vec<String>, name: String },
 }
@@ -363,6 +364,7 @@ fn perform(t: Todo) {
     let (win, r) = match t {
         Todo::Drag { win, paths } => (win, dnd::drag(hw(win), &paths)),
         Todo::Menu { win, about, at } => (win, folder::native_menu(hw(win), &about, at)),
+        Todo::Undo { win } => (win, folder::undo()),
         Todo::Verb { win, about, verb } => (win, folder::verb(hw(win), &about, &verb)),
     };
     if let Err(e) = r {
@@ -480,9 +482,7 @@ impl Host {
 
     fn request(&mut self, what: u32, path: &str) {
         if what == RUN {
-            self.until = self.cx.now + 20.0;
-            // Wakes the process up to leave.
-            self.cx.after(Tick::Trim, 20.1);
+            self.linger();
             if let Ok(e) = serde_json::from_str(path) {
                 self.errand(e);
             }
@@ -510,8 +510,17 @@ impl Host {
         self.open(&place, if select { vec![path.to_string()] } else { vec![] });
     }
 
+    /// Stay a while after changing something, because only this process can undo it.
+    fn linger(&mut self) {
+        const LONG: f64 = 180.0;
+        self.until = self.cx.now + LONG;
+        // Wakes the process up to leave.
+        self.cx.after(Tick::Trim, LONG + 0.1);
+    }
+
     fn errand(&mut self, e: Errand) {
         match e {
+            Errand::Undo => self.sh.todo.push(Todo::Undo { win: 0 }),
             Errand::Menu { about, at } => self.sh.todo.push(Todo::Menu { win: 0, about, at }),
             Errand::Verb { about, verb } => self.sh.todo.push(Todo::Verb { win: 0, about, verb }),
             Errand::Change(c) => folder::change(0, c, |_| {}),
@@ -531,6 +540,7 @@ impl Host {
     }
 
     fn replies(&mut self) {
+        let mut changed = false;
         while let Some(t) = self.sh.work.poll() {
             let (cx, sh) = (&mut self.cx, &mut self.sh);
             match t {
@@ -562,6 +572,7 @@ impl Host {
                     self.wins.iter_mut().for_each(|w| w.dirty = true);
                 }
                 Tell::Changed { win, ok, show, then_rename } => {
+                    changed = true;
                     if let Some(w) = self.wins.iter_mut().find(|w| w.owns(win)) {
                         match show.filter(|_| ok) {
                             Some(p) => w.expect(sh, p, then_rename),
@@ -570,6 +581,9 @@ impl Host {
                     }
                 }
             }
+        }
+        if changed {
+            self.linger();
         }
         while let Some(r) = self.cx.work.poll() {
             match r {

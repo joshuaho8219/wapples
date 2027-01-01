@@ -121,6 +121,18 @@ public static class U {
     while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", null)) != IntPtr.Zero) v.Add(Text(h) + " " + Bounds("", h) + (IsWindowVisible(h) ? "" : " hidden"));
     return v.ToArray();
   }
+  [DllImport("dwmapi.dll", EntryPoint="DwmGetWindowAttribute")] static extern int DwmGetInt(IntPtr h, int a, out int r, int cb);
+  [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] static extern IntPtr GetLong(IntPtr h, int i);
+  // Visible windows from the front to the back, with what decides their place.
+  public static string Pile() {
+    var v = new System.Collections.Generic.List<string>();
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h)) return true;
+      int c; DwmGetInt(h, 14, out c, 4); RECT r; GetWindowRect(h, out r); long ex = (long)GetLong(h, -20); string t = Text(h); if (t.Length > 16) t = t.Substring(0, 16);
+      v.Add(Class(h) + " '" + t + "'" + ((ex & 8) != 0 ? " topmost" : "") + (IsIconic(h) ? " minimised" : "") + (c != 0 ? " cloaked:" + c : "") + " " + r.L + "," + r.T + "," + r.R + "," + r.B); return true;
+    }, IntPtr.Zero);
+    return String.Join("\n  ", v.ToArray());
+  }
   public static string Work() { RECT r = new RECT(); SystemParametersInfo(0x30, 0, ref r, 0); return r.L + "," + r.T + "," + r.R + "," + r.B; }
   public static string Wallpaper() { var s = new StringBuilder(600); SpiText(0x73, 600, s, 0); return s.ToString(); }
 }
@@ -181,7 +193,7 @@ function Chord([int[]]$vks) {
   [array]::Reverse($vks); foreach ($k in $vks) { [U]::keybd_event($k, 0, 2 + (& $ext $k), [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
 }
 function Close-It($h) { $r = [IntPtr]::Zero; [U]::SendMessageTimeout($h, 0x10, [IntPtr]::Zero, $null, 2, 2000, [ref]$r) | Out-Null; Start-Sleep 1 }
-function Type($s) { [System.Windows.Forms.SendKeys]::SendWait($s) }
+function Write-Keys($s) { [System.Windows.Forms.SendKeys]::SendWait($s) }
 function Double($x, $y) { Click $x $y; Start-Sleep -Milliseconds 60; Click $x $y }
 # Middle of a file's picture, as last written to the log by the desktop or the Finder
 function Place($what, $name) {
