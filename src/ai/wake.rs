@@ -199,7 +199,6 @@ const BEFORE: usize = RATE as usize * 2;
 /// Listen until the process with this number has ended.
 pub fn main(parent: u32) -> i32 {
     unsafe {
-        let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
         // One pair of ears is enough.
         let alone = CreateMutexW(None, true, w!("Local\\Wapples.Ear"));
         if alone.is_err() || GetLastError() == ERROR_ALREADY_EXISTS {

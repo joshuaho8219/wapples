@@ -93,7 +93,8 @@ function Near($a, $b) { $x = $a.Split(","); $y = $b.Split(","); (0..2 | Where-Ob
 (New-Object -ComObject Shell.Application).NameSpace($walls).ParseName("rust.jpg").InvokeVerb("setdesktopwallpaper"); Start-Sleep 4
 $before = Pixel 1500 500; "set from File Explorer: $([U]::Wallpaper()); $([Desktop]::Describe()); colour $before"
 Write-Settings @{ welcomed = $true; wallpaper = @{ theme = "lagoon" } }
-$p = Start-Wapples
+# A program that has never run on a machine can take seconds to begin with anything
+$p = Start-Wapples; $null = Until { -not (Near (Pixel 1500 500) $before) } 20
 "with ours: $([U]::Wallpaper()); colour $(Pixel 1500 500)"
 Check "wallpaper: a built-in one can be used" (-not (Near (Pixel 1500 500) $before))
 Shot "20-wallpaper"
