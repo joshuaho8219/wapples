@@ -1,4 +1,4 @@
-# Temporary: questions to a real Windows, apart from the tests.
+# Temporary: questions to a real Windows, apart from the tests. Third round.
 name: probe
 on:
   push:
@@ -35,8 +35,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: new, on: windows-latest, args: "" }
-          - { name: old, on: windows-2022, args: "" }
+          - { name: new, on: windows-latest }
+          - { name: old, on: windows-2022 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 5
@@ -45,4 +45,4 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: probe }
       - shell: pwsh
-        run: ./tests/windows/probe.ps1 ${{ matrix.args }}
+        run: ./tests/windows/probe.ps1

@@ -1,4 +1,4 @@
-//! Temporary: can the compositor itself hand over a live picture of what is behind a window of ours?
+//! Temporary: what the compositor can hand over of the windows behind one of ours, third round.
 #[cfg(not(windows))]
 fn main() {}
 
@@ -26,7 +26,6 @@ mod p {
     use windows::Win32::Graphics::Direct3D11::*;
     use windows::Win32::Graphics::DirectComposition::*;
     use windows::Win32::Graphics::Dwm::*;
-    use windows::Win32::Graphics::Dxgi::Common::*;
     use windows::Win32::Graphics::Dxgi::*;
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::System::LibraryLoader::*;
@@ -40,7 +39,6 @@ mod p {
     type Thumb = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PROPERTIES, *mut c_void, *mut *mut c_void, *mut isize) -> HRESULT;
     type Many = unsafe extern "system" fn(HWND, *mut c_void, *mut *mut c_void, *mut isize) -> HRESULT;
     type Update = unsafe extern "system" fn(isize, *const HWND, u32, *const HWND, u32, *const RECT, *const SIZE, u32) -> HRESULT;
-    type Size1 = unsafe extern "system" fn(HWND, BOOL, *mut SIZE) -> HRESULT;
 
     unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         if m == WM_PAINT {
@@ -75,14 +73,17 @@ mod p {
 
     fn pump(ms: u64) {
         let t = Instant::now();
-        while t.elapsed() < Duration::from_millis(ms) {
+        loop {
             unsafe {
                 let mut m = MSG::default();
                 while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
                     DispatchMessageW(&m);
                 }
             }
-            std::thread::sleep(Duration::from_millis(5));
+            if t.elapsed() >= Duration::from_millis(ms) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -93,37 +94,58 @@ mod p {
         format!("{},{},{}", c & 255, c >> 8 & 255, c >> 16 & 255)
     }
 
+    unsafe fn unpeek(h: HWND, on: bool) {
+        let v = BOOL::from(on);
+        if let Err(e) = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &v as *const _ as _, 4) {
+            println!("   excluded from peek: {e:?}");
+        }
+    }
+
     const GREEN: u32 = 0x3cbe28;
     const BLUE: u32 = 0xdc3c28;
     const WHITE: u32 = 0xffffff;
+    const RED: u32 = 0x2828dc;
 
-    struct Eye {
-        pool: Direct3D11CaptureFramePool,
-        _session: GraphicsCaptureSession,
+    struct Kit {
         d3d: ID3D11Device,
         ctx: ID3D11DeviceContext,
+        dcomp: IDCompositionDesktopDevice,
+        thumb: Thumb,
+        many: Many,
+        update: Update,
     }
 
-    impl Eye {
-        unsafe fn open(d3d: &ID3D11Device, ctx: &ID3D11DeviceContext, h: HWND) -> Result<Eye> {
-            let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-            let item: GraphicsCaptureItem = interop.CreateForWindow(h)?;
-            let s = item.Size()?;
-            println!("  an item of {} x {}", s.Width, s.Height);
-            let dev: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&d3d.cast::<IDXGIDevice>()?)?.cast()?;
-            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, s)?;
-            let session = pool.CreateCaptureSession(&item)?;
-            let _ = session.SetIsCursorCaptureEnabled(false);
-            println!("  without a border: {:?}", session.SetIsBorderRequired(false).map_err(|e| e.code()));
-            session.StartCapture()?;
-            Ok(Eye { pool, _session: session, d3d: d3d.clone(), ctx: ctx.clone() })
+    struct Eye<'a> {
+        kit: &'a Kit,
+        pool: Direct3D11CaptureFramePool,
+        session: GraphicsCaptureSession,
+    }
+
+    impl Drop for Eye<'_> {
+        fn drop(&mut self) {
+            let _ = self.session.Close();
+            let _ = self.pool.Close();
+        }
+    }
+
+    impl<'a> Eye<'a> {
+        fn open(kit: &'a Kit, item: &GraphicsCaptureItem) -> Result<Eye<'a>> {
+            unsafe {
+                let s = item.Size()?;
+                let dev: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&kit.d3d.cast::<IDXGIDevice>()?)?.cast()?;
+                let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&dev, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, s)?;
+                let session = pool.CreateCaptureSession(item)?;
+                let _ = session.SetIsCursorCaptureEnabled(false);
+                println!("   an item of {} x {}, without a border: {:?}", s.Width, s.Height, session.SetIsBorderRequired(false).map_err(|e| e.code()));
+                Ok(Eye { kit, pool, session })
+            }
         }
 
-        /// The newest picture within a time, and how many there were.
+        /// The newest picture within a time, how many there were, and when the first came.
         unsafe fn look(&self, ms: u64, at: &[(i32, i32)]) -> (u32, String, u128) {
             let (t, mut n, mut last, mut when) = (Instant::now(), 0, None, 0);
             while t.elapsed() < Duration::from_millis(ms) {
-                pump(1);
+                pump(0);
                 while let Ok(f) = self.pool.TryGetNextFrame() {
                     n += 1;
                     if n == 1 {
@@ -131,44 +153,125 @@ mod p {
                     }
                     last = Some(f);
                 }
+                std::thread::sleep(Duration::from_millis(1));
             }
             let Some(f) = last else { return (0, "nothing".into(), 0) };
-            let read = || -> Result<String> {
-                let t: ID3D11Texture2D = f.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
-                let mut d = D3D11_TEXTURE2D_DESC::default();
-                t.GetDesc(&mut d);
-                let sd = D3D11_TEXTURE2D_DESC {
-                    Usage: D3D11_USAGE_STAGING,
-                    BindFlags: 0,
-                    MiscFlags: 0,
-                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                    ..d
-                };
-                let mut st = None;
-                self.d3d.CreateTexture2D(&sd, None, Some(&mut st))?;
-                let st = st.unwrap();
-                self.ctx.CopyResource(&st, &t);
-                let mut m = D3D11_MAPPED_SUBRESOURCE::default();
-                self.ctx.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
-                let mut out = format!("{}x{}:", d.Width, d.Height);
-                for (x, y) in at {
-                    if (*x as u32) < d.Width && (*y as u32) < d.Height {
-                        let p = (m.pData as *const u8).add(*y as usize * m.RowPitch as usize + *x as usize * 4);
-                        out += &format!(" {},{},{}/{}", *p.add(2), *p.add(1), *p, *p.add(3));
+            (n, self.read(&f, at).unwrap_or_else(|e| format!("{e:?}")), when)
+        }
+
+        unsafe fn read(&self, f: &Direct3D11CaptureFrame, at: &[(i32, i32)]) -> Result<String> {
+            let t: ID3D11Texture2D = f.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            t.GetDesc(&mut d);
+            let sd = D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, MiscFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..d };
+            let mut st = None;
+            self.kit.d3d.CreateTexture2D(&sd, None, Some(&mut st))?;
+            let st = st.unwrap();
+            self.kit.ctx.CopyResource(&st, &t);
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            self.kit.ctx.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
+            let mut out = format!("{}x{}:", d.Width, d.Height);
+            for (x, y) in at {
+                if (*x as u32) < d.Width && (*y as u32) < d.Height {
+                    let p = (m.pData as *const u8).add(*y as usize * m.RowPitch as usize + *x as usize * 4);
+                    out += &format!(" {},{},{}/{}", *p.add(2), *p.add(1), *p, *p.add(3));
+                }
+            }
+            self.kit.ctx.Unmap(&st, 0);
+            Ok(out)
+        }
+
+        /// How long until a picture shows this colour at a place.
+        unsafe fn until(&self, at: (i32, i32), rgb: &str) -> Option<u128> {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_millis(800) {
+                pump(0);
+                while let Ok(f) = self.pool.TryGetNextFrame() {
+                    let when = t.elapsed().as_millis();
+                    if self.read(&f, &[at]).is_ok_and(|s| s.contains(rgb)) {
+                        return Some(when);
                     }
                 }
-                self.ctx.Unmap(&st, 0);
-                Ok(out)
-            };
-            (n, read().unwrap_or_else(|e| format!("{e:?}")), when)
+                std::thread::sleep(Duration::from_micros(500));
+            }
+            None
         }
     }
 
-    unsafe fn cpu() -> u64 {
+    unsafe fn busy(p: HANDLE) -> u64 {
         let (mut a, mut b, mut k, mut u) = Default::default();
-        let _ = GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut k, &mut u);
+        let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
         let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
         (n(k) + n(u)) / 10_000
+    }
+
+    /// The compositor's process.
+    unsafe fn compositor() -> HANDLE {
+        use windows::Win32::System::ProcessStatus::*;
+        let mut ids = [0u32; 2048];
+        let mut used = 0;
+        let _ = EnumProcesses(ids.as_mut_ptr(), (ids.len() * 4) as u32, &mut used);
+        let mut all = vec![];
+        for id in &ids[..used as usize / 4] {
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, *id) else { continue };
+            let mut name = [0u16; 260];
+            let mut n = 260;
+            if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut n).is_ok()
+                && String::from_utf16_lossy(&name[..n as usize]).to_lowercase().ends_with("\\dwm.exe")
+            {
+                all.push(h);
+            } else {
+                let _ = CloseHandle(h);
+            }
+        }
+        // There may be one for each session: the one that has worked the most is ours.
+        all.into_iter().max_by_key(|h| busy(*h)).unwrap_or_default()
+    }
+
+    struct Pane {
+        h: HWND,
+        _target: IDCompositionTarget,
+        root: IDCompositionVisual2,
+        ids: Vec<isize>,
+    }
+
+    impl Kit {
+        unsafe fn pane(&self, h: HWND) -> Result<Pane> {
+            unpeek(h, true);
+            let target = self.dcomp.CreateTargetForHwnd(h, true)?;
+            let root = self.dcomp.CreateVisual()?;
+            target.SetRoot(&root)?;
+            self.dcomp.Commit()?;
+            Ok(Pane { h, _target: target, root, ids: vec![] })
+        }
+
+        /// One window's picture, here the desktop's.
+        unsafe fn add_one(&self, p: &mut Pane, of: HWND, src: RECT, dst: SIZE) -> HRESULT {
+            let (mut raw, mut id) = (std::ptr::null_mut(), 0isize);
+            let pr = DWM_THUMBNAIL_PROPERTIES {
+                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | 0x400_0000,
+                rcDestination: RECT { left: 0, top: 0, right: dst.cx, bottom: dst.cy },
+                rcSource: src,
+                opacity: 255,
+                fVisible: true.into(),
+                fSourceClientAreaOnly: false.into(),
+            };
+            let r = (self.thumb)(p.h, of, 2, &pr, self.dcomp.as_raw(), &mut raw, &mut id);
+            if r.is_ok() && !raw.is_null() {
+                let _ = p.root.AddVisual(&IDCompositionVisual2::from_raw(raw), false, None);
+                p.ids.push(id);
+            }
+            r
+        }
+
+        unsafe fn add_all(&self, p: &mut Pane) -> Result<isize> {
+            let (mut raw, mut id) = (std::ptr::null_mut(), 0isize);
+            (self.many)(p.h, self.dcomp.as_raw(), &mut raw, &mut id).ok()?;
+            p.root.AddVisual(&IDCompositionVisual2::from_raw(raw), true, None)?;
+            self.dcomp.Commit()?;
+            p.ids.push(id);
+            Ok(id)
+        }
     }
 
     pub fn run() -> Result<()> {
@@ -176,225 +279,239 @@ mod p {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
             println!("build {}", wapples::sys::win::os_build());
-            let mut found = None;
-            for kind in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
-                let (mut d, mut c) = (None, None);
-                let r = D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c));
-                println!("device {kind:?}: {r:?}");
-                if let (Ok(()), Some(d), Some(c)) = (r, d, c) {
-                    found = Some((d, c));
-                    break;
-                }
-            }
-            let (d3d, ctx) = found.ok_or(E_FAIL)?;
+            let (mut d, mut c) = (None, None);
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c))?;
+            let (d3d, ctx) = (d.ok_or(E_FAIL)?, c.ok_or(E_FAIL)?);
             let dcomp: IDCompositionDesktopDevice = DCompositionCreateDevice3(&d3d.cast::<IDXGIDevice>()?)?;
             let lib = LoadLibraryW(w!("dwmapi.dll"))?;
-            let at = |n: usize| {
-                let f = GetProcAddress(lib, PCSTR(n as *const u8));
-                println!("dwmapi #{n}: {}", if f.is_some() { "there" } else { "missing" });
-                f
-            };
-            let thumb: Option<Thumb> = std::mem::transmute(at(147));
-            let size1: Option<Size1> = std::mem::transmute(at(162));
-            let many: Option<Many> = std::mem::transmute(at(163));
-            let update: Option<Update> = std::mem::transmute(at(164));
-            let (Some(thumb), Some(size1), Some(many), Some(update)) = (thumb, size1, many, update) else { return Err(E_NOTIMPL.into()) };
+            let at = |n: usize| GetProcAddress(lib, PCSTR(n as *const u8));
+            let (thumb, many, update): (Option<Thumb>, Option<Many>, Option<Update>) =
+                (std::mem::transmute(at(147)), std::mem::transmute(at(163)), std::mem::transmute(at(164)));
+            let kit = Kit { d3d, ctx, dcomp, thumb: thumb.ok_or(E_NOTIMPL)?, many: many.ok_or(E_NOTIMPL)?, update: update.ok_or(E_NOTIMPL)? };
+            let dwm = compositor();
+            println!("the compositor has used {} ms so far", busy(dwm));
 
-            // All within 1024 x 768, which is all the screen there is at first.
+            // All within 1024 x 768.
             let plain = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             let behind = make(plain | WS_EX_TOPMOST, w!("Behind"), 100, 200, 600, 300, GREEN)?;
             let dock = make(plain | WS_EX_TOPMOST, w!("Dock"), 200, 420, 300, 50, WHITE)?;
-            let pane = make(plain | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, w!("Pane"), 710, 20, 300, 150, 0)?;
+            let away = make(plain | WS_EX_TOPMOST, w!("Away"), 20, 560, 120, 100, RED)?;
+            let h = make(plain | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, w!("Pane"), 710, 20, 300, 150, 0)?;
             pump(400);
             println!("on screen: behind {}, dock {}, wallpaper {}", screen(350, 300), screen(350, 445), screen(350, 520));
-            let target = dcomp.CreateTargetForHwnd(pane, true)?;
-            let root = dcomp.CreateVisual()?;
-            let desk = FindWindowW(w!("Progman"), None)?;
-            let mut s = SIZE::default();
-            println!("size of the desktop: {:?} {s:?}", size1(desk, false.into(), &mut s));
-            let (mut raw, mut id1) = (std::ptr::null_mut(), 0isize);
             // The part of the screen from 200,380 to 500,530: the dock on green down to 500, and the wallpaper below.
             let (src, dst) = (RECT { left: 200, top: 380, right: 500, bottom: 530 }, SIZE { cx: 300, cy: 150 });
-            let pr = DWM_THUMBNAIL_PROPERTIES {
-                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | 0x400_0000,
-                rcDestination: RECT { left: 0, top: 0, right: 300, bottom: 150 },
-                rcSource: src,
-                opacity: 255,
-                fVisible: true.into(),
-                fSourceClientAreaOnly: false.into(),
-            };
-            let r = thumb(pane, desk, 2, &pr, dcomp.as_raw(), &mut raw, &mut id1);
-            println!("a visual of the desktop: {r:?} {}", !raw.is_null());
-            if r.is_ok() && !raw.is_null() {
-                root.AddVisual(&IDCompositionVisual2::from_raw(raw), false, None)?;
-            }
-            target.SetRoot(&root)?;
-            dcomp.Commit()?;
             let see = || format!("where the dock is {}, beside it {}, below {}", screen(860, 85), screen(720, 40), screen(860, 160));
-            pump(400);
-            println!("1. only the desktop: {}", see());
-            let (mut raw, mut id2) = (std::ptr::null_mut(), 0isize);
-            let r = many(pane, dcomp.as_raw(), &mut raw, &mut id2);
-            println!("a visual of all windows: {r:?} {}", !raw.is_null());
-            if raw.is_null() {
-                return Err(E_FAIL.into());
-            }
-            root.AddVisual(&IDCompositionVisual2::from_raw(raw), true, None)?;
-            dcomp.Commit()?;
-            let none = HWND::default();
-            let lists: [(&str, &[HWND], &[HWND], u32); 12] = [
-                ("without nobody", &[], &[none], 1),
-                ("no lists", &[], &[], 1),
+            let mut pane = kit.pane(h)?;
+            let id = kit.add_all(&mut pane)?;
+            let set = |id: isize, yes: &[HWND], no: &[HWND], src: &RECT, dst: &SIZE, flags: u32| {
+                let p = |l: &[HWND]| if l.is_empty() { std::ptr::null() } else { l.as_ptr() };
+                let r = (kit.update)(id, p(yes), yes.len() as u32, p(no), no.len() as u32, src, dst, flags);
+                let _ = kit.dcomp.Commit();
+                r
+            };
+            for (name, yes, no, flags) in [
+                ("everything", &[][..], &[][..], 1),
                 ("without the dock", &[], &[dock], 1),
-                ("without the dock and the pane", &[], &[dock, pane], 1),
-                ("without the pane", &[], &[pane], 1),
-                ("only the one behind", &[behind], &[], 1),
-                ("only it, without nobody", &[behind], &[none], 1),
-                ("only it and the dock, without the dock", &[behind, dock], &[dock], 1),
-                ("without the dock, 0", &[], &[dock], 0),
-                ("without the dock, 2", &[], &[dock], 2),
                 ("without the dock, 3", &[], &[dock], 3),
+                ("without the dock, 0", &[], &[dock], 0),
                 ("only the one behind, 0", &[behind], &[], 0),
-            ];
-            let ptr = |l: &[HWND]| if l.is_empty() { std::ptr::null() } else { l.as_ptr() };
-            let mut best = None;
-            for (name, yes, no, flags) in &lists {
-                let r = update(id2, ptr(yes), yes.len() as u32, ptr(no), no.len() as u32, &src, &dst, *flags);
-                let _ = dcomp.Commit();
-                pump(300);
-                println!("2. {name}: {r:?}: {}", see());
-                if r.is_ok() && best.is_none() && !no.is_empty() && no.contains(&dock) && screen(860, 85).starts_with("40,190") {
-                    best = Some((yes.to_vec(), no.to_vec(), *flags));
-                }
+            ] {
+                let r = set(id, yes, no, &src, &dst, flags);
+                pump(200);
+                println!("1. {name}: {r:?}: {}", see());
             }
-            if let Some((yes, no, flags)) = &best {
-                let r = update(id2, ptr(yes), yes.len() as u32, ptr(no), no.len() as u32, &src, &dst, *flags);
-                println!("3. the best: {r:?} with flags {flags}");
-            } else {
-                println!("3. the best: {:?}", update(id2, [behind].as_ptr(), 1, std::ptr::null(), 0, &src, &dst, 1));
-            }
-            let _ = dcomp.Commit();
-            pump(300);
-            println!("   {}", see());
+            unpeek(dock, true);
+            let r = set(id, &[], &[], &src, &dst, 1);
+            pump(200);
+            println!("2. the dock marked, no lists: {r:?}: {}", see());
+            let desk = FindWindowW(w!("Progman"), None)?;
+            let r = kit.add_one(&mut pane, desk, src, dst);
+            let _ = kit.dcomp.Commit();
+            pump(200);
+            println!("   with the desktop below it: {r:?}: {}", see());
             paint(behind, BLUE);
-            pump(300);
+            pump(200);
             println!("   turned blue: {}", see());
             let _ = SetWindowPos(behind, None, 300, 200, 600, 300, SWP_NOZORDER | SWP_NOACTIVATE);
-            pump(300);
+            pump(200);
             println!("   moved right by 200: {}", see());
             let _ = SetWindowPos(behind, None, 100, 200, 600, 300, SWP_NOZORDER | SWP_NOACTIVATE);
             paint(behind, GREEN);
             let late = make(plain | WS_EX_TOPMOST, w!("Late"), 180, 390, 60, 60, 0x0080ff)?;
-            pump(300);
+            pump(200);
             println!("   another window opened: {}", see());
             let _ = DestroyWindow(late);
-            let half = SIZE { cx: 150, cy: 75 };
-            if let Some((yes, no, flags)) = &best {
-                println!("   at half size: {:?}", update(id2, ptr(yes), yes.len() as u32, ptr(no), no.len() as u32, &src, &half, *flags));
-                let _ = dcomp.Commit();
-                pump(300);
-                println!("   {}, {}", screen(710 + 75, 20 + 32), screen(710 + 200, 20 + 32));
-                let _ = update(id2, ptr(yes), yes.len() as u32, ptr(no), no.len() as u32, &src, &dst, *flags);
-                let _ = dcomp.Commit();
-            }
+            pump(200);
+            println!("   and closed: {}", see());
 
-            // Which windows may be captured at all?
-            println!("capture supported: {:?}", GraphicsCaptureSession::IsSupported());
-            let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-            let owner = make(WS_EX_TOOLWINDOW, w!("Owner"), 0, 0, 1, 1, 0)?;
-            let _ = ShowWindow(owner, SW_HIDE);
-            let zero = WINDOW_EX_STYLE(0);
-            for (name, ex, x, y) in [
-                ("plain", zero, 20, 560),
-                ("tool", WS_EX_TOOLWINDOW, 20, 560),
-                ("not active", WS_EX_NOACTIVATE, 20, 560),
-                ("topmost", WS_EX_TOPMOST, 20, 560),
-                ("no bitmap", WS_EX_NOREDIRECTIONBITMAP, 20, 560),
-                ("layered", WS_EX_LAYERED, 20, 560),
-                ("see-through", WS_EX_TRANSPARENT, 20, 560),
-                ("off screen", zero, -4000, 560),
-                ("tool, off screen", WS_EX_TOOLWINDOW, -4000, 560),
-            ] {
-                let t = make(ex, w!("Test"), x, y, 80, 60, GREEN)?;
-                pump(60);
-                let r: Result<GraphicsCaptureItem> = interop.CreateForWindow(t);
-                SetWindowLongPtrW(t, GWLP_HWNDPARENT, owner.0 as isize);
-                let o: Result<GraphicsCaptureItem> = interop.CreateForWindow(t);
-                println!("   {name}: {:?}, with an owner: {:?}", r.map(|_| ()).map_err(|e| e.code()), o.map(|_| ()).map_err(|e| e.code()));
-                let _ = DestroyWindow(t);
-            }
-
-            // Now as pictures, with the pane where nobody sees it.
-            let spots = [(150, 65), (10, 20), (150, 140)];
-            for (style, ex) in [("tool", plain | WS_EX_NOREDIRECTIONBITMAP), ("owned", WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP)] {
-                let _ = SetWindowPos(pane, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                SetWindowLongPtrW(pane, GWL_EXSTYLE, ex.0 as isize);
-                if style == "owned" {
-                    SetWindowLongPtrW(pane, GWLP_HWNDPARENT, owner.0 as isize);
-                }
-                for (name, x, y, after) in [("on screen", 710, 20, HWND_TOP), ("behind the desktop", 710, 20, HWND_BOTTOM), ("far off screen", -5000, -5000, HWND_TOP)] {
-                    println!("4. {style}, captured {name}");
-                    let _ = SetWindowPos(pane, Some(after), x, y, 300, 150, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-                    pump(200);
-                    match Eye::open(&d3d, &ctx, pane) {
-                        Ok(e) => {
-                            let a = e.look(500, &spots);
-                            println!("  first: {} pictures, {} after {} ms", a.0, a.1, a.2);
-                            paint(behind, BLUE);
-                            let a = e.look(500, &spots);
-                            println!("  turned blue: {} pictures, {} after {} ms", a.0, a.1, a.2);
-                            println!("  nothing happens: {} pictures in 1 s", e.look(1000, &spots).0);
-                            let c0 = cpu();
-                            let t = Instant::now();
-                            let (mut n, mut i) = (0, 0);
-                            while t.elapsed() < Duration::from_millis(1500) {
-                                paint(behind, if i % 2 == 0 { BLUE } else { GREEN });
-                                i += 1;
-                                n += e.look(33, &[]).0;
-                            }
-                            println!("  changing {i} times in 1.5 s: {n} pictures, {} ms of CPU", cpu() - c0);
-                            paint(behind, GREEN);
-                            pump(100);
-                        }
-                        Err(e) => println!("  no: {e:?}"),
+            // A wallpaper that is alive, where such programs put theirs.
+            let mut out = 0usize;
+            SendMessageTimeoutW(desk, 0x052c, WPARAM(0xd), LPARAM(1), SMTO_NORMAL, 1000, Some(&mut out));
+            let inside = GetWindowLongPtrW(desk, GWL_EXSTYLE) & 0x200000 != 0;
+            let mut host = desk;
+            let mut icons = FindWindowExW(Some(desk), None, w!("SHELLDLL_DefView"), None).unwrap_or_default();
+            if !inside {
+                let mut w = HWND::default();
+                while let Ok(n) = FindWindowExW(None, Some(w), w!("WorkerW"), None) {
+                    w = n;
+                    if let Ok(v) = FindWindowExW(Some(w), None, w!("SHELLDLL_DefView"), None) {
+                        icons = v;
+                        host = FindWindowExW(None, Some(w), w!("WorkerW"), None).unwrap_or(desk);
                     }
                 }
             }
-            // The old way to get at a window's picture
-            #[link(name = "user32")]
-            extern "system" {
-                fn PrintWindow(h: HWND, dc: HDC, f: u32) -> BOOL;
+            println!("3. the desktop is one window: {inside}, the host is {host:?}, Progman is {desk:?}, the icons are in {icons:?}");
+            let wall = make(WS_EX_TOOLWINDOW, w!("Wall"), 0, 0, 1024, 768, RED)?;
+            SetWindowLongPtrW(wall, GWL_STYLE, 0x5400_0000);
+            let _ = SetParent(wall, Some(host));
+            if inside {
+                SetWindowLongPtrW(wall, GWL_EXSTYLE, 0x80000);
+                let _ = SetLayeredWindowAttributes(wall, COLORREF(0), 255, LWA_ALPHA);
             }
-            for (name, x, y, after) in [("on screen", 710, 20, HWND_TOP), ("behind the desktop", 710, 20, HWND_BOTTOM), ("far off screen", -5000, -5000, HWND_TOP)] {
-                let _ = SetWindowPos(pane, Some(after), x, y, 300, 150, SWP_NOACTIVATE);
+            let _ = SetWindowPos(wall, if inside { Some(icons) } else { None }, 0, 0, 1024, 768, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            paint(wall, RED);
+            pump(400);
+            println!("   on screen below: {}; the pane: {}", screen(350, 520), see());
+            if host != desk {
+                let r = kit.add_one(&mut pane, host, src, dst);
+                let _ = kit.dcomp.Commit();
                 pump(200);
-                let sdc = GetDC(None);
-                let (dc, bmp) = (CreateCompatibleDC(Some(sdc)), CreateCompatibleBitmap(sdc, 300, 150));
-                let old = SelectObject(dc, bmp.into());
-                let px = |x, y| {
-                    let c = GetPixel(dc, x, y).0;
-                    format!("{},{},{}", c & 255, c >> 8 & 255, c >> 16 & 255)
-                };
-                let t = Instant::now();
-                let ok = PrintWindow(pane, dc, 2);
-                let ms = t.elapsed().as_secs_f32() * 1000.0;
-                print!("5. printed {name}: {ok:?} {} {} {} in {ms:.1} ms", px(150, 65), px(10, 20), px(150, 140));
-                paint(behind, BLUE);
-                pump(100);
-                let c0 = cpu();
-                let t = Instant::now();
-                for _ in 0..20 {
-                    let _ = PrintWindow(pane, dc, 2);
-                }
-                println!("; blue: {}; 20 more in {} ms, {} ms of CPU", px(150, 65), t.elapsed().as_millis(), cpu() - c0);
-                paint(behind, GREEN);
-                pump(100);
-                SelectObject(dc, old);
-                let _ = DeleteObject(bmp.into());
-                let _ = DeleteDC(dc);
-                ReleaseDC(None, sdc);
+                println!("   with its host as well: {r:?}: {}", see());
             }
-            let _ = (DXGI_FORMAT_B8G8R8A8_UNORM, id1);
+            paint(wall, 0x00c8c8);
+            pump(300);
+            println!("   turned yellow: on screen {}; the pane: {}", screen(350, 520), see());
+
+            // As pictures.
+            println!("capture supported: {:?}", GraphicsCaptureSession::IsSupported());
+            let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+            let spots = [(150, 65), (10, 20), (150, 140)];
+            let half = SIZE { cx: 150, cy: 75 };
+            for (name, x, size, small) in [("on screen", 710, dst, false), ("off screen", -9000, dst, false), ("off screen, half the size", -9000, half, true)] {
+                println!("4. {name}");
+                // It may only be chosen while it is an ordinary window.
+                let w = make(WS_EX_NOREDIRECTIONBITMAP, w!("View"), x, 20, size.cx, size.cy, 0)?;
+                let t0 = Instant::now();
+                let item: Result<GraphicsCaptureItem> = interop.CreateForWindow(w);
+                let Ok(item) = item.inspect_err(|e| println!("   no: {e:?}")) else { continue };
+                SetWindowLongPtrW(w, GWL_EXSTYLE, (plain | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT).0 as isize);
+                let _ = SetWindowPos(w, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                let mut p = kit.pane(w)?;
+                let _ = kit.add_one(&mut p, desk, src, size);
+                if host != desk {
+                    let _ = kit.add_one(&mut p, host, src, size);
+                }
+                let id = kit.add_all(&mut p)?;
+                println!("   all windows: {:?}", set(id, &[], &[], &src, &size, 1));
+                let e = match Eye::open(&kit, &item) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        println!("   no: {e:?}");
+                        continue;
+                    }
+                };
+                if let Err(e) = e.session.StartCapture() {
+                    println!("   will not start: {e:?}");
+                    continue;
+                }
+                let spots = spots.map(|(x, y)| if small { (x / 2, y / 2) } else { (x, y) });
+                let a = e.look(500, &spots);
+                println!("   first: {} pictures, {} after {} ms, {} ms since the beginning", a.0, a.1, a.2, t0.elapsed().as_millis() - 500 + a.2);
+                paint(behind, BLUE);
+                let a = e.look(300, &spots);
+                println!("   turned blue: {} pictures, {} after {} ms", a.0, a.1, a.2);
+                let mut lag = vec![];
+                for i in 0..10 {
+                    paint(behind, if i % 2 == 0 { GREEN } else { BLUE });
+                    lag.push(e.until(spots[0], if i % 2 == 0 { "40,190,60" } else { "40,60,220" }).map_or(-1, |m| m as i64));
+                    pump(37);
+                }
+                println!("   delays in ms: {lag:?}");
+                println!("   nothing happens: {} pictures in 1 s", e.look(1000, &spots).0);
+                let mut n = 0;
+                for i in 0..20 {
+                    paint(away, if i % 2 == 0 { GREEN } else { RED });
+                    n += e.look(33, &[]).0;
+                }
+                println!("   something happens elsewhere 20 times: {n} pictures");
+                let (ours, its) = (busy(GetCurrentProcess()), busy(dwm));
+                let (mut n, mut i, t) = (0, 0, Instant::now());
+                while t.elapsed() < Duration::from_millis(2500) {
+                    paint(behind, if i % 2 == 0 { GREEN } else { BLUE });
+                    i += 1;
+                    n += e.look(32, &[]).0;
+                }
+                println!("   changing {i} times in 2.5 s: {n} pictures; we took {} ms, the compositor {} ms", busy(GetCurrentProcess()) - ours, busy(dwm) - its);
+                paint(behind, GREEN);
+                drop(e);
+                p.ids.iter().for_each(|i| {
+                    let _ = DwmUnregisterThumbnail(*i);
+                });
+                let _ = DestroyWindow(w);
+                pump(150);
+            }
+            // The same changes with nobody watching, and with the way it has been done so far.
+            let _ = DestroyWindow(h);
+            pump(200);
+            for (name, dda) in [("nobody watches", false), ("desktop duplication", true)] {
+                let dup = if dda {
+                    let a: IDXGIAdapter = kit.d3d.cast::<IDXGIDevice>()?.GetAdapter()?;
+                    let found = a.EnumOutputs(0).and_then(|o| o.cast::<IDXGIOutput1>()).and_then(|o| o.DuplicateOutput(&kit.d3d));
+                    println!("   duplication: {:?}", found.as_ref().map(|_| ()).map_err(|e| e.code()));
+                    found.ok()
+                } else {
+                    None
+                };
+                let (ours, its) = (busy(GetCurrentProcess()), busy(dwm));
+                let (mut n, mut i, t) = (0, 0, Instant::now());
+                while t.elapsed() < Duration::from_millis(2500) {
+                    paint(behind, if i % 2 == 0 { GREEN } else { BLUE });
+                    i += 1;
+                    let w = Instant::now();
+                    while w.elapsed() < Duration::from_millis(32) {
+                        pump(0);
+                        if let Some(d) = &dup {
+                            let (mut info, mut res) = (Default::default(), None);
+                            if d.AcquireNextFrame(8, &mut info, &mut res).is_ok() {
+                                n += (info.LastPresentTime != 0) as u32;
+                                drop(res);
+                                let _ = d.ReleaseFrame();
+                            }
+                        } else {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    }
+                }
+                println!("5. {name}, changing {i} times in 2.5 s: {n} pictures; we took {} ms, the compositor {} ms", busy(GetCurrentProcess()) - ours, busy(dwm) - its);
+            }
+
+            // Without any window: a visual of the newer kind, captured by itself.
+            let r = (|| -> Result<String> {
+                use windows::UI::Composition::*;
+                let o = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE };
+                let _queue = CreateDispatcherQueueController(o)?;
+                let compositor = Compositor::new()?;
+                let w = make(plain | WS_EX_NOREDIRECTIONBITMAP, w!("Nobody"), -9000, 20, 300, 150, 0)?;
+                unpeek(w, true);
+                let (mut raw, mut id) = (std::ptr::null_mut(), 0isize);
+                let r = (kit.many)(w, compositor.as_raw(), &mut raw, &mut id);
+                println!("6. a visual from the newer compositor: {r:?} {}", !raw.is_null());
+                r.ok()?;
+                let v: Visual = IUnknown::from_raw(raw).cast()?;
+                let src = RECT { left: 200, top: 380, right: 500, bottom: 530 };
+                println!("   its contents: {:?}", (kit.update)(id, std::ptr::null(), 0, std::ptr::null(), 0, &src, &dst, 1));
+                v.SetSize(windows_numerics::Vector2 { X: 300.0, Y: 150.0 })?;
+                let item = GraphicsCaptureItem::CreateFromVisual(&v)?;
+                let e = Eye::open(&kit, &item)?;
+                e.session.StartCapture()?;
+                let a = e.look(500, &spots);
+                paint(behind, BLUE);
+                let b = e.look(300, &spots);
+                Ok(format!("first {} pictures, {}; turned blue: {}, {}", a.0, a.1, b.0, b.1))
+            })();
+            println!("   {r:?}");
+            let _ = DestroyWindow(wall);
             println!("done");
             Ok(())
         }
