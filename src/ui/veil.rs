@@ -6,7 +6,8 @@
 //! a few pixels, and what the screen shows there is compared with what is behind the window.
 //!
 //! Until that has turned out well, and where it does not, the glass is drawn from a still picture of
-//! everything else on the screen. That one is taken anew whenever something happens to the window.
+//! everything else on the screen. That one is taken anew whenever something happens to the window. The
+//! next window gives the compositor another chance.
 
 use crate::ctx::Ctx;
 use crate::geom::*;
@@ -19,14 +20,15 @@ use crate::sys::reg::{read_dword, Root};
 use crate::sys::win::*;
 use crate::ui::window::Window;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Where the hole is: this far in from the left edge, at half height. In DIPs.
-const HOLE: f32 = 4.0;
+/// Where the hole is, in DIPs from the top left corner. It stays put when the window changes its size, and
+/// there is nothing but glass that close to the edge.
+const HOLE: (f32, f32) = (4.0, 100.0);
 /// Blur radius of the pictures, in DIPs. It goes by doublings, and this is as soft as the compositor's.
 const BLUR: f32 = 80.0;
 /// A backdrop has to be this bright somewhere for its absence to show.
@@ -63,11 +65,7 @@ pub struct Veil {
     due: bool,
     /// Somebody is doing so.
     out: bool,
-    /// The window has been on screen for a while.
-    settled: bool,
     seen: Arc<Mutex<Option<Seen>>>,
-    /// How often there was nothing where there should have been something.
-    missed: u8,
     /// Another window has found it to work.
     told: bool,
     plate: Option<Plate>,
@@ -84,7 +82,7 @@ enum Verdict {
     Works,
     /// There should be something, and there is nothing.
     Missing,
-    /// All is dark there, which proves nothing either way. It is tried again elsewhere.
+    /// All is dark there, which proves nothing either way.
     Unclear,
 }
 
@@ -136,9 +134,7 @@ impl Veil {
             probing: frost.is_some(),
             due: live,
             out: false,
-            settled: false,
             seen: Default::default(),
-            missed: 0,
             told,
             plate: None,
             blind: !live,
@@ -169,10 +165,16 @@ impl Veil {
     /// Take in whatever is new. Returns true if the window has to be drawn again.
     pub fn fresh(&mut self, cx: &mut Ctx, win: &Window) -> bool {
         let seen = self.seen.lock().ok().and_then(|mut s| s.take());
-        let news = seen.is_some();
+        let news = seen.as_ref().is_some_and(|s| s.open);
         if let Some(s) = seen {
-            (self.out, self.probing) = (false, false);
-            self.judge(cx, win, s);
+            self.out = false;
+            if s.open {
+                self.probing = false;
+                self.judge(cx, win, s);
+            } else {
+                // There was nothing of the window to be seen. Something will happen to it before there is.
+                self.due = true;
+            }
         }
         if self.blind && self.stamp != cx.back.stamp + 1 {
             if cx.back.small.is_empty() {
@@ -186,13 +188,13 @@ impl Veil {
 
     fn judge(&mut self, cx: &Ctx, win: &Window, s: Seen) {
         let there = s.rest.as_ref().map(|p| brightness(p, win));
-        let verdict = s.hole.map(|h| weigh(self.told, h, there));
-        if s.hole.is_some() && crate::log::verbose() {
-            crate::log!("light through the glass: {:?}, and behind the window: {there:?}", s.hole);
-        }
-        let (path, this) = note(&cx.gpu);
-        match verdict {
-            Some(Verdict::Works) => {
+        if let Some(hole) = s.hole {
+            if crate::log::verbose() {
+                crate::log!("light through the glass in the end: {hole}, and behind the window: {there:?}");
+            }
+            let verdict = weigh(self.told, hole, there);
+            let (path, this) = note(&cx.gpu);
+            if verdict == Verdict::Works {
                 if !self.told {
                     crate::log!("the compositor shows what is behind windows");
                     let _ = std::fs::create_dir_all(crate::settings::cache_dir());
@@ -201,23 +203,16 @@ impl Veil {
                 (self.known, self.told, self.plate) = (Known::Works, true, None);
                 return;
             }
-            Some(Verdict::Missing) => {
-                self.missed += 1;
-                (self.known, self.probing, self.due) = (Known::Nothing, true, true);
-                if self.missed >= 3 {
-                    crate::log!("the compositor does not show what is behind windows, so the glass takes pictures instead");
-                    let _ = std::fs::remove_file(path);
-                    (self.known, self.probing, self.due, self.frost) = (Known::Fails, false, false, None);
-                }
+            if verdict == Verdict::Missing {
+                crate::log!("the compositor does not show what is behind windows, so the glass takes pictures instead");
+                let _ = std::fs::remove_file(path);
             }
-            _ => {}
+            (self.known, self.frost) = (Known::Fails, None);
         }
         if let Some(p) = &s.rest {
             self.show(cx, win, p);
         }
-        if s.open {
-            (self.settled, self.blind) = (true, s.rest.is_none());
-        }
+        self.blind = s.rest.is_none();
     }
 
     /// The compositor does it all, and the window need not be drawn again when it moves.
@@ -227,10 +222,7 @@ impl Veil {
 
     /// The window has been moved, sized, or brought forward, so what is behind it may be something else.
     pub fn moved(&mut self) {
-        if self.live && self.known != Known::Works {
-            self.due = true;
-            self.probing |= self.known == Known::Nothing;
-        }
+        self.due |= self.live && self.known != Known::Works;
     }
 
     /// Something about Windows changed that the answer may depend on.
@@ -276,9 +268,8 @@ impl Veil {
     }
 
     /// Where to leave a hole in everything that is drawn, in DIPs.
-    pub fn hole(&self, win: &Window) -> Option<Rect> {
-        let y = (win.size().1 * 0.5).round();
-        self.probing.then(|| rect(HOLE - 1.5, y - 1.5, 3.0, 3.0))
+    pub fn hole(&self) -> Option<Rect> {
+        self.probing.then(|| rect(HOLE.0 - 1.5, HOLE.1 - 1.5, 3.0, 3.0))
     }
 
     /// The window has been drawn. Have somebody look at the screen if there is a reason to.
@@ -288,10 +279,9 @@ impl Veil {
         }
         (self.due, self.out) = (false, true);
         let (to, h, core, k, r) = (self.seen.clone(), id(win.hwnd), id(cx.core), win.scale, display(cx, win));
-        let hole = self.probing.then(|| ((HOLE * k) as i32, ((win.size().1 * 0.5).round() * k) as i32));
-        let new = !self.settled;
+        let hole = self.probing.then(|| ((HOLE.0 * k) as i32, (HOLE.1 * k) as i32));
         std::thread::spawn(move || {
-            let s = look(hw(h), hole, r, new);
+            let s = look(hw(h), hole, r);
             if let Ok(mut to) = to.lock() {
                 *to = Some(s);
             }
@@ -312,7 +302,7 @@ fn display(cx: &Ctx, win: &Window) -> IRect {
 
 /// How bright a picture is around the hole in a window, as far as the blur brings it in there.
 fn brightness((r, px): &Picture, win: &Window) -> u8 {
-    let (x, y) = (win.rect.l - r.l + (HOLE * win.scale) as i32, win.rect.t - r.t + win.rect.h() / 2);
+    let (x, y) = (win.rect.l - r.l + (HOLE.0 * win.scale) as i32, win.rect.t - r.t + (HOLE.1 * win.scale) as i32);
     let (z, d) = (px.w as f32 / r.w() as f32, 20.0 * win.scale);
     let at = |v: i32, o: f32, n: u32| (((v as f32 + o) * z) as i32).clamp(0, n as i32 - 1) as u32;
     let (mut sums, mut n) = ([0u32; 3], 0);
@@ -335,12 +325,16 @@ fn shot(r: IRect) -> Option<Pixels> {
 }
 
 /// Look through the hole in a window, if it has one, and at everything else on its display. Waits until the
-/// window is there, and nothing covers the hole. `new` if it may have been opened only just now.
-fn look(h: HWND, hole: Option<(i32, i32)>, screen: IRect, new: bool) -> Seen {
+/// window is there, and nothing covers the hole.
+fn look(h: HWND, hole: Option<(i32, i32)>, screen: IRect) -> Seen {
     // Windows fades a new window in, and all the while what is behind it can be seen in any case.
-    const FADE: Duration = Duration::from_millis(700);
-    let mut there: Option<Instant> = None;
-    for _ in 0..16 {
+    const FADE: u32 = 4;
+    // Light has to last a little, and darkness longer. And since leaving the window out of a picture can
+    // upset the compositor, the hole is not looked at again after that.
+    const LIGHT: u32 = 2;
+    const DARK: u32 = 4;
+    let (mut there, mut lit, mut dark) = (0, 0, 0);
+    for _ in 0..20 {
         std::thread::sleep(Duration::from_millis(180));
         // Not in the middle of a drag.
         while unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32) } < 0 {
@@ -349,24 +343,30 @@ fn look(h: HWND, hole: Option<(i32, i32)>, screen: IRect, new: bool) -> Seen {
         unsafe {
             let _ = DwmFlush();
             if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
-                there = None;
+                (there, lit, dark) = (0, 0, 0);
                 continue;
             }
         }
-        if new && hole.is_some() && there.get_or_insert_with(Instant::now).elapsed() < FADE {
-            continue;
-        }
         let mut light = None;
         if let Some((x, y)) = hole {
+            there += 1;
             let r = client_rect(h);
             let p = POINT { x: r.l + x, y: r.t + y };
-            if unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) } != h {
+            if there < FADE || unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) } != h {
                 continue;
             }
             let d = Dib::new(1, 1).ok().filter(|d| d.grab_screen(irect(p.x, p.y, p.x + 1, p.y + 1)).is_ok());
             light = d.and_then(|d| d.pixels()[..3].iter().copied().max());
-            if light.is_none_or(|l| l >= BRIGHT) {
-                return Seen { open: light.is_some(), hole: light, rest: None };
+            if crate::log::verbose() {
+                crate::log!("light through the glass: {light:?}");
+            }
+            let bright = light.is_some_and(|l| l >= BRIGHT);
+            (lit, dark) = if bright { (lit + 1, 0) } else { (0, dark + 1) };
+            if lit == LIGHT {
+                return Seen { open: true, hole: light, rest: None };
+            }
+            if dark < DARK {
+                continue;
             }
         }
         let rest = without(h, &shadow(h), || shot(screen)).flatten().map(|px| (screen, px));

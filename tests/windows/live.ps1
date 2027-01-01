@@ -123,8 +123,8 @@ if (Test-Path $r) {
   Click 900 760; Start-Sleep 1; $at = [U]::At([int](($k[0] + $k[2]) / 2), [int](($k[1] + $k[3]) / 2)); Check "also after a click on the desktop" ([U]::Class($at) -eq "RainmeterMeterWindow")
   # Icons go back to where they were once the skins have gone
   $was = "$(Get-Content $Log | Select-String 'desktop icons:' | Select-Object -First 1)" -replace "^.*icons: "
-  Get-Process Rainmeter -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1; Click 900 760
-  Check "icons go back once the skins have gone" (Until { ("$(Last-Log 'desktop icons:')" -replace "^.*icons: ") -eq $was } 12)
+  & $r "!Quit"; Check "icons go back once the skins have gone" (Until { ("$(Last-Log 'desktop icons:')" -replace "^.*icons: ") -eq $was } 12)
+  Get-Process Rainmeter -ErrorAction SilentlyContinue | Stop-Process -Force
 } else { "Rainmeter is not to be had" }
 
 & $Exe --quit | Out-Null; Start-Sleep 3; Check "exits when asked" $p.HasExited

@@ -1371,7 +1371,7 @@ impl Pane {
         }
         let Ui { c, busy, hits, .. } = ui;
         let veil = self.veil.as_mut().filter(|_| spec.look == Look::Glass);
-        if let Some(r) = veil.as_ref().and_then(|v| v.hole(&self.win)) {
+        if let Some(r) = veil.as_ref().and_then(|v| v.hole()) {
             c.punch(r);
         }
         let _ = c.end();

@@ -353,7 +353,7 @@ impl FileWindow {
             c.stroke_round(v.inset(3.0, 3.0), 10.0, 2.0, cx.accent.alpha(0.8));
         }
         self.draw_foot(&c, ink, &mut hits);
-        if let Some(r) = self.veil.as_ref().and_then(|v| v.hole(&self.win)) {
+        if let Some(r) = self.veil.as_ref().and_then(|v| v.hole()) {
             c.punch(r);
         }
         let _ = c.end();

@@ -55,3 +55,4 @@ jobs:
           name: wapples
       - shell: pwsh
         run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
+
