@@ -102,6 +102,11 @@ impl Sticky {
         };
         let n = match what.split_once(':') {
             Some(("note", id)) => all.iter().find(|n| id.parse() == Ok(n.id)).cloned(),
+            Some(("text", t)) => {
+                let n = Note { id: fresh(), text: crate::logic::text::unhex(t).unwrap_or_default(), ..Default::default() };
+                store(&n, n.text.is_empty());
+                Some(n)
+            }
             Some(("color", c)) => Some(Note { id: fresh(), color: c.parse().unwrap_or(0), ..Default::default() }),
             _ => {
                 // All of them at once, each in a window of its own.

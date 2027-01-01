@@ -11,6 +11,12 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// TRIAL: leave something out, to find out what Explorer does not stand.
+pub fn skip(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| std::env::var("WAPPLES_SKIP").unwrap_or_default()).contains(c)
+}
+
 /// Explorer's own tray window, skipping the stand-in this program creates to receive tray icons.
 pub fn explorer_tray() -> Option<HWND> {
     let me = unsafe { GetCurrentProcessId() };
@@ -56,7 +62,7 @@ pub fn remember(saved: &mut Option<u32>) {
 }
 
 pub fn hide() {
-    if let Some(s) = state().filter(|s| s & ABS_AUTOHIDE == 0) {
+    if let Some(s) = state().filter(|s| s & ABS_AUTOHIDE == 0 && !skip('e')) {
         set_state(s | ABS_AUTOHIDE);
     }
     rehide();
@@ -69,6 +75,9 @@ pub fn seen() -> bool {
 
 /// Explorer shows its taskbar again after some events; put it away without touching its settings.
 pub fn rehide() {
+    if skip('f') {
+        return;
+    }
     for h in all_trays() {
         unsafe {
             if IsWindowVisible(h).as_bool() {

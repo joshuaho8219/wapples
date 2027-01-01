@@ -47,6 +47,9 @@ pub fn attach(tray: HWND, core: HWND) -> Result<()> {
         for m in [SET_PROGRESS_VALUE, SET_PROGRESS_STATE, SET_OVERLAY_ICON, shell_hook()] {
             let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
         }
+        if super::taskbar::skip('p') {
+            return Ok(());
+        }
         SetPropW(tray, PROP, Some(HANDLE(h.0)))
     }
 }
@@ -54,6 +57,9 @@ pub fn attach(tray: HWND, core: HWND) -> Result<()> {
 /// Tell every app window that its taskbar button is new. Programs answer by setting their badge and
 /// progress again, and by finding out where to send them from now on.
 pub fn announce() {
+    if super::taskbar::skip('h') {
+        return;
+    }
     unsafe extern "system" fn each(h: HWND, m: LPARAM) -> BOOL {
         if is_app_window(h) {
             let _ = SendNotifyMessageW(h, m.0 as u32, WPARAM(0), LPARAM(0));
@@ -88,6 +94,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     if SHARED.contains(&msg) {
         return LRESULT(0);
     }
-    let real = super::taskbar::explorer_tray().map(|t| HWND(GetPropW(t, PROP).0)).filter(|b| !b.is_invalid());
+    let real = super::taskbar::explorer_tray()
+        .filter(|_| !super::taskbar::skip('d'))
+        .map(|t| HWND(GetPropW(t, PROP).0))
+        .filter(|b| !b.is_invalid());
     LRESULT(real.and_then(|b| send_timeout(b, msg, wp.0, lp.0, 1500)).unwrap_or(0) as isize)
 }

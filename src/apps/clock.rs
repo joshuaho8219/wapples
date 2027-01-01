@@ -65,6 +65,34 @@ fn change<T>(f: impl FnOnce(&mut Store) -> T) -> T {
     r
 }
 
+/// Set something by words: `set:timer:` and seconds, or `set:alarm:`, hour and minute, each with a name after that.
+pub fn set(what: &str) {
+    let now = moment();
+    let p: Vec<&str> = what.splitn(4, ':').collect();
+    let text = |s: &str, or: &str| if s.trim().is_empty() { or.to_string() } else { s.trim().to_string() };
+    match p[..] {
+        [_, "timer", secs, label] => {
+            let Some(length) = secs.parse::<i64>().ok().filter(|s| (1..=86_400).contains(s)).map(|s| s * 1000) else { return };
+            change(|s| {
+                let id = fresh(s);
+                s.timers.push(Timer { id, label: text(label, "Timer"), length, ends: Some(now.utc + length), left: length });
+            });
+        }
+        [_, "alarm", hour, rest] => {
+            let (minute, label) = rest.split_once(':').unwrap_or((rest, ""));
+            let (Ok(hour), Ok(minute)) = (hour.parse(), minute.parse()) else { return };
+            if hour > 23 || minute > 59 {
+                return;
+            }
+            change(|s| {
+                let id = fresh(s);
+                s.alarms.push(Alarm { id, hour, minute, label: text(label, "Alarm"), since: now.utc, ..Default::default() });
+            });
+        }
+        _ => {}
+    }
+}
+
 /// Whatever should ring now, each as something to open.
 pub fn due() -> Vec<String> {
     let now = moment();

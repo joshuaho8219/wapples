@@ -52,6 +52,10 @@ pub mod ipc {
     pub const RESET: u32 = 10;
     /// An alarm or a timer was set or changed.
     pub const ALARMS: u32 = 11;
+    /// An installed app by the name that Windows has for it, to be brought to the front or started.
+    pub const LAUNCH: u32 = 12;
+    /// A window by its number, and where it is to go.
+    pub const ARRANGE: u32 = 13;
     /// One of the shortcuts of Windows' own that lead to an app of ours, and which one.
     pub const PRESSED: u32 = 100;
 }
@@ -219,7 +223,7 @@ impl App {
     /// Hide Explorer's taskbar and see that it stays hidden. Explorer may still be starting.
     pub(super) fn put_away(&mut self) {
         // Listening comes first, so that nothing can happen in between.
-        self.hooks.watch_taskbar(true);
+        self.hooks.watch_taskbar(!taskbar::skip('g'));
         taskbar::hide();
         self.settling = 0;
         self.cx.after(Tick::TaskbarAgain, 1.0);

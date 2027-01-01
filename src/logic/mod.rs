@@ -10,6 +10,7 @@ pub mod calc;
 pub mod desk;
 pub mod doc;
 pub mod docklayout;
+pub mod ears;
 pub mod edits;
 pub mod encoding;
 pub mod files;

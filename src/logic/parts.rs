@@ -166,13 +166,41 @@ pub static VOICE: Part = Part {
     ],
 };
 
+/// Hears "Hey Qwen" and nothing else: sherpa-onnx, with a model of a few megabytes.
+pub static WAKE: Part = Part {
+    id: "hey-qwen-3m",
+    name: "\u{201c}Hey Qwen\u{201d}",
+    pieces: &[
+        Piece {
+            url: "https://api.nuget.org/v3-flatcontainer/org.k2fsa.sherpa.onnx.runtime.win-x64/2.0.4/org.k2fsa.sherpa.onnx.runtime.win-x64.2.0.4.nupkg",
+            size: 9_050_858,
+            sum: "0be6ec94ff038281433a58a7f88d28f44efd33f6b2e7d72d2200e02df3f7d40d",
+            keep: Keep::Some(&[
+                ("win-x64/native/onnxruntime.dll", "onnxruntime.dll"),
+                ("win-x64/native/sherpa-onnx-c-api.dll", "sherpa-onnx-c-api.dll"),
+            ]),
+        },
+        Piece {
+            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2",
+            size: 32_885_699,
+            sum: "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6",
+            keep: Keep::Some(&[
+                ("encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx", "encoder.onnx"),
+                ("decoder-epoch-13-avg-2-chunk-16-left-64.onnx", "decoder.onnx"),
+                ("joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx", "joiner.onnx"),
+                ("/tokens.txt", "tokens.txt"),
+            ]),
+        },
+    ],
+};
+
 pub fn mind(id: &str) -> Option<&'static Mind> {
     MINDS.iter().find(|m| m.part.id == id)
 }
 
 /// Every part that there is, by its folder.
 pub fn by_id(id: &str) -> Option<&'static Part> {
-    [&ENGINE, &EARS, &VOICE].into_iter().find(|p| p.id == id).or(mind(id).map(|m| &m.part))
+    [&ENGINE, &EARS, &VOICE, &WAKE].into_iter().find(|p| p.id == id).or(mind(id).map(|m| &m.part))
 }
 
 /// The model that suits a computer with this much memory of its own and on its graphics card, in gigabytes.
@@ -199,7 +227,7 @@ mod tests {
 
     #[test]
     fn every_part_can_be_fetched_and_checked() {
-        let all: Vec<&Part> = [&ENGINE, &EARS, &VOICE].into_iter().chain(MINDS.iter().map(|m| &m.part)).collect();
+        let all: Vec<&Part> = [&ENGINE, &EARS, &VOICE, &WAKE].into_iter().chain(MINDS.iter().map(|m| &m.part)).collect();
         for p in &all {
             assert!(std::ptr::eq(by_id(p.id).unwrap(), *p), "{}", p.id);
             assert!(!p.pieces.is_empty() && p.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'));

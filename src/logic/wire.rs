@@ -92,18 +92,42 @@ impl Reader {
 /// Ask the server at this port, and pass its answer on as it arrives. Returns the status, or an error if
 /// `stop` was set in the meantime. Hanging up is how the server learns that nobody wants the rest.
 pub fn ask(port: u16, key: &str, path: &str, body: Option<&str>, stop: &AtomicBool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
+    talk(port, key, path, body.map(|b| ("application/json", b.as_bytes())), stop, to)
+}
+
+/// The same with something else than JSON.
+pub fn send(port: u16, key: &str, path: &str, kind: &str, body: &[u8], stop: &AtomicBool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
+    talk(port, key, path, Some((kind, body)), stop, to)
+}
+
+/// What a form with a file in it looks like on the way: its kind, and the form itself.
+pub fn form(fields: &[(&str, &str)], file: (&str, &str, &[u8])) -> (String, Vec<u8>) {
+    const EDGE: &str = "----------wapples-7d1c4b0e9a";
+    let mut out = vec![];
+    for (k, v) in fields {
+        out.extend_from_slice(format!("--{EDGE}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+    }
+    let (k, name, data) = file;
+    let head = format!("--{EDGE}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"{name}\"\r\nContent-Type: audio/wav\r\n\r\n");
+    out.extend_from_slice(head.as_bytes());
+    out.extend_from_slice(data);
+    out.extend_from_slice(format!("\r\n--{EDGE}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={EDGE}"), out)
+}
+
+fn talk(port: u16, key: &str, path: &str, body: Option<(&str, &[u8])>, stop: &AtomicBool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
     let at = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut s = TcpStream::connect_timeout(&at, Duration::from_secs(3))?;
     s.set_nodelay(true)?;
     s.set_read_timeout(Some(Duration::from_millis(100)))?;
-    let (method, body) = if let Some(b) = body { ("POST", b) } else { ("GET", "") };
+    let (method, kind, body) = if let Some((k, b)) = body { ("POST", k, b) } else { ("GET", "application/json", &[][..]) };
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {key}\r\nContent-Type: {kind}\r\n\
 Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     s.write_all(head.as_bytes())?;
-    s.write_all(body.as_bytes())?;
+    s.write_all(body)?;
     let (mut r, mut buf, mut last) = (Reader::default(), [0u8; 8192], Instant::now());
     while !r.done {
         if stop.load(Ordering::Relaxed) {

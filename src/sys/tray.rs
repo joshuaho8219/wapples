@@ -174,6 +174,9 @@ impl TrayHost {
 
     /// Ask every running program to register its icon again.
     pub fn announce() {
+        if super::taskbar::skip('h') {
+            return;
+        }
         unsafe {
             let m = RegisterWindowMessageW(w!("TaskbarCreated"));
             let _ = SendNotifyMessageW(HWND_BROADCAST, m, WPARAM(0), LPARAM(0));
@@ -183,6 +186,9 @@ impl TrayHost {
     /// Programs take the topmost window of this class to be the taskbar, so ours must stay above
     /// Explorer's, which comes forward whenever Start and the like are opened.
     pub fn stay_first(&self) {
+        if super::taskbar::skip('i') {
+            return;
+        }
         unsafe {
             if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(self.hwnd) {
                 let _ =
@@ -325,19 +331,28 @@ unsafe extern "system" fn plain_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let forward = || match crate::sys::taskbar::explorer_tray() {
-        // A hung Explorer must not take us down with it.
-        Some(real) => send_timeout(real, msg, wp.0, lp.0, 1500).map(|r| r as isize),
-        None => None,
-    };
+    if (msg == WM_COPYDATA || msg == WM_ACTIVATEAPP || msg == WM_COMMAND || msg >= WM_USER) && crate::log::verbose() {
+        let what = if msg == WM_COPYDATA && lp.0 != 0 { (*(lp.0 as *const COPYDATASTRUCT)).dwData } else { 0 };
+        crate::log!("tray: {msg:#x} {:#x} {:#x} {what}", wp.0, lp.0);
+    }
+    let forward =
+        || match crate::sys::taskbar::explorer_tray().filter(|_| !crate::sys::taskbar::skip(if msg == WM_COPYDATA { 'c' } else { 'a' })) {
+            // A hung Explorer must not take us down with it.
+            Some(real) => send_timeout(real, msg, wp.0, lp.0, 1500).map(|r| r as isize),
+            None => None,
+        };
     if msg == WM_COPYDATA && lp.0 != 0 {
         let cd = &*(lp.0 as *const COPYDATASTRUCT);
         let bytes = if cd.lpData.is_null() { &[][..] } else { std::slice::from_raw_parts(cd.lpData as *const u8, cd.cbData as usize) };
         match cd.dwData {
             // Our own request, back at our door: Explorer went away a moment ago.
             0 if ASKING.get() => return LRESULT(0),
+            0 if crate::sys::taskbar::skip('b') => return LRESULT(0),
             0 => {
                 if let Some(q) = wire::parse_appbar(bytes) {
+                    if crate::log::verbose() {
+                        crate::log!("appbar request {} for {:x} from {}", q.message, q.hwnd, q.process);
+                    }
                     return LRESULT(serve_appbar(&q));
                 }
             }

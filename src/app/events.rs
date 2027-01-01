@@ -322,6 +322,24 @@ impl App {
             Ev::Request(ipc::WALLPAPER, what) => self.cx.cmd(Cmd::SetWallpaper(what)),
             Ev::Request(ipc::ALARMS, _) => self.plan_alarm(),
             Ev::Request(ipc::RESET, _) => self.cx.cmd(Cmd::ResetSettings),
+            Ev::Request(ipc::LAUNCH, aumid) => {
+                let cx = &mut self.cx;
+                let Some(k) = cx.apps.register_id(&aumid) else { return shell::open_app(&aumid) };
+                let there = !cx.desk.of(&k).is_empty();
+                cx.cmd(if there { Cmd::ActivateApp(k) } else { Cmd::Launch(k) });
+            }
+            Ev::Request(ipc::ARRANGE, what) => {
+                let (h, to) = what.split_once(' ').unwrap_or_default();
+                let to = match to {
+                    "left" => Region::Left,
+                    "right" => Region::Right,
+                    "center" => Region::Center,
+                    _ => Region::Fill,
+                };
+                if let Ok(h) = h.parse() {
+                    self.cx.cmd(Cmd::Arrange(h, to));
+                }
+            }
             Ev::Request(ipc::QUIT, _) => self.cx.cmd(Cmd::Quit),
             Ev::Request(ipc::PIN, aumid) => {
                 let cx = &mut self.cx;

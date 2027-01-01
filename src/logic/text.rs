@@ -64,6 +64,16 @@ pub fn url_encode(s: &str) -> String {
     o
 }
 
+/// Anything at all, in letters and digits only.
+pub fn hex(s: &str) -> String {
+    s.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn unhex(s: &str) -> Option<String> {
+    let b: Option<Vec<u8>> = s.as_bytes().chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect();
+    String::from_utf8(b?).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

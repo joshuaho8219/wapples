@@ -167,7 +167,7 @@ pub fn main(args: &[String]) -> i32 {
         return 2;
     };
     let given = args.get(2).cloned().unwrap_or_default();
-    let what = if o.many { folder::tidy(&given) } else { given };
+    let what = if o.many && !given.starts_with("text:") { folder::tidy(&given) } else { given };
     unsafe {
         // Two copies started at the same moment must not both become the app.
         let turn = CreateMutexW(None, false, &HSTRING::from(format!("Local\\Wapples.{}.Start", o.id))).inspect(|m| {
@@ -414,6 +414,12 @@ impl Host {
         }
         if self.o.id == "clock" && what == "ring" {
             return clock::due().iter().for_each(|d| self.open(d));
+        }
+        // Set from elsewhere, which takes no window.
+        if self.o.id == "clock" && what.starts_with("set:") {
+            clock::set(what);
+            self.wins.iter_mut().for_each(|w| w.dirty = true);
+            return;
         }
         if self.o.id == "screenshot" && !what.contains(':') {
             // Again while it is open already is for ending it.

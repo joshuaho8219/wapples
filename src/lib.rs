@@ -10,6 +10,8 @@ pub mod settings;
 #[macro_use]
 pub mod log;
 #[cfg(windows)]
+pub mod ai;
+#[cfg(windows)]
 pub mod app;
 #[cfg(windows)]
 pub mod apps;

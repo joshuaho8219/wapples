@@ -85,6 +85,8 @@ impl Talk {
         json!({
             "messages": all,
             "tools": tools(small),
+            // Small models say that they do something instead of doing it, unless they have to use a tool.
+            "tool_choice": if small && !matches!(recent.last(), Some(Said::Came(..))) { "required" } else { "auto" },
             "stream": true,
             "cache_prompt": true,
             "temperature": 0.4,
@@ -247,14 +249,14 @@ pub fn tools(small: bool) -> Value {
     let either = |v: &[&str]| json!({"type": "string", "enum": v});
     let percent = json!({"percent": number()});
     let length = json!({"minutes": number(), "seconds": number(), "label": text()});
-    let time = json!({"hour": number(), "minute": number(), "label": text()});
+    let time = json!({"time": {"type": "string", "description": "HH:MM by the 24-hour clock"}, "label": text()});
     let media = json!({"action": either(&["play", "pause", "skip", "go_back"])});
     let places = json!({"to": either(&["left", "right", "full", "center", "minimize"])});
     let mut all = json!([
         one("open_app", "Open an app by its name, such as Calculator, or switch to it.", json!({"name": text()}), &["name"]),
         one(
             "open_settings",
-            "Open a page of System Settings, such as wifi, bluetooth, display, sound, battery, wallpaper, keyboard.",
+            "Show a page of the settings of this PC, such as wifi, bluetooth, display, sound, battery, wallpaper, keyboard.",
             json!({"page": text()}),
             &["page"]
         ),
@@ -266,7 +268,7 @@ pub fn tools(small: bool) -> Value {
         one("set_dark_mode", "Switch dark mode on, or off for light mode.", json!({"on": {"type": "boolean"}}), &["on"]),
         one("media", "Play, pause or skip the song or video that is playing, or go back to the one before.", media, &["action"]),
         one("set_timer", "Ring after so many minutes, for a countdown or to remind the user in 20 minutes.", length, &[]),
-        one("set_alarm", "Ring at a time of day, such as 7:30, today or tomorrow. The hour is 0 to 23.", time, &["hour", "minute"]),
+        one("set_alarm", "Ring at a time of day, today or tomorrow.", time, &["time"]),
         one("make_note", "Write a sticky note. Only when the user asks to note something down.", json!({"text": text()}), &["text"]),
         one("arrange_window", "Move the window being used.", places, &["to"]),
         one("take_screenshot", "Take a picture of the screen.", json!({}), &[]),
@@ -327,11 +329,8 @@ pub fn deed(c: &Call) -> Result<Deed, String> {
             Deed::Timer(secs.round() as u32, text("label"))
         }
         "set_alarm" => {
-            let (h, m) = (number("hour").ok_or("hour is missing")?, number("minute").unwrap_or(0.0));
-            if !(0.0..24.0).contains(&h) || !(0.0..60.0).contains(&m) {
-                return Err("there is no such time of day".into());
-            }
-            Deed::Alarm(h as u32, m as u32, text("label"))
+            let (h, m) = clock(&need("time")?).ok_or("time has to be HH:MM")?;
+            Deed::Alarm(h, m, text("label"))
         }
         "make_note" => Deed::Note(need("text")?),
         "arrange_window" => Deed::Window(match text("to").as_str() {
@@ -346,6 +345,23 @@ pub fn deed(c: &Call) -> Result<Deed, String> {
         "computer_status" => Deed::Status,
         other => return Err(format!("there is no tool called {other}")),
     })
+}
+
+/// A time of day, as people and models write it: 7:30, 18:00, 7 pm, 07:30:00, 7.30 AM.
+fn clock(t: &str) -> Option<(u32, u32)> {
+    let t = t.trim().to_lowercase();
+    // The date may come first.
+    let t =
+        t.rsplit(['t', ' ']).find(|p| p.starts_with(|c: char| c.is_ascii_digit())).map_or(t.as_str(), |p| &t[t.rfind(p).unwrap_or(0)..]);
+    let mut numbers = t.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty());
+    let (h, m) = (numbers.next()?.parse::<u32>().ok()?, numbers.next().map_or(Some(0), |m| m.parse::<u32>().ok())?);
+    let (after, before) = (t.contains("pm") || t.contains("p.m"), t.contains("am") || t.contains("a.m"));
+    let h = match h {
+        12 if before => 0,
+        1..=11 if after => h + 12,
+        h => h,
+    };
+    (h < 24 && m < 60).then_some((h, m))
 }
 
 /// An address to open, if that is what these words are, and it leads to the web. Anything else is for a
@@ -423,10 +439,14 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
         assert_eq!(deed(&call("mute_sound", r#"{"muted":"true"}"#)), Ok(Deed::Mute(true)));
         assert_eq!(deed(&call("take_screenshot", "")), Ok(Deed::Screenshot));
         assert_eq!(deed(&call("set_timer", r#"{"seconds":90}"#)), Ok(Deed::Timer(90, String::new())));
-        assert_eq!(deed(&call("set_alarm", r#"{"hour":7,"minute":"30"}"#)), Ok(Deed::Alarm(7, 30, String::new())));
-        for (name, args) in
-            [("open_app", "{}"), ("set_timer", "{}"), ("set_alarm", r#"{"hour":25}"#), ("format_disk", "{}"), ("open_app", "{nonsense")]
-        {
+        assert_eq!(deed(&call("set_alarm", r#"{"time":"7:30"}"#)), Ok(Deed::Alarm(7, 30, String::new())));
+        for (name, args) in [
+            ("open_app", "{}"),
+            ("set_timer", "{}"),
+            ("set_alarm", r#"{"time":"25:00"}"#),
+            ("format_disk", "{}"),
+            ("open_app", "{nonsense"),
+        ] {
             assert!(deed(&call(name, args)).is_err(), "{name} {args}");
         }
     }
@@ -437,7 +457,7 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
         for t in all.as_array().unwrap() {
             let name = t.pointer("/function/name").unwrap().as_str().unwrap();
             let args = json!({"name": "x", "page": "x", "query": "x", "words": "x", "percent": 1, "on": true, "muted": true, "action": "play", "minutes": 1,
-                "hour": 1, "minute": 1, "text": "x", "to": "left"});
+                "time": "18:00", "text": "x", "to": "left"});
             assert!(deed(&call(name, &args.to_string())).is_ok(), "{name}");
         }
     }
@@ -461,6 +481,24 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
         // One question that is longer than everything allowed is asked all the same.
         let t = Talk { said: vec![Said::User("z".repeat(20_000))] };
         assert!(t.request("", false, false).len() > 20_000);
+    }
+
+    #[test]
+    fn times_of_day() {
+        for (t, want) in [
+            ("7:30", Some((7, 30))),
+            ("18:00", Some((18, 0))),
+            ("07:05:00", Some((7, 5))),
+            ("6 pm", Some((18, 0))),
+            ("12:15 AM", Some((0, 15))),
+            ("12 PM", Some((12, 0))),
+            ("2027-01-02T07:30", Some((7, 30))),
+            ("24:00", None),
+            ("7:75", None),
+            ("noon", None),
+        ] {
+            assert_eq!(clock(t), want, "{t}");
+        }
     }
 
     #[test]
