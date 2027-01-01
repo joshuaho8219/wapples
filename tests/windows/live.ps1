@@ -90,6 +90,11 @@ Close-Settings
 $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); $tf.SetBounds($dx - 380, 700, 760, 360); $tf.Show(); Wait-Form 40; $c1 = Pixel $dx $dy
 $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 60, 220); Wait-Form 30; $c2 = Pixel $dx $dy; "the dock over a green window: $c1, once that is blue: $c2"; Shot "09-dock-over-window"
 Check "the dock shows a window under it, and its changes" ((Is-Green $c1) -and (Is-Blue $c2))
+# Another one that opens right there, and then goes away without anybody using either of them
+$tn = New-Object System.Windows.Forms.Form; $tn.FormBorderStyle = "None"; $tn.StartPosition = "Manual"; $tn.ShowInTaskbar = $false; $tn.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); $tn.SetBounds($dx - 300, 720, 600, 340)
+$tn.Show(); $a = Until { Wait-Form 4; Is-Green (Pixel $dx $dy) } 6; $c1 = Pixel $dx $dy; $tn.Activate(); Wait-Form 10
+[U]::MoveWindow($tn.Handle, 300, 100, 400, 300, $true) | Out-Null; $b = Until { Wait-Form 4; Is-Blue (Pixel $dx $dy) } 6; "a new window under it: $c1, and once that is elsewhere: $(Pixel $dx $dy)"
+Check "and one that opens under it, until that goes" ($a -and $b); $tn.Close()
 $tf.SetBounds(300, 200, 900, 560); Wait-Form 30
 Check "no frozen corners over a live wallpaper" ([U]::Surfaces("Corner") -eq 0)
 

@@ -136,6 +136,20 @@ impl Desk {
         seen
     }
 
+    /// A window has moved. Returns false if it is none of those that matter.
+    pub fn moved(&mut self, h: isize) -> bool {
+        if let Some(o) = self.others.iter_mut().find(|o| o.0 == h) {
+            o.1 = window_rect(hw(h));
+            return true;
+        }
+        h == self.active || self.wins.iter().any(|w| w.hwnd == h)
+    }
+
+    /// Every window there is something to see of.
+    pub fn all(&self) -> impl Iterator<Item = isize> + '_ {
+        self.wins.iter().filter(|w| !w.minimized).map(|w| w.hwnd).chain(self.others.iter().map(|o| o.0))
+    }
+
     /// A program added or removed a window's taskbar button itself.
     pub fn list(&mut self, h: isize, on: bool) {
         if on {

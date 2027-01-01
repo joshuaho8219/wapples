@@ -151,7 +151,8 @@ impl Form {
     fn of(h: HWND) -> Form {
         let zoomed = unsafe { IsZoomed(h).as_bool() };
         let style = style(h) & (WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME).0;
-        let full = !zoomed && style & WS_CAPTION.0 != WS_CAPTION.0 && on_monitor(h).is_some_and(|m| window_rect(h).covers(&m.rect));
+        // Some keep a title bar while they fill the screen, where nobody can see it.
+        let full = !zoomed && on_monitor(h).is_some_and(|m| window_rect(h).covers(&m.rect));
         Form { zoomed, cramped: zoomed && !has_headroom(h, STRIP), full, style, dpi: unsafe { GetDpiForWindow(h) } }
     }
 }

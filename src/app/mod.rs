@@ -731,10 +731,9 @@ impl App {
         buttons.retain(|h| unsafe { IsWindow(Some(hw(h))).as_bool() });
         let fg = unsafe { id(GetForegroundWindow()) };
         let active = desk.set_active(fg);
-        if active {
-            // On the desktop there is no active window, but its icons can still be peeked at.
-            self.hooks.follow(hw(if self.cx.desk.active != 0 { self.cx.desk.active } else { fg }));
-        }
+        // On the desktop there is no active window, but its icons can still be peeked at.
+        let front = hw(if desk.active != 0 { desk.active } else { fg });
+        self.hooks.follow(front, desk.all());
         if seen == desk::Seen::Windows || active {
             self.dock.sync(&mut self.cx);
             if self.dock.outgrown() {

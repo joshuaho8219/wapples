@@ -515,8 +515,9 @@ fn desks() -> Vec<isize> {
 
 /// The windows that lie elsewhere. Without these the compositor has nothing to do when one of them
 /// changes. It goes by the window that others belong to, so those count as well, but a window only lies
-/// elsewhere if everything that belongs to it does.
-fn elsewhere(place: &IRect) -> Vec<isize> {
+/// elsewhere if everything that belongs to it does. The second list is of those that are here, from the
+/// highest down.
+fn elsewhere(place: &IRect) -> (Vec<isize>, Vec<isize>) {
     struct Sort<'a> {
         place: &'a IRect,
         here: Vec<isize>,
@@ -544,7 +545,7 @@ fn elsewhere(place: &IRect) -> Vec<isize> {
     s.there.retain(|w| !s.here.contains(w));
     s.there.sort_unstable();
     s.there.dedup();
-    s.there
+    (s.there, s.here)
 }
 
 /// What it takes to have views, and pictures of them.
@@ -568,6 +569,8 @@ struct View {
     /// The number of the part with all windows, and which ones it goes without.
     windows: isize,
     without: Option<Vec<isize>>,
+    /// The windows that were there then.
+    with: Vec<isize>,
     place: IRect,
     _target: IDCompositionTarget,
     _pane: Pane,
@@ -692,6 +695,7 @@ impl Studio {
                 parts,
                 windows: id,
                 without: None,
+                with: vec![],
                 place: p.region,
                 _target: target,
                 _pane: pane,
@@ -712,13 +716,15 @@ impl Studio {
     /// Have a view show the windows that lie there, and the ones that are yet to come. The desktop is not one
     /// of them, for it has a part of its own.
     fn sort(&self, v: &mut View) -> Result<()> {
-        // Windows 10 does not take a window in again that has been left out once. It sends pictures all the time
-        // anyway, so there is nothing to be gained from leaving any out.
-        let mut out = if win::os_build() >= 22000 { elsewhere(&v.place) } else { vec![] };
+        let (mut out, here) = elsewhere(&v.place);
         out.extend(&v.desks);
-        if v.without.as_ref() == Some(&out) {
+        // Windows 10 shows the windows that there were when it was asked, and has to be asked again for any other.
+        let other = win::os_build() < 22000 && v.with != here;
+        let same = v.without.as_ref() == Some(&out);
+        if same && !other {
             return Ok(());
         }
+        v.with = here;
         let p = &v.place;
         let src = RECT { left: p.l, top: p.t, right: p.r, bottom: p.b };
         let size = SIZE { cx: v.whole.r, cy: v.whole.b };
@@ -728,7 +734,9 @@ impl Studio {
             self.dcomp.Commit()?;
         }
         v.without = Some(out);
-        v.changed.get_or_insert_with(Instant::now);
+        if !same {
+            v.changed.get_or_insert_with(Instant::now);
+        }
         Ok(())
     }
 }

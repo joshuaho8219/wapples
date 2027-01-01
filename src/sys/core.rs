@@ -5,7 +5,7 @@ use super::win::*;
 use crate::event::{push, Ev};
 use crate::geom::IRect;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -303,11 +303,11 @@ static CORE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::ne
 
 pub struct EventHooks {
     fixed: Vec<HWINEVENTHOOK>,
-    /// Position changes of the active window's thread only. A global hook would wake us for
+    /// Position changes, by the threads that show something. A hook for all there are would wake us for
     /// every mouse movement on the system.
-    follow: Option<(u32, HWINEVENTHOOK)>,
+    follow: HashMap<u32, HWINEVENTHOOK>,
     /// Keyboard focus inside File Explorer, while it is the active window.
-    files: Option<HWINEVENTHOOK>,
+    files: Option<(u32, HWINEVENTHOOK)>,
     shell: Option<HWINEVENTHOOK>,
 }
 
@@ -324,6 +324,12 @@ fn hook(lo: u32, hi: u32, pid: u32, tid: u32) -> HWINEVENTHOOK {
     unsafe { SetWinEventHook(lo, hi, None, Some(on_event), pid, tid, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) }
 }
 
+fn unhook(k: HWINEVENTHOOK) {
+    unsafe {
+        let _ = UnhookWinEvent(k);
+    }
+}
+
 impl EventHooks {
     pub fn new(core: HWND) -> EventHooks {
         CORE.store(id(core), std::sync::atomic::Ordering::Relaxed);
@@ -334,39 +340,36 @@ impl EventHooks {
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_OBJECT_PARENTCHANGE, EVENT_OBJECT_PARENTCHANGE),
         ];
-        EventHooks { fixed: fixed.iter().map(|&(a, b)| hook(a, b, 0, 0)).collect(), follow: None, files: None, shell: None }
+        EventHooks { fixed: fixed.iter().map(|&(a, b)| hook(a, b, 0, 0)).collect(), follow: HashMap::new(), files: None, shell: None }
     }
 
-    pub fn follow(&mut self, h: HWND) {
-        let (_, tid) = window_pid(h);
-        if self.follow.as_ref().is_some_and(|f| f.0 == tid) {
-            return;
-        }
-        self.unfollow();
-        if tid != 0 {
-            self.follow = Some((tid, hook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, 0, tid)));
-            if crate::sys::explorer::is_explorer(h) {
-                // Each Explorer tab runs on a thread of its own, so listen to the whole process.
-                self.files = Some(hook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, window_pid(h).0, 0));
+    /// Hear of it when one of these windows moves, the first of which is the one being used.
+    pub fn follow(&mut self, front: HWND, rest: impl Iterator<Item = isize>) {
+        let mut threads: HashSet<u32> = rest.map(|h| window_pid(hw(h)).1).collect();
+        let (pid, tid) = window_pid(front);
+        threads.insert(tid);
+        threads.remove(&0);
+        self.follow.retain(|t, k| {
+            let keep = threads.contains(t);
+            if !keep {
+                unhook(*k);
             }
+            keep
+        });
+        for t in threads {
+            self.follow.entry(t).or_insert_with(|| hook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, 0, t));
         }
-    }
-
-    fn unfollow(&mut self) {
-        for k in self.follow.take().map(|f| f.1).into_iter().chain(self.files.take()) {
-            unsafe {
-                let _ = UnhookWinEvent(k);
-            }
+        let files = Some(pid).filter(|p| *p != 0 && crate::sys::explorer::is_explorer(front));
+        if self.files.as_ref().map(|f| f.0) != files {
+            self.files.take().into_iter().for_each(|f| unhook(f.1));
+            // Each Explorer tab runs on a thread of its own, so listen to the whole process.
+            self.files = files.map(|p| (p, hook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, p, 0)));
         }
     }
 
     /// Watch for Explorer showing its taskbar again, or bringing it forward.
     pub fn watch_taskbar(&mut self, on: bool) {
-        if let Some(k) = self.shell.take() {
-            unsafe {
-                let _ = UnhookWinEvent(k);
-            }
-        }
+        self.shell.take().into_iter().for_each(unhook);
         if let Some(t) = crate::sys::taskbar::explorer_tray().filter(|_| on) {
             self.shell = Some(hook(EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER, 0, window_pid(t).1));
         }
@@ -375,11 +378,7 @@ impl EventHooks {
 
 impl Drop for EventHooks {
     fn drop(&mut self) {
-        self.unfollow();
-        for k in self.fixed.drain(..).chain(self.shell.take()) {
-            unsafe {
-                let _ = UnhookWinEvent(k);
-            }
-        }
+        let follow = self.follow.drain().map(|f| f.1).chain(self.files.take().map(|f| f.1));
+        self.fixed.drain(..).chain(self.shell.take()).chain(follow).for_each(unhook);
     }
 }

@@ -371,12 +371,13 @@ impl App {
                 self.cx.after(Tick::WindowsChanged, 0.0);
             }
             EVENT_OBJECT_FOCUS => self.check_space(),
-            EVENT_OBJECT_LOCATIONCHANGE if hwnd == self.cx.desk.active => {
-                if !self.cx.timers.pending(Tick::Overlap) {
-                    self.cx.after(Tick::Overlap, 0.15);
+            EVENT_OBJECT_LOCATIONCHANGE => {
+                // Widgets may move all the time, and the one being used is what somebody is looking at.
+                let wait = if hwnd == self.cx.desk.active { 0.15 } else { 0.3 };
+                if self.cx.desk.moved(hwnd) && self.cx.timers.at(Tick::Overlap).is_none_or(|t| t > self.cx.now + wait) {
+                    self.cx.after(Tick::Overlap, wait);
                 }
             }
-            EVENT_OBJECT_LOCATIONCHANGE => {}
             // This is how a wallpaper that moves gets behind the icons.
             EVENT_OBJECT_PARENTCHANGE => self.cx.after(Tick::Widgets, 0.4),
             _ => {

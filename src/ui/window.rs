@@ -627,6 +627,9 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
         // Whatever Windows has made of the above in the end.
         WM_WINDOWPOSCHANGING if !hangs_over(h) && IsZoomed(h).as_bool() && !IsIconic(h).as_bool() => {
             let p = &mut *(lp.0 as *mut WINDOWPOS);
+            if crate::log::verbose() {
+                crate::log!("maximised: {},{} {}x{} {:#x}", p.x, p.y, p.cx, p.cy, p.flags.0);
+            }
             if p.flags.0 & (SWP_NOSIZE.0 | SWP_NOMOVE.0) == 0 {
                 let to = RECT { left: p.x, top: p.y, right: p.x + p.cx, bottom: p.y + p.cy };
                 if let Some(m) = monitor_info(MonitorFromRect(&to, MONITOR_DEFAULTTONEAREST)) {
@@ -637,6 +640,9 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
         }
         WM_WINDOWPOSCHANGED => {
             let p = &*(lp.0 as *const WINDOWPOS);
+            if crate::log::verbose() && IsZoomed(h).as_bool() && !hangs_over(h) {
+                crate::log!("maximised at {},{} {}x{} {:#x}, {:?}", p.x, p.y, p.cx, p.cy, p.flags.0, window_rect(h));
+            }
             if !IsIconic(h).as_bool() {
                 if p.flags.0 & SWP_NOSIZE.0 == 0 {
                     push(hid, Ev::Resized);
