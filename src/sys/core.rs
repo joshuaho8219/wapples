@@ -62,8 +62,26 @@ fn make(class: PCWSTR) -> Result<HWND> {
 
 /// Hand a request to a running Finder. Returns false if there is none.
 pub fn ask_finder(code: u32, text: &str) -> bool {
+    ask(FINDER_CLASS, code, text)
+}
+
+/// The same, from the Finder to the dock and menu bar.
+pub fn ask_main(code: u32, text: &str) -> bool {
+    ask(CLASS, code, text)
+}
+
+/// Tell a running Finder to close its windows.
+pub fn close_finder() {
     unsafe {
-        let Ok(h) = FindWindowW(FINDER_CLASS, None) else { return false };
+        if let Ok(h) = FindWindowW(FINDER_CLASS, None) {
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+fn ask(class: PCWSTR, code: u32, text: &str) -> bool {
+    unsafe {
+        let Ok(h) = FindWindowW(class, None) else { return false };
         let _ = AllowSetForegroundWindow(window_pid(h).0);
         let w = wide(text);
         let d = COPYDATASTRUCT { dwData: code as usize, cbData: (w.len() * 2) as u32, lpData: w.as_ptr() as *mut _ };

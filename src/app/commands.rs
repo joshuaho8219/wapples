@@ -21,14 +21,32 @@ impl App {
         self.cx.cfg.finder && key == apps::exe_key(&shell::explorer_path())
     }
 
-    /// Open a folder in the Finder. Returns false for anything that is not one.
-    fn open_folder(&self, t: &str) -> bool {
-        let own = t.starts_with("shell:") && !t.contains(r"AppsFolder\");
-        let folder = self.cx.cfg.finder && (own || folder::is_path(t) && std::path::Path::new(t).is_dir());
-        if folder {
+    /// Open a file, a folder or an address. Folders go to the Finder, if it is in charge of them.
+    fn open(&self, t: &str) {
+        let shell_folder = t.starts_with("shell:") && !t.contains(r"AppsFolder\");
+        let on_disk = folder::is_path(t) || t.starts_with("::");
+        if self.cx.cfg.finder && shell_folder {
             crate::finder::show(t, false);
+        } else if self.cx.cfg.finder && on_disk {
+            crate::finder::open(t);
+        } else if t.starts_with("::") {
+            shell::open(&format!("shell:{t}"), None, None);
+        } else {
+            shell::open(t, None, None);
         }
-        folder
+    }
+
+    /// Preview a file chosen in one of our own windows.
+    fn peek_at(&mut self, path: String, toggle: bool) {
+        let open = self.peek.is_some();
+        if toggle && open {
+            (self.peek, self.peeking) = (None, None);
+        } else if (toggle || open) && folder::is_path(&path) && self.peek.as_ref().is_none_or(|p| p.path != path) {
+            let gen = self.peeking.as_ref().map_or(1, |p| p.1 + 1);
+            let (w, h) = Peek::limit(&self.cx);
+            self.peeking = Some((path.clone(), gen));
+            self.cx.work.send(Job::Preview { gen, path, w, h });
+        }
     }
 
     pub(super) fn launch(&mut self, key: &str) {
@@ -158,11 +176,8 @@ impl App {
                     self.dock.sync(cx);
                 }
             }
-            Cmd::Open(t) => {
-                if !self.open_folder(&t) {
-                    shell::open(&t, None, None);
-                }
-            }
+            Cmd::Open(t) => self.open(&t),
+            Cmd::Peek(p, toggle) => self.peek_at(p, toggle),
             Cmd::OpenWith(k, files) => {
                 if let Some(p) = k.strip_prefix("runas:") {
                     shell::open(p, None, Some("runas"));
@@ -173,10 +188,9 @@ impl App {
                 }
             }
             Cmd::Jump(key, e) => {
-                if e.file && self.open_folder(&e.target) {
-                    return;
+                if cx.cfg.finder && e.file && std::path::Path::new(&e.target).is_dir() {
+                    return crate::finder::show(&e.target, false);
                 }
-                let cx = &mut self.cx;
                 // Recent files open with the app they are listed under, if it is a plain program.
                 let plain = cx.apps.get(&key).is_some_and(|a| !a.path.is_empty() && !a.aumid.contains('!'));
                 if e.file && plain {
@@ -188,8 +202,12 @@ impl App {
             }
             Cmd::Reveal(p) if cx.cfg.finder => crate::finder::show(&p, true),
             Cmd::Reveal(p) => shell::reveal(&p),
-            // Only the Finder itself sends these, and it deals with them too.
-            Cmd::File(_) => {}
+            // Of the files here, only those on the desktop are ours to deal with.
+            Cmd::File(c) => {
+                if let Some(d) = &self.desktop {
+                    d.run(c);
+                }
+            }
             Cmd::WebSearch(q) => shell::open(&cx.cfg.web_engine.url(&q), None, None),
             Cmd::TrashFiles(v) => {
                 shell::move_to_trash(v);

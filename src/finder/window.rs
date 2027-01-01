@@ -110,6 +110,8 @@ pub struct FileWindow {
     pub dirty: bool,
     pub closing: bool,
     gens: u32,
+    /// Where everything was when last written to the log.
+    told: String,
 }
 
 impl FileWindow {
@@ -163,6 +165,7 @@ impl FileWindow {
             dirty: true,
             closing: false,
             gens: 0,
+            told: String::new(),
         };
         let _ = f.win.fit(&cx.gpu, k);
         f.open(cx, sh, place, vec![]);
@@ -348,6 +351,9 @@ impl FileWindow {
             if wanted.1 {
                 self.start_rename(cx, first);
             }
+        } else if self.view == View::Gallery && self.cols[col].picks.set.is_empty() && !self.cols[col].files.is_empty() {
+            // There is always something on show in the gallery.
+            self.cols[col].picks.only(0);
         } else if !wanted.0.is_empty() && !fresh {
             // Just made, and not there yet: look for it next time.
             self.cols[col].wanted = wanted;
@@ -438,9 +444,13 @@ impl FileWindow {
 
     pub fn found(&mut self, gen: u32, entries: Vec<Entry>, done: bool) {
         if self.found.as_ref().is_some_and(|f| f.1 == gen) {
+            let gallery = self.view == View::Gallery;
             let c = self.col_mut();
             c.files.extend(entries);
             c.loading = !done;
+            if gallery && c.picks.set.is_empty() && !c.files.is_empty() {
+                c.picks.only(0);
+            }
             self.dirty = true;
         }
     }
@@ -451,7 +461,7 @@ impl FileWindow {
         let (elsewhere, paths) = (key_down(VK_CONTROL), self.picked());
         let files: Vec<Entry> = self.col().files.iter().filter(|e| paths.contains(&e.path)).cloned().collect();
         if self.place() == folder::BIN {
-            sh.todo.push(Todo::Verb { win: self.win.id(), about: About::Items(paths), verb: "properties" });
+            sh.todo.push(Todo::Verb { win: self.win.id(), about: About::Items(paths), verb: "properties".into() });
             return;
         }
         if let [e] = files.as_slice() {
@@ -478,7 +488,7 @@ impl FileWindow {
                 }
             } else {
                 // Inside an archive or on a phone, only the shell knows how.
-                sh.todo.push(Todo::Verb { win: self.win.id(), about: About::Items(vec![e.path]), verb: "open" });
+                sh.todo.push(Todo::Verb { win: self.win.id(), about: About::Items(vec![e.path]), verb: "open".into() });
             }
         }
     }
@@ -529,7 +539,7 @@ impl FileWindow {
         let some = !paths.is_empty();
         let on_disk = folder::is_path(&place);
         let about = if some { About::Items(paths.clone()) } else { About::Folder(place.clone()) };
-        let mut verb = |v: &'static str, a: About| sh.todo.push(Todo::Verb { win, about: a, verb: v });
+        let mut verb = |v: &str, a: About| sh.todo.push(Todo::Verb { win, about: a, verb: v.into() });
         match c {
             FileCmd::Open if some => self.open_files(cx, sh),
             FileCmd::OpenWith(p) => {
@@ -562,6 +572,7 @@ impl FileWindow {
             FileCmd::Copy if some => verb("copy", about),
             FileCmd::Cut if some => verb("cut", about),
             FileCmd::Paste => verb("paste", About::Folder(place)),
+            FileCmd::Undo if on_disk => verb("undo", About::Folder(place)),
             FileCmd::Duplicate if some && on_disk => {
                 let names: Vec<(String, String)> = paths
                     .iter()
@@ -616,6 +627,9 @@ impl FileWindow {
             FileCmd::Go(p) => self.go(cx, sh, &p),
             FileCmd::View(v) => {
                 self.set_view(cx, v);
+                if v == View::Columns {
+                    self.picked_changed(cx, sh);
+                }
                 sh.prefs.view = v;
                 sh.prefs.save();
             }
@@ -671,42 +685,16 @@ impl FileWindow {
                 f("Get Info", FileCmd::Info),
             ];
         }
-        let mut v = vec![f("Open", FileCmd::Open)];
-        match one {
-            Some(e) if e.is_place() => v.push(f("Open in New Window", FileCmd::OpenNew)),
-            Some(e) if matches!(e.class, Class::Document | Class::Visual) => {
-                let with = sh.openers.entry(e.extension()).or_insert_with(|| folder::openers(&e.path));
-                let items = with.iter().map(|(n, p)| f(n, FileCmd::OpenWith(p.clone()))).collect::<Vec<_>>();
-                v.push(Item::sub("Open With", items));
-            }
-            Some(e) if e.extension() == ".exe" => {
-                v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", e.path), vec![])))
-            }
-            _ => {}
-        }
         if place == folder::APPS {
-            v.extend([Item::separator(), Item::new("Keep in Dock", Cmd::File(FileCmd::Keep))]);
+            let mut v = vec![f("Open", FileCmd::Open)];
+            if let Some(id) = one.and_then(|e| e.path.strip_prefix(folder::APPS)) {
+                v.extend([Item::separator(), Item::new("Keep in Dock", Cmd::Pin(id.trim_start_matches('\\').into()))]);
+            }
             v.extend(more);
             return v;
         }
-        let name = one.map_or(format!("{n} Items"), |e| format!("“{}”", short(&e.name)));
-        v.push(Item::separator());
-        v.push(f("Move to Trash", FileCmd::Trash).key("Del").enabled(on_disk || self.finding()));
-        v.push(Item::separator());
-        v.push(f("Get Info", FileCmd::Info).key("Alt+Enter"));
-        v.push(f("Rename", FileCmd::Rename).key("F2").enabled(one.is_some()));
-        v.push(f(&format!("Compress {name}"), FileCmd::Compress).enabled(on_disk));
-        v.push(f("Duplicate", FileCmd::Duplicate).key("Ctrl+D").enabled(on_disk));
-        v.push(f("Make Shortcut", FileCmd::Shortcut));
-        v.push(f("Quick Look", FileCmd::Look).key("Space"));
-        v.push(Item::separator());
-        v.push(f(&format!("Copy {name}"), FileCmd::Copy).key("Ctrl+C"));
-        v.push(f("Copy as Path", FileCmd::CopyPath));
-        if one.is_some_and(|e| e.class == Class::Folder) {
-            v.extend([Item::separator(), f("Open in Terminal", FileCmd::Terminal)]);
-        }
-        v.extend(more);
-        v
+        let with = one.map(|e| sh.openers.entry(e.extension()).or_insert_with(|| openers_of(e)).as_slice());
+        file_items(one, n, on_disk, on_disk || self.finding(), with.unwrap_or(&[]))
     }
 
     fn pop_up(&self, cx: &mut Ctx, items: Vec<Item>, anchor: IRect, place: At) {
@@ -836,7 +824,8 @@ impl FileWindow {
                 }
                 self.dirty = true;
             }
-            Ev::Changed => cx.after(Tick::FilesReload, 0.12),
+            // Changes can come without a pause, as while a file is being downloaded.
+            Ev::Changed if !cx.timers.pending(Tick::FilesReload) => cx.after(Tick::FilesReload, 0.15),
             Ev::Command(id) => {
                 if let Some(c) = super::menu::command(id) {
                     cx.cmd(Cmd::File(c));
@@ -1085,7 +1074,7 @@ impl FileWindow {
             }
             Hit::Eject(i) => {
                 if let Some(p) = sh.locations.get(i).map(|p| p.path.clone()) {
-                    sh.todo.push(Todo::Verb { win: self.win.id(), about: About::Items(vec![p]), verb: "eject" });
+                    sh.todo.push(Todo::Verb { win: self.win.id(), about: About::Items(vec![p]), verb: "eject".into() });
                 }
             }
             Hit::Header(s) => {
@@ -1232,6 +1221,7 @@ impl FileWindow {
             VK_X if ctrl => FileCmd::Cut,
             VK_V if ctrl => FileCmd::Paste,
             VK_A if ctrl => FileCmd::SelectAll,
+            VK_Z if ctrl => FileCmd::Undo,
             VK_D if ctrl => FileCmd::Duplicate,
             VK_F if ctrl => FileCmd::Find,
             VK_E if ctrl => FileCmd::Find,
@@ -1284,8 +1274,24 @@ impl FileWindow {
             self.draw(cx, sh);
             super::menu::refresh(self.menu, self, sh);
             self.placed();
+            if !busy && crate::log::verbose() {
+                self.report();
+            }
         }
         busy
+    }
+
+    fn report(&mut self) {
+        let at = |i: usize| {
+            let p = self.screen(self.grip(i));
+            format!("{}={},{}", self.col().files[i].name, (p.l + p.r) / 2, (p.t + p.b) / 2)
+        };
+        let v: Vec<String> = (0..self.col().files.len().min(40)).map(at).collect();
+        let now = format!("finder at {}: {}", self.col().title, v.join("; "));
+        if now != self.told {
+            crate::log!("{now}");
+            self.told = now;
+        }
     }
 }
 
@@ -1297,6 +1303,50 @@ impl Drop for FileWindow {
             let _ = DestroyMenu(self.menu);
         }
     }
+}
+
+/// Programs to offer for a file, if it is of a kind that has any.
+pub fn openers_of(e: &Entry) -> Vec<(String, String)> {
+    if matches!(e.class, Class::Document | Class::Visual) {
+        folder::openers(&e.path)
+    } else {
+        vec![]
+    }
+}
+
+/// What can be done with picked files. `one` is the only one picked, if it is; `here` says that they
+/// are in a folder on a disk, where copies and archives can go beside them.
+pub fn file_items(one: Option<&Entry>, n: usize, here: bool, trash: bool, with: &[(String, String)]) -> Vec<Item> {
+    let f = |n: &str, c: FileCmd| Item::new(n, Cmd::File(c));
+    let mut v = vec![f("Open", FileCmd::Open)];
+    match one {
+        Some(e) if e.is_place() => v.push(f("Open in New Window", FileCmd::OpenNew)),
+        Some(e) if matches!(e.extension().as_str(), ".exe" | ".bat" | ".cmd" | ".lnk") => {
+            v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", e.path), vec![])))
+        }
+        _ if !with.is_empty() => {
+            v.push(Item::sub("Open With", with.iter().map(|(n, p)| f(n, FileCmd::OpenWith(p.clone()))).collect()));
+        }
+        _ => {}
+    }
+    let name = one.map_or(format!("{n} Items"), |e| format!("“{}”", short(&e.name)));
+    v.push(Item::separator());
+    v.push(f("Move to Trash", FileCmd::Trash).key("Del").enabled(trash));
+    v.push(Item::separator());
+    v.push(f("Get Info", FileCmd::Info).key("Alt+Enter"));
+    v.push(f("Rename", FileCmd::Rename).key("F2").enabled(one.is_some() && trash));
+    v.push(f(&format!("Compress {name}"), FileCmd::Compress).enabled(here));
+    v.push(f("Duplicate", FileCmd::Duplicate).key("Ctrl+D").enabled(here));
+    v.push(f("Make Shortcut", FileCmd::Shortcut));
+    v.push(f("Quick Look", FileCmd::Look).key("Space"));
+    v.push(Item::separator());
+    v.push(f(&format!("Copy {name}"), FileCmd::Copy).key("Ctrl+C"));
+    v.push(f("Copy as Path", FileCmd::CopyPath));
+    if one.is_some_and(|e| e.class == Class::Folder) {
+        v.extend([Item::separator(), f("Open in Terminal", FileCmd::Terminal)]);
+    }
+    v.extend([Item::separator(), f("More Options…", FileCmd::More)]);
+    v
 }
 
 fn title_for(place: &str) -> String {

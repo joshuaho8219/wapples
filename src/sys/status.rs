@@ -235,6 +235,16 @@ pub fn wants_less_motion() -> bool {
     !on.as_bool()
 }
 
+/// A program is reading the screen aloud, or making it larger, and needs windows it can look into.
+pub fn screen_reader() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let mut on = BOOL(0);
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETSCREENREADER, 0, Some(&mut on as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    on.as_bool()
+}
+
 pub fn os_name() -> String {
     let b = os_build();
     let ver = super::reg::read_string(super::reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "DisplayVersion")

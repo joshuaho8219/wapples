@@ -25,6 +25,12 @@ pub fn write(msg: &str) {
     }
 }
 
+/// Say more than usual, such as where everything is on screen. The tests click on things by that.
+pub fn verbose() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("WAPPLES_VERBOSE").is_some())
+}
+
 #[macro_export]
 macro_rules! log {
     ($($a:tt)*) => { $crate::log::write(&format!($($a)*)) };

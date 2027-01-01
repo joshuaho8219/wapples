@@ -46,6 +46,7 @@ pub fn main() -> i32 {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             }
+            crate::sys::put_back();
             // Works even if the saved state is gone.
             if !taskbar::restore_if_needed(None) {
                 taskbar::show(None);
@@ -65,7 +66,7 @@ pub fn main() -> i32 {
             return 0;
         }
         "--quit" => return !core::command(ipc::QUIT) as i32,
-        "--files" | "--select" => {
+        "--files" | "--select" | "--errands" => {
             unsafe {
                 let _ = OleInitialize(None);
             }

@@ -14,7 +14,7 @@ use crate::event::{self, Ev, Tick};
 use crate::gfx::Gpu;
 use crate::logic::files::*;
 use crate::settings::*;
-use crate::sys::folder::{self, Place};
+use crate::sys::folder::{self, About, Change, Place};
 use crate::sys::win::*;
 use crate::sys::work::{Job, Reply};
 use crate::sys::*;
@@ -24,6 +24,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 pub use views::View;
 use window::FileWindow;
+pub use window::{file_items, openers_of};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -31,11 +32,12 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use work::*;
+pub use work::{Ask, Tell, Workers};
 
 /// What another process can ask for.
 const OPEN: u32 = 1;
 const SELECT: u32 = 2;
-const QUIT: u32 = 3;
+const RUN: u32 = 3;
 
 /// Something to do in a Finder window, from a menu or a key.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +55,8 @@ pub enum FileCmd {
     Cut,
     Paste,
     Duplicate,
+    /// Take back the last change to any file, as Ctrl+Z does in File Explorer.
+    Undo,
     Trash,
     PutBack,
     EmptyTrash,
@@ -66,7 +70,8 @@ pub enum FileCmd {
     Look,
     /// Something else was picked, and a preview that is open should follow.
     Follow,
-    Keep,
+    /// Put the desktop's icons in rows again, without gaps.
+    Tidy,
     Back,
     Ahead,
     Up,
@@ -82,6 +87,16 @@ pub enum FileCmd {
     Find,
     More,
     Close,
+}
+
+/// A job for the Finder's process that needs no window. Full menus and most commands load other
+/// programs' extensions, and changing files takes its time, so the desktop leaves both to it.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Errand {
+    Menu { about: About, at: (i32, i32) },
+    Verb { about: About, verb: String },
+    Change(Change),
+    Compress { dir: String, paths: Vec<String>, name: String },
 }
 
 /// Choices that carry over from one window to the next. Kept apart from the main settings file,
@@ -140,36 +155,84 @@ struct Host {
     last: f64,
     /// Nothing may close this while a menu or drag started from it is still running.
     held: bool,
+    /// Stay until then even without a window, in case there is more to do.
+    until: f64,
 }
 
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
 }
 
-/// Open a folder in the Finder, or show a file in its folder. Callable from any process.
+/// Open a folder in the Finder, or show a file in its folder.
 pub fn show(path: &str, select: bool) {
-    if !core::ask_finder(if select { SELECT } else { OPEN }, path) {
-        if let Ok(e) = std::env::current_exe() {
-            let _ = std::process::Command::new(e).args([if select { "--select" } else { "--files" }, path]).spawn();
+    let path = path.to_string();
+    // A Finder that is busy must not hold up the dock.
+    std::thread::spawn(move || {
+        if !core::ask_finder(if select { SELECT } else { OPEN }, &path) {
+            start_process(&[if select { "--select" } else { "--files" }, &path]);
         }
-    }
+    });
 }
 
-/// Close every window, as when Wapples is quitting.
-pub fn quit() {
-    core::ask_finder(QUIT, "");
+/// Open whatever this is: folders in the Finder, or else with its own program.
+pub fn open(path: &str) {
+    let path = path.to_string();
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::System::Com::*;
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        // A shortcut to a folder leads there, rather than to a window of File Explorer.
+        let to = if extension(&path) == ".lnk" { shell::read_shortcut(&path).map(|s| s.target).unwrap_or_default() } else { path.clone() };
+        let place = matches!(to.as_str(), folder::COMPUTER | folder::BIN | folder::NETWORK);
+        if place || folder::is_path(&to) && std::path::Path::new(&to).is_dir() {
+            show(&to, false);
+        } else if path.starts_with("::") {
+            // Other parts of the shell go by a number, which has to be marked as such.
+            shell::open(&format!("shell:{path}"), None, None);
+        } else {
+            shell::open(&path, None, None);
+        }
+        CoUninitialize();
+    });
+}
+
+/// Have the Finder's process do something that needs no window.
+pub fn run_errand(e: Errand) {
+    std::thread::spawn(move || {
+        let Ok(text) = serde_json::to_string(&e) else { return };
+        if core::ask_finder(RUN, &text) {
+            return;
+        }
+        start_process(&["--errands"]);
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if core::ask_finder(RUN, &text) {
+                return;
+            }
+        }
+        crate::log!("the finder did not start");
+    });
+}
+
+fn start_process(args: &[&str]) {
+    if let Err(e) = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(args).spawn()) {
+        crate::log!("could not start the finder: {e}");
+    }
 }
 
 /// Entry point of the process.
 pub fn main(args: &[String]) -> i32 {
-    let select = args.first().is_some_and(|a| a == "--select");
+    let what = match args[0].as_str() {
+        "--select" => SELECT,
+        "--errands" => RUN,
+        _ => OPEN,
+    };
     let path = args.get(1).cloned().unwrap_or_default();
     unsafe {
         // Two copies started at the same moment must not both become the Finder.
         let _turn = CreateMutexW(None, true, w!("Local\\Wapples.Finder.Start")).inspect(|m| {
             WaitForSingleObject(*m, 5000);
         });
-        if core::ask_finder(if select { SELECT } else { OPEN }, &path) {
+        if core::ask_finder(what, &path) {
             return 0;
         }
         let _ = SetCurrentProcessExplicitAppUserModelID(w!("Wapples.Finder"));
@@ -180,17 +243,24 @@ pub fn main(args: &[String]) -> i32 {
                 return 1;
             }
         };
-        event::push(id(core), Ev::Request(if select { SELECT } else { OPEN }, path));
+        event::push(id(core), Ev::Request(what, path));
         if let Ok(m) = _turn {
             let _ = ReleaseMutex(m);
         }
     }
     run();
+    // A window may be gone long before the copy that was started from it is complete.
+    busy::finish();
+    unsafe {
+        // Files copied here can still be pasted afterwards.
+        let _ = windows::Win32::System::Ole::OleFlushClipboard();
+    }
     0
 }
 
 fn start() -> Result<HWND> {
     let core = core::create_finder()?;
+    busy::begin();
     crate::ui::window::register();
     crate::ui::window::set_pump(pump);
     crate::ui::window::set_smallest(560, 320);
@@ -210,9 +280,9 @@ fn start() -> Result<HWND> {
         openers: HashMap::new(),
         todo: vec![],
     };
-    let host = Host { cx, sh, wins: vec![], menu: Menu::default(), peek: None, peeking: None, last: now(), held: false };
+    let host = Host { cx, sh, wins: vec![], menu: Menu::default(), peek: None, peeking: None, last: now(), held: false, until: 0.0 };
     HOST.with(|h| *h.borrow_mut() = Some(host));
-    dnd::set_resolver(|hwnd, x, y| HOST.with(|h| h.try_borrow().ok().and_then(|h| h.as_ref()?.target_at(hwnd, x, y))));
+    dnd::set_resolver(|hwnd, x, y| HOST.with(|h| h.try_borrow().ok().and_then(|h| h.as_ref()?.target_at(hwnd, x, y)).map(dnd::Onto::Into)));
     Ok(core)
 }
 
@@ -236,13 +306,13 @@ fn run() {
                 DispatchMessageW(&m);
             }
         }
-        let (busy, next, todo, quit) = HOST.with(|h| {
+        let (busy, next, todo) = HOST.with(|h| {
             let mut h = h.borrow_mut();
             let h = h.as_mut().unwrap();
             let busy = h.turn();
-            (busy, h.cx.timers.next(), std::mem::take(&mut h.sh.todo), h.wins.is_empty())
+            (busy, h.cx.timers.next(), std::mem::take(&mut h.sh.todo))
         });
-        if quit {
+        if todo.is_empty() && leave() {
             break;
         }
         // These run loops of their own, so nothing may be borrowed while they do.
@@ -269,11 +339,31 @@ fn run() {
     HOST.with(|h| h.borrow_mut().take());
 }
 
+/// Whether to end the process now. Once this says so, nobody can send it anything more.
+fn leave() -> bool {
+    HOST.with(|h| {
+        let mut h = h.borrow_mut();
+        let h = h.as_mut().unwrap();
+        if !h.wins.is_empty() || h.cx.now < h.until {
+            return false;
+        }
+        unsafe {
+            // Take in whatever is being sent at this moment.
+            let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
+            if event::waiting() {
+                return false;
+            }
+            let _ = DestroyWindow(h.cx.core);
+        }
+        true
+    })
+}
+
 fn perform(t: Todo) {
     let (win, r) = match t {
         Todo::Drag { win, paths } => (win, dnd::drag(hw(win), &paths)),
         Todo::Menu { win, about, at } => (win, folder::native_menu(hw(win), &about, at)),
-        Todo::Verb { win, about, verb } => (win, folder::verb(hw(win), &about, verb)),
+        Todo::Verb { win, about, verb } => (win, folder::verb(hw(win), &about, &verb)),
     };
     if let Err(e) = r {
         crate::log!("finder: {e}");
@@ -380,14 +470,22 @@ impl Host {
                     (self.peek, self.peeking) = (None, None);
                 }
             }
-            Ev::EndSession | Ev::Close => self.wins.clear(),
+            Ev::EndSession | Ev::Close => {
+                self.wins.clear();
+                self.until = 0.0;
+            }
             _ => {}
         }
     }
 
     fn request(&mut self, what: u32, path: &str) {
-        if what == QUIT {
-            self.wins.clear();
+        if what == RUN {
+            self.until = self.cx.now + 20.0;
+            // Wakes the process up to leave.
+            self.cx.after(Tick::Trim, 20.1);
+            if let Ok(e) = serde_json::from_str(path) {
+                self.errand(e);
+            }
             return;
         }
         let home = || folder::known(&FOLDERID_Profile).unwrap_or_else(|| folder::COMPUTER.into());
@@ -410,6 +508,15 @@ impl Host {
             return;
         }
         self.open(&place, if select { vec![path.to_string()] } else { vec![] });
+    }
+
+    fn errand(&mut self, e: Errand) {
+        match e {
+            Errand::Menu { about, at } => self.sh.todo.push(Todo::Menu { win: 0, about, at }),
+            Errand::Verb { about, verb } => self.sh.todo.push(Todo::Verb { win: 0, about, verb }),
+            Errand::Change(c) => folder::change(0, c, |_| {}),
+            Errand::Compress { dir, paths, name } => shell::compress(&dir, &paths, &name, |_| {}),
+        }
     }
 
     fn open(&mut self, place: &str, pick: Vec<String>) {
@@ -538,6 +645,9 @@ impl Host {
                 if let Some(p) = k.strip_prefix("runas:") {
                     shell::open(p, None, Some("runas"));
                 }
+            }
+            Cmd::Pin(k) => {
+                core::ask_main(crate::app::ipc::PIN, &k);
             }
             Cmd::File(FileCmd::NewWindow) => self.request(OPEN, ""),
             Cmd::File(FileCmd::NewWindowAt(p)) => self.open(&p, vec![]),

@@ -11,13 +11,15 @@ use crate::logic::framing::STRIP;
 use crate::settings::*;
 use crate::sys::appbar::AppBar;
 use crate::sys::core::EventHooks;
+use crate::sys::desktop as sys_desktop;
 use crate::sys::tray::TrayHost;
 use crate::sys::win::*;
 use crate::sys::work::{Job, Reply};
 use crate::sys::*;
-use crate::ui::bar::Bar;
+use crate::ui::bar::{Bar, HEIGHT};
 use crate::ui::calendar::Calendar;
 use crate::ui::control::Control;
+use crate::ui::desktop::{Area, Desktop};
 use crate::ui::dock::{covered, Dock};
 use crate::ui::frames::{windows_rounds, Frames, Wanted};
 use crate::ui::library::Library;
@@ -43,6 +45,8 @@ pub mod ipc {
     pub const LIBRARY: u32 = 4;
     pub const OVERVIEW: u32 = 5;
     pub const CONTROL: u32 = 6;
+    /// Sent with the name of an app to keep in the dock.
+    pub const PIN: u32 = 7;
 }
 
 const KEY_BASE: i32 = 100;
@@ -64,6 +68,10 @@ pub struct App {
     peeking: Option<(String, u32)>,
     prefs: Option<Prefs>,
     frames: Option<Frames>,
+    /// Mac-style icons on the desktop.
+    desktop: Option<Desktop>,
+    /// A thread that is still finishing what was begun on the desktop.
+    leaving: Option<std::thread::JoinHandle<()>>,
     /// Room for title strips at the top of displays that have no menu bar.
     bands: Vec<AppBar>,
     corners: Vec<(Window, CornerAction)>,
@@ -121,6 +129,8 @@ impl App {
             peeking: None,
             prefs: None,
             frames: None,
+            desktop: None,
+            leaving: None,
             bands: vec![],
             corners: vec![],
             applied: Settings::default(),
@@ -141,6 +151,7 @@ impl App {
         };
         app.cx.read_theme();
         app.take_over();
+        app.claim_win_e();
         app.start_tray();
         app.refresh_windows();
         if app.cx.cfg.dock.pins.is_none() {
@@ -180,12 +191,26 @@ impl App {
             self.cx.cfg.restore.owner = std::process::id();
             // Record how to undo this before doing it.
             self.save();
-            if !self.guarded {
-                taskbar::spawn_guardian();
-                self.guarded = true;
-            }
+            self.guard();
             taskbar::hide();
             self.hooks.watch_taskbar(true);
+        }
+    }
+
+    /// See to it that someone puts Windows back even if this process is killed.
+    fn guard(&mut self) {
+        if !std::mem::replace(&mut self.guarded, true) {
+            taskbar::spawn_guardian();
+        }
+    }
+
+    /// Win+E opens whichever file manager the dock does.
+    fn claim_win_e(&mut self) {
+        if self.cx.cfg.finder {
+            self.guard();
+            win_e::claim();
+        } else {
+            win_e::release();
         }
     }
 
@@ -242,7 +267,11 @@ impl App {
     }
 
     fn shutdown(&mut self) {
-        crate::finder::quit();
+        core::close_finder();
+        win_e::release();
+        if let Some(mut d) = self.desktop.take() {
+            self.leaving = d.stop();
+        }
         self.close_panels();
         self.search = None;
         self.library = None;
@@ -259,6 +288,10 @@ impl App {
         self.cx.tray = None;
         self.hand_back();
         self.save();
+        if let Some(t) = self.leaving.take() {
+            // Files dropped on the desktop may still be on their way there.
+            let _ = t.join();
+        }
         crate::log!("stopped");
     }
 
@@ -324,6 +357,42 @@ impl App {
             calm: status::wants_less_motion(),
             round: windows_rounds(cx.gpu.software),
         });
+    }
+
+    /// Tell the thread that looks after the desktop where icons may go, and how they should look.
+    fn sync_desktop(&mut self) {
+        let cx = &self.cx;
+        if !cx.cfg.desktop.icons || !sys_desktop::icons_wanted() || status::screen_reader() {
+            if let Some(mut d) = self.desktop.take() {
+                self.leaving = d.stop();
+            }
+            return;
+        }
+        let strip = if cx.cfg.windows.frames { STRIP } else { 0.0 };
+        let area = |m: &Monitor| {
+            let bar = self.bars.iter().any(|b| b.monitor.handle == m.handle);
+            let top = m.rect.t + if bar { (HEIGHT * m.scale).round() as i32 } else { 1 };
+            // Windows are kept clear of the menu bar by the height of their strip. Icons need not be.
+            let free = (m.work.t - (strip * m.scale).round() as i32).max(top);
+            Area { sheet: irect(m.rect.l, top, m.rect.r, m.rect.b - 1), icons: irect(m.work.l, free, m.work.r, m.work.b), k: m.scale }
+        };
+        let w = crate::ui::desktop::Wanted {
+            areas: monitors().iter().map(area).collect(),
+            icon: cx.cfg.desktop.size,
+            accent: cx.accent,
+            no_bin: cx.cfg.dock.enabled && cx.cfg.dock.show_trash,
+            composed: cx.gpu.dcomp.is_some(),
+        };
+        if w.areas.is_empty() {
+            return;
+        }
+        if self.desktop.is_none() {
+            self.guard();
+            self.desktop = Some(Desktop::start(self.cx.gpu.caption(), self.cx.work.tx.clone(), id(self.cx.core)));
+        }
+        if let Some(d) = &mut self.desktop {
+            d.want(w);
+        }
     }
 
     fn relayout_bars(&mut self) {
@@ -530,6 +599,9 @@ impl App {
         if theme || new.glass != old.glass || new.font != old.font || new.accent != old.accent {
             self.theme_changed();
         }
+        if new.finder != old.finder {
+            self.claim_win_e();
+        }
         if new.shortcuts != old.shortcuts {
             self.register_keys();
         }
@@ -542,6 +614,11 @@ impl App {
             self.setup_bars();
             self.sync_frames();
             self.cx.after(Tick::Edges, 1.0);
+        }
+        if (&new.desktop, &new.dock, &new.bar, &new.windows, &new.accent) != (&old.desktop, &old.dock, &old.bar, &old.windows, &old.accent)
+        {
+            // Once the edges of the screen have settled.
+            self.cx.after(Tick::Desktop, 0.6);
         }
         self.check_space();
         self.applied = self.cx.cfg.clone();
@@ -590,7 +667,8 @@ impl App {
         self.check_fullscreen();
         self.update_live(false);
         self.check_space();
-        if self.peek.is_some() && !explorer::is_explorer(unsafe { GetForegroundWindow() }) {
+        let fg = unsafe { GetForegroundWindow() };
+        if self.peek.is_some() && !explorer::is_explorer(fg) && class_name(fg) != "WapplesDesktop" {
             self.peek = None;
         }
     }
@@ -657,6 +735,10 @@ impl App {
         self.sync_frames();
         if let Some(f) = &self.frames {
             f.font(self.cx.gpu.caption());
+        }
+        if let Some(d) = &self.desktop {
+            d.font(self.cx.gpu.caption());
+            self.cx.after(Tick::Desktop, 0.1);
         }
         self.status_changed();
     }

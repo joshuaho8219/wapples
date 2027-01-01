@@ -57,6 +57,17 @@ public static class U {
     while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero) if (Owner(h).ToLower() == "explorer") return h;
     return IntPtr.Zero;
   }
+  // Explorer's own list of desktop icons.
+  public static IntPtr DeskList() {
+    foreach (string top in new[] { "Progman", "WorkerW" }) {
+      IntPtr h = IntPtr.Zero;
+      while ((h = FindWindowEx(IntPtr.Zero, h, top, null)) != IntPtr.Zero) {
+        IntPtr v = FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (v != IntPtr.Zero) return FindWindowEx(v, IntPtr.Zero, "SysListView32", null);
+      }
+    }
+    return IntPtr.Zero;
+  }
   public static bool Taskbar() { IntPtr h = Tray(); return h != IntPtr.Zero && IsWindowVisible(h); }
   // How many of Wapples' own surfaces with this name are on screen.
   public static int Surfaces(string name) {
@@ -168,6 +179,20 @@ function Chord([int[]]$vks) {
   $ext = { param($k) if ($k -in 0x25, 0x26, 0x27, 0x28, 0x5B) { 1 } else { 0 } }
   foreach ($k in $vks) { [U]::keybd_event($k, 0, (& $ext $k), [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
   [array]::Reverse($vks); foreach ($k in $vks) { [U]::keybd_event($k, 0, 2 + (& $ext $k), [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
+}
+function Close-It($h) { $r = [IntPtr]::Zero; [U]::SendMessageTimeout($h, 0x10, [IntPtr]::Zero, $null, 2, 2000, [ref]$r) | Out-Null; Start-Sleep 1 }
+function Type($s) { [System.Windows.Forms.SendKeys]::SendWait($s) }
+function Double($x, $y) { Click $x $y; Start-Sleep -Milliseconds 60; Click $x $y }
+# Middle of a file's picture, as last written to the log by the desktop or the Finder
+function Place($what, $name) {
+  $l = Last-Log $what
+  if ("$l" -match "(?:: |; )$([regex]::Escape($name))=(-?\d+),(-?\d+)") { , @([int]$Matches[1], [int]$Matches[2]) } else { Write-Host "no $name in: $l"; , @(0, 0) }
+}
+# Wait for something to become true, for as long as a slow machine may need
+function Until([scriptblock]$what, $secs = 8) {
+  $end = (Get-Date).AddSeconds($secs)
+  while ((Get-Date) -lt $end) { if (& $what) { return $true }; Start-Sleep -Milliseconds 200 }
+  [bool](& $what)
 }
 $script:fail = 0
 function Check($what, $ok) { if ($ok) { "PASS  $what" } else { "FAIL  $what"; $script:fail++ } }

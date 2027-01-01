@@ -2,8 +2,10 @@
 
 use crate::ctx::*;
 use crate::event::{Btn, Ev, Tick};
+use crate::finder::FileCmd;
 use crate::geom::*;
 use crate::gfx::*;
+use crate::logic::files::SortBy;
 use crate::logic::framing::STRIP;
 use crate::logic::icons;
 use crate::logic::text::duration;
@@ -78,6 +80,11 @@ pub struct Bar {
     orange: Option<(u32, ID2D1Bitmap1)>,
     suspended: bool,
     dirty: bool,
+}
+
+/// What to call the desktop: on a Mac it belongs to the Finder.
+fn ground_name(cx: &Ctx) -> String {
+    if cx.cfg.finder && cx.cfg.desktop.icons { "Finder" } else { "Desktop" }.into()
 }
 
 impl Bar {
@@ -197,7 +204,7 @@ impl Bar {
         };
         put(&mut x, What::Logo, String::new(), TEXT, 0.0, 38.0);
         let active = cx.desk.active_win().cloned();
-        let name = active.as_ref().map_or("Desktop".to_string(), |a| cx.apps.name(&a.key));
+        let name = active.as_ref().map_or_else(|| ground_name(cx), |a| cx.apps.name(&a.key));
         put(&mut x, What::App, name.clone(), BOLD, 10.0, 0.0);
         if cx.cfg.bar.app_menus {
             let native = active.as_ref().map(|a| menus::titles(a.hwnd)).unwrap_or_default();
@@ -207,6 +214,9 @@ impl Bar {
                 put(&mut x, What::File, "File".into(), TEXT, 10.0, 0.0);
                 put(&mut x, What::Edit, "Edit".into(), TEXT, 10.0, 0.0);
                 if explorer {
+                    if active.is_none() && cx.cfg.desktop.icons {
+                        put(&mut x, What::View, "View".into(), TEXT, 10.0, 0.0);
+                    }
                     put(&mut x, What::Go, "Go".into(), TEXT, 10.0, 0.0);
                 } else {
                     put(&mut x, What::View, "View".into(), TEXT, 10.0, 0.0);
@@ -509,11 +519,48 @@ impl Bar {
         let win = cx.desk.active_win();
         let hwnd = win.map_or(0, |w| w.hwnd);
         let key = win.map(|w| w.key.clone()).unwrap_or_default();
-        let name = if key.is_empty() { "Desktop".to_string() } else { cx.apps.name(&key) };
+        let name = if key.is_empty() { ground_name(cx) } else { cx.apps.name(&key) };
         let keys = |label: &str, hint: &str, k: &[VIRTUAL_KEY]| Item::new(label, Cmd::Keys(k.to_vec())).key(hint);
         let ctrl = |label: &str, hint: &str, k: VIRTUAL_KEY| keys(label, hint, &[VK_LCONTROL, k]);
         let any = hwnd != 0;
+        // On the desktop, these are about the icons that are there.
+        let f = |n: &str, c: FileCmd| Item::new(n, Cmd::File(c));
         match what {
+            What::File if !any && cx.cfg.desktop.icons => vec![
+                Item::new("New Window", Cmd::Open("shell:UsersFilesFolder".into())).key("Win+E"),
+                f("New Folder", FileCmd::NewFolder).key("Ctrl+Shift+N"),
+                Item::separator(),
+                f("Open", FileCmd::Open).key("Enter"),
+                f("Get Info", FileCmd::Info).key("Alt+Enter"),
+                f("Rename", FileCmd::Rename).key("F2"),
+                f("Duplicate", FileCmd::Duplicate).key("Ctrl+D"),
+                f("Compress", FileCmd::Compress),
+                f("Make Shortcut", FileCmd::Shortcut),
+                f("Quick Look", FileCmd::Look).key("Space"),
+                Item::separator(),
+                f("Move to Trash", FileCmd::Trash).key("Del"),
+            ],
+            What::Edit if !any && cx.cfg.desktop.icons => vec![
+                f("Undo", FileCmd::Undo).key("Ctrl+Z"),
+                Item::separator(),
+                f("Cut", FileCmd::Cut).key("Ctrl+X"),
+                f("Copy", FileCmd::Copy).key("Ctrl+C"),
+                f("Paste", FileCmd::Paste).key("Ctrl+V"),
+                f("Copy as Path", FileCmd::CopyPath).key("Ctrl+Shift+C"),
+                f("Select All", FileCmd::SelectAll).key("Ctrl+A"),
+                Item::separator(),
+                keys("Clipboard History", "Win+V", &[VK_LWIN, VK_V]),
+            ],
+            What::View if !any && cx.cfg.desktop.icons => vec![
+                f("Clean Up", FileCmd::Tidy),
+                f("Sort by Name", FileCmd::Sort(SortBy::Name)),
+                f("Sort by Date", FileCmd::Sort(SortBy::Date)),
+                f("Sort by Size", FileCmd::Sort(SortBy::Size)),
+                f("Sort by Kind", FileCmd::Sort(SortBy::Kind)),
+                Item::separator(),
+                f("Refresh", FileCmd::Refresh).key("F5"),
+                Item::new("Icon Size…", Cmd::Settings("Windows")),
+            ],
             What::Logo => vec![
                 Item::new("About This PC", Cmd::Open("ms-settings:about".into())),
                 Item::separator(),

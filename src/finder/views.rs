@@ -121,6 +121,16 @@ impl FileWindow {
         rect(cell.x + 2.0, cell.y + self.icon + 10.0, cell.w - 4.0, LINE * 2.0 + 2.0)
     }
 
+    /// The part of a file to take hold of: its picture, or the start of its line.
+    pub fn grip(&self, i: usize) -> Rect {
+        let r = self.file_rect(self.at, i);
+        match self.view {
+            View::Icons => self.icon_rect(r),
+            View::List | View::Columns => rect(r.x + 8.0, r.y, 90.0, r.h),
+            View::Gallery => r,
+        }
+    }
+
     pub fn in_label(&self, c: usize, i: usize, x: f32, y: f32) -> bool {
         let r = self.file_rect(c, i);
         match self.view {
@@ -394,7 +404,7 @@ impl FileWindow {
                     c.fill_round(r, 8.0, ink.alpha(if on { 0.13 } else { 0.06 }));
                 }
                 // The accent keeps its colour on glass only if it stands out there.
-                let tint = if (cx.accent.luma() - luma).abs() > 0.22 { cx.accent } else { ink };
+                let tint = if (cx.accent.luma() - luma).abs() > 0.30 { cx.accent } else { ink.alpha(0.78) };
                 c.symbol(p.sym, rect(r.x + 9.0, r.cy() - 8.5, 17.0, 17.0), tint);
                 let room = r.w - 40.0 - if p.eject { 22.0 } else { 0.0 };
                 c.text(&p.name, rect(r.x + 33.0, r.y, room, r.h), Style::new(13.0).medium(), ink.alpha(0.92));

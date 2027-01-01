@@ -5,6 +5,7 @@ use super::jumplist::Section;
 use super::services::*;
 use super::shell::{self, IconSource, InstalledApp};
 use super::wall::{WallJob, WallResult};
+use crate::ctx::Cmd;
 use crate::geom::IRect;
 use crate::logic::icons::{finished, Drawn};
 use crate::logic::pixels::Pixels;
@@ -84,6 +85,10 @@ pub enum Reply {
         hwnd: isize,
         at: IRect,
     },
+    /// Commands from a thread that has something to show.
+    Do(Vec<Cmd>),
+    /// One of our own windows got or lost the keyboard, which Windows does not tell us.
+    Focus,
     /// The glass backdrop changed under a live surface.
     LiveFrame,
     /// Screen capture stopped working.

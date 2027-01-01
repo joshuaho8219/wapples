@@ -144,6 +144,12 @@ impl Apps {
         key
     }
 
+    /// The key of an installed app, from the name it has under `shell:AppsFolder`.
+    pub fn register_id(&mut self, aumid: &str) -> Option<String> {
+        let i = *self.by_id.get(&aumid.to_lowercase())?;
+        Some(self.register_installed(i))
+    }
+
     pub fn register_pin(&mut self, p: &Pin) -> String {
         let key = if !p.aumid.is_empty() && (is_own_identity(&p.aumid) || p.path.is_empty()) { id_key(&p.aumid) } else { exe_key(&p.path) };
         if !p.aumid.is_empty() {

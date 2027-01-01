@@ -158,8 +158,9 @@ impl Strip<'_> {
         };
         for y in 0..(m + tall) {
             let sy = (y - m) as f32 + 0.5;
-            // The window's own shadow takes over level with its top edge.
+            // The window's own shadow takes over level with its top edge, where it has one.
             let shaded = y < m + self.above;
+            let fade = clamp01((m + self.above - y) as f32 / (self.above as f32 * 0.85).max(1.0));
             for x in 0..w {
                 // The long middle part is the same all the way across.
                 if sy > r.max(1.0) && x > m + 1 && x < m + self.w - 2 {
@@ -174,7 +175,7 @@ impl Strip<'_> {
                 if cover < 1.0 && shaded {
                     // Cast from a little lower down, so it is faintest along the top.
                     let s = dist(sx, sy - 5.0 * k).max(0.0);
-                    px[3] = fall[(s as usize).min(fall.len() - 1)] * clamp01((reach - s) / (reach * 0.5).max(1.0));
+                    px[3] = fall[(s as usize).min(fall.len() - 1)] * clamp01((reach - s) / (reach * 0.5).max(1.0)) * fade;
                 }
                 if cover > 0.0 {
                     let line = clamp01(1.0 - (d + 0.9).abs()) * edge.a;

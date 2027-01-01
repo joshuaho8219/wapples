@@ -124,6 +124,9 @@ pub fn guard(pid: u32) {
     }
     await_explorer();
     restore_if_needed(Some(pid));
+    if !super::core::running() {
+        super::put_back();
+    }
 }
 
 /// Wait a while for Explorer, which may have gone down together with us.

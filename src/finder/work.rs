@@ -7,7 +7,7 @@ use crate::logic::pixels::Pixels;
 use crate::sys::folder::{self, Place};
 use crate::sys::picture;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::*;
 use std::sync::{Arc, Condvar, Mutex};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -63,6 +63,8 @@ pub enum Tell {
 struct Pile {
     list: Mutex<Vec<(String, u32, Entry)>>,
     bell: Condvar,
+    /// Nobody is waiting for pictures any more.
+    over: AtomicBool,
 }
 
 pub struct Workers {
@@ -120,6 +122,9 @@ impl Workers {
             let (key, size, entry) = {
                 let mut l = mine.list.lock().unwrap();
                 while l.is_empty() {
+                    if mine.over.load(Ordering::Relaxed) {
+                        return;
+                    }
                     l = mine.bell.wait(l).unwrap();
                 }
                 l.pop().unwrap()
@@ -148,6 +153,12 @@ impl Workers {
             let _ = tx.send(t);
             crate::sys::core::wake(core);
         }
+    }
+
+    /// Have a file's picture drawn.
+    pub fn draw(&self, key: String, size: u32, e: &Entry) {
+        self.pile.list.lock().unwrap().push((key, size, e.clone()));
+        self.pile.bell.notify_one();
     }
 
     pub fn stop_search(&self) {
@@ -187,6 +198,16 @@ impl Workers {
                 tell(Tell::Found { win, gen, entries: batch, done: true });
             }
         });
+    }
+}
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        self.stop_search();
+        self.pile.over.store(true, Ordering::Relaxed);
+        let mut l = self.pile.list.lock().unwrap();
+        l.clear();
+        self.pile.bell.notify_all();
     }
 }
 
@@ -247,5 +268,5 @@ impl Pictures {
 pub enum Todo {
     Drag { win: isize, paths: Vec<String> },
     Menu { win: isize, about: folder::About, at: (i32, i32) },
-    Verb { win: isize, about: folder::About, verb: &'static str },
+    Verb { win: isize, about: folder::About, verb: String },
 }

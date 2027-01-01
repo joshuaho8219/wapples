@@ -85,7 +85,8 @@ Check "dragging to the edge snaps" ((Rect $n1)[2] -eq $W / 2)
 Check "a snapped window keeps its strip" ([U]::Strip($n1) -ne [IntPtr]::Zero)
 $f = Rect $n1; Drag ($f[0] + 300) ($f[1] + 4) 800 400 30; Start-Sleep 1; "pulled away: $([U]::Frame($n1))"
 Check "pulling it away restores its size" ((Rect $n1)[2] - (Rect $n1)[0] -eq $wide)
-$f = Rect $n1; Drag ($f[0] + 300) ($f[1] + 4) 900 2 30; Start-Sleep 1.5; Check "dragging to the top fills the screen" ([U]::IsZoomed($n1))
+$f = Rect $n1; Drag ($f[0] + 300) ($f[1] + 4) 900 2 30; Start-Sleep 1.5; "filled: $([U]::Frame($n1))"
+Check "dragging to the top fills the screen" ([U]::IsZoomed($n1) -and (Rect $n1)[0] -eq 0 -and (Rect $n1)[2] -eq $W)
 $f = Rect $n1; Drag 900 50 1000 420 30; Start-Sleep 1; "pulled down: $([U]::Frame($n1))"
 Check "pulling a zoomed window down restores it" ((-not [U]::IsZoomed($n1)) -and (Rect $n1)[2] - (Rect $n1)[0] -eq $wide)
 # Keyboard and double click

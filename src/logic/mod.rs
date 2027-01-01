@@ -4,6 +4,7 @@ pub mod appid;
 pub mod art;
 pub mod cal;
 pub mod calc;
+pub mod desk;
 pub mod docklayout;
 pub mod files;
 pub mod framing;

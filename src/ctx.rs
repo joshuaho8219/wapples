@@ -52,6 +52,8 @@ pub enum Cmd {
     /// Something to do in the Finder.
     File(FileCmd),
     Reveal(String),
+    /// Preview a file. True to open or close the preview, false to follow along if one is open.
+    Peek(String, bool),
     WebSearch(String),
     TrashFiles(Vec<String>),
     EmptyTrash,

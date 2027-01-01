@@ -110,6 +110,8 @@ impl App {
                         cx.cmd(Cmd::Menu(MenuRequest { items: tile_menu(hwnd), anchor: at, place: Place::Below, owner: 5 }));
                     }
                 }
+                Reply::Do(v) => cx.cmds.extend(v),
+                Reply::Focus => cx.after(Tick::WindowsChanged, 0.0),
                 Reply::LiveFailed => {
                     self.live = None;
                     self.live_failed = true;
@@ -289,6 +291,14 @@ impl App {
                 }
                 _ => {}
             },
+            Ev::Request(ipc::PIN, aumid) => {
+                let cx = &mut self.cx;
+                let Some(k) = cx.apps.register_id(&aumid) else { return };
+                let pins = cx.cfg.dock.pins.clone().unwrap_or_default();
+                if !pins.iter().any(|p| cx.apps.register_pin(p) == k) {
+                    cx.cmd(Cmd::Pin(k));
+                }
+            }
             Ev::Close | Ev::EndSession => self.quit = true,
             _ => {}
         }
@@ -330,6 +340,10 @@ impl App {
             // Built-in wallpapers have a version for each mode.
             let t = self.cx.cfg.wallpaper.theme.clone();
             self.use_wallpaper(&t);
+        }
+        if matches!(what, "ShellState" | "SHELLSTATE" | "") || what == format!("#{}", SPI_SETSCREENREADER.0) {
+            // "Show desktop icons" may have been switched on or off.
+            self.cx.after(Tick::Desktop, 0.3);
         }
         if what == "intl" {
             self.relayout_bars();
@@ -410,6 +424,7 @@ impl App {
             Tick::IndexApps => cx.work.send(Job::IndexApps),
             Tick::Backdrop => cx.reload_backdrops(),
             Tick::LiveStop => self.stop_live(),
+            Tick::Desktop => self.sync_desktop(),
             Tick::Overlap => {
                 self.check_fullscreen();
                 self.update_live(true);
@@ -448,6 +463,9 @@ impl App {
                 } else {
                     self.hand_back();
                 }
+                if let Some(d) = &self.desktop {
+                    d.look();
+                }
                 self.dock.register_bar();
                 self.bars.iter_mut().for_each(Bar::register);
                 self.bands.iter_mut().for_each(AppBar::register);
@@ -462,6 +480,7 @@ impl App {
                     if again {
                         self.cx.after(Tick::Edges, 1.5);
                     }
+                    self.sync_desktop();
                 }
             }
             Tick::DisplaySettled => {

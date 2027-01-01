@@ -42,6 +42,8 @@ fn menus() -> Vec<(&'static str, Vec<(&'static str, FileCmd)>)> {
         (
             "&Edit",
             vec![
+                ("&Undo\tCtrl+Z", FileCmd::Undo),
+                (LINE, none.clone()),
                 ("Cu&t\tCtrl+X", FileCmd::Cut),
                 ("&Copy\tCtrl+C", FileCmd::Copy),
                 ("&Paste\tCtrl+V", FileCmd::Paste),
@@ -123,7 +125,7 @@ pub fn refresh(m: HMENU, w: &FileWindow, sh: &Shared) {
     let (back, ahead) = w.can();
     for (i, (_, c)) in menus().into_iter().flat_map(|m| m.1).enumerate() {
         let can = match &c {
-            FileCmd::NewFolder | FileCmd::Paste => on_disk,
+            FileCmd::NewFolder | FileCmd::Paste | FileCmd::Undo => on_disk,
             FileCmd::Terminal => on_disk,
             FileCmd::Compress | FileCmd::Duplicate => some && on_disk,
             FileCmd::Open | FileCmd::Shortcut | FileCmd::Trash | FileCmd::Cut | FileCmd::Copy | FileCmd::Look => some,

@@ -247,6 +247,21 @@ impl Default for Windows {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
+pub struct Desktop {
+    /// Show what is on the desktop the way a Mac does, in place of Explorer's own icons.
+    pub icons: bool,
+    /// Size of a picture, in DIPs.
+    pub size: f32,
+}
+
+impl Default for Desktop {
+    fn default() -> Self {
+        Desktop { icons: true, size: 64.0 }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
 pub struct Shortcuts {
     pub search: Hotkey,
     pub overview: Hotkey,
@@ -326,6 +341,7 @@ pub struct Settings {
     pub dock: Dock,
     pub bar: Bar,
     pub windows: Windows,
+    pub desktop: Desktop,
     /// Open folders in the Finder rather than in File Explorer.
     pub finder: bool,
     pub search_files: bool,
@@ -351,6 +367,7 @@ impl Default for Settings {
             dock: Dock::default(),
             bar: Bar::default(),
             windows: Windows::default(),
+            desktop: Desktop::default(),
             finder: true,
             search_files: true,
             web_engine: WebEngine::default(),
@@ -372,6 +389,7 @@ impl Settings {
         fix(&mut self.glass.tint, 0.0, 1.0, 0.42);
         fix(&mut self.glass.refraction, 0.0, 1.0, 0.6);
         fix(&mut self.dock.icon_size, 28.0, 96.0, 50.0);
+        fix(&mut self.desktop.size, 40.0, 112.0, 64.0);
         fix(&mut self.dock.magnification, 1.0, 2.2, 1.45);
     }
 

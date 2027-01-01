@@ -17,7 +17,7 @@ use crate::logic::pixels::Pixels;
 use crate::sys::caption::Caption;
 use crate::sys::win::*;
 use crate::sys::work::Reply;
-use crate::ui::window::{set_cursor, Window};
+use crate::ui::window::{set_cursor, show_pixels, Window};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc::*;
@@ -497,13 +497,6 @@ fn grab(r: IRect) -> Option<Pixels> {
     Some(Pixels { w: r.w() as u32, h: r.h() as u32, data: d.pixels().to_vec() })
 }
 
-fn show_pixels(h: HWND, p: &Pixels, at: (i32, i32)) {
-    if let Ok(d) = Dib::new(p.w as i32, p.h as i32) {
-        d.write(&p.data);
-        let _ = d.push_at(h, at);
-    }
-}
-
 /// Corner radius, and the smaller one used where Windows draws square corners for it to cover.
 const CORNER: f32 = 18.0;
 const CORNER_SQUARE: f32 = 12.0;
@@ -538,6 +531,22 @@ struct Drag {
     edge: Option<u32>,
     /// The part of the screen it would fill if let go now.
     zone: Option<(Zone, IRect)>,
+    /// Where it was last told to go. It gets there in its own time.
+    sent: (i32, i32),
+}
+
+impl Drag {
+    /// Give the last step a moment to arrive, so that it does not undo what comes next.
+    fn arrive(&self) {
+        let h = hw(self.target);
+        for _ in 0..12 {
+            let r = window_rect(h);
+            if (r.l, r.t) == self.sent {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -810,7 +819,7 @@ impl Deck {
         let new = match self.find(id(fg)).or_else(|| self.find(root)) {
             Some(i) => id(self.frames[i].target),
             // One of our own panels: whatever was in use still is.
-            None if window_pid(fg).0 == std::process::id() => old,
+            None if window_pid(fg).0 == std::process::id() && class_name(fg) != "WapplesDesktop" => old,
             None => 0,
         };
         for f in self.frames.iter_mut().filter(|f| f.shown) {
@@ -1023,7 +1032,7 @@ impl Deck {
         let sprite = self.sprites.entry((bits, (k * 100.0) as u32)).or_insert_with(|| Rc::new(lights(&look, k))).clone();
         let room = f.at.w() - ((FIRST + PITCH * 2.0 + 18.0) * k * 2.0) as i32;
         if self.frames[i].label.as_ref().is_none_or(|l| l.0 != room) {
-            let px = (room > 20).then(|| self.font.print(&self.frames[i].title, 13.0 * k, room as f32)).flatten();
+            let px = (room > 20).then(|| self.font.print(&self.frames[i].title, 13.0 * k, room as f32, 600)).flatten();
             self.frames[i].label = px.map(|p| (room, p));
         }
         let f = &mut self.frames[i];
@@ -1207,7 +1216,8 @@ impl Deck {
             }
             self.reform(i);
         }
-        self.drag = Some(Drag { target, from, rect: window_rect(h), edge, zone: None });
+        let rect = window_rect(h);
+        self.drag = Some(Drag { target, from, rect, edge, zone: None, sent: (rect.l, rect.t) });
         self.frames[i].drop_feet();
     }
 
@@ -1260,6 +1270,7 @@ impl Deck {
             let t = to.t + now.t - o.t;
             f.at = irect(l, t, l + size.0, t + size.1);
             if let Some(d) = &mut self.drag {
+                d.sent = (to.l, to.t);
                 let zone = monitors().iter().find(|m| m.rect.contains(x, y)).and_then(|m| zone_at(m, x, y));
                 if d.zone != zone {
                     d.zone = zone;
@@ -1293,9 +1304,12 @@ impl Deck {
         let Some(d) = self.drag.take() else { return };
         self.ghost = None;
         let h = hw(d.target);
+        if d.zone.is_some() {
+            d.arrive();
+        }
         match d.zone {
             Some((Zone::Fill, _)) => unsafe {
-                let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_MAXIMIZE as usize), LPARAM(0));
+                let _ = ShowWindowAsync(h, SW_MAXIMIZE);
             },
             // Windows' own snapping, which then offers to fill the other half.
             Some((Zone::Half(left), _)) => send_chord(&[VK_LWIN, if left { VK_LEFT } else { VK_RIGHT }]),

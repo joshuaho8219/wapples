@@ -3,6 +3,7 @@
 pub mod bar;
 pub mod calendar;
 pub mod control;
+pub mod desktop;
 pub mod dock;
 pub mod field;
 pub mod frames;

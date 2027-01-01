@@ -321,11 +321,32 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
                     )],
                 ),
                 g(
+                    "Desktop",
+                    vec![
+                        row(
+                            "Mac-style icons",
+                            "From the top right down, without arrows. Explorer's own come back when this is off.",
+                            Ctl::Toggle(|s| s.desktop.icons, |s, v| s.desktop.icons = v),
+                        ),
+                        row(
+                            "Icon size",
+                            "",
+                            Ctl::Slider {
+                                get: |s| (s.desktop.size - 40.0) / 72.0,
+                                set: |s, v| s.desktop.size = (40.0 + v * 72.0).round(),
+                                lo: 0.0,
+                                hi: 1.0,
+                                ends: ("Small", "Large"),
+                            },
+                        ),
+                    ],
+                ),
+                g(
                     "Files",
                     vec![
                         row(
                             "Open folders in Finder",
-                            "From the dock, the menu bar and Search. File Explorer stays available.",
+                            "From the dock, the menu bar, Search and Win+E. File Explorer stays available.",
                             Ctl::Toggle(|s| s.finder, |s, v| s.finder = v),
                         ),
                         row("Peek with Space", "Preview the selected file in File Explorer.", Ctl::Toggle(|s| s.peek, |s, v| s.peek = v)),

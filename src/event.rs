@@ -51,6 +51,8 @@ pub enum Ev {
     DragOver(i32, i32),
     DragLeave,
     Drop(i32, i32, Vec<String>),
+    /// Something was let go at this point on screen, and the shell is seeing to it if need be.
+    Landed(i32, i32),
 
     // Delivered to the core window.
     Hotkey(i32),
@@ -111,10 +113,17 @@ pub fn pop() -> Option<(isize, Ev)> {
     QUEUE.with(|q| q.borrow_mut().pop_front())
 }
 
+/// Something has been queued and not dealt with yet.
+pub fn waiting() -> bool {
+    QUEUE.with(|q| !q.borrow().is_empty())
+}
+
 /// Named one-shot timers, checked by the main loop. Nothing ticks unless something is pending.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tick {
     Clock,
+    /// Look again at where desktop icons may go.
+    Desktop,
     DockLabel,
     DockHide,
     PreviewOpen,

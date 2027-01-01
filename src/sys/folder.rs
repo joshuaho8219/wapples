@@ -26,6 +26,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const APPS: &str = "shell:AppsFolder";
 pub const RECENTS: &str = "wapples:recents";
+/// Everything that belongs on the desktop, which is more than what is in its folder.
+pub const DESKTOP: &str = "wapples:desktop";
 pub const COMPUTER: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 pub const BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 pub const NETWORK: &str = "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}";
@@ -122,6 +124,9 @@ pub fn list(place: &str, hidden: bool) -> std::result::Result<Listing, String> {
     let sorry = |e: Error| e.message().trim().to_string();
     match place {
         RECENTS => return Ok(Listing { title: "Recents".into(), entries: recents() }),
+        DESKTOP => {
+            return Ok(Listing { title: "Desktop".into(), entries: super::explorer::desktop_items().unwrap_or_else(desktop_folders) })
+        }
         APPS => {
             let app = |a: shell::InstalledApp| Entry {
                 path: format!(r"{APPS}\{}", a.id),
@@ -221,6 +226,17 @@ pub unsafe fn entry(it: &IShellItem) -> Option<Entry> {
         path,
         class,
     })
+}
+
+/// The next best thing when Explorer cannot say what is on the desktop.
+fn desktop_folders() -> Vec<Entry> {
+    let dirs = [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(known);
+    let mut v: Vec<Entry> = dirs.filter_map(|d| list_disk(&d, false).ok()).flat_map(|l| l.entries).collect();
+    const SHOWN: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel";
+    if reg::read_dword(Root::User, SHOWN, BIN.trim_start_matches(':')).unwrap_or(0) == 0 {
+        v.push(Entry { name: "Trash".into(), path: BIN.into(), class: Class::Trash, ..Default::default() });
+    }
+    v
 }
 
 /// Files opened lately, newest first, from the shortcuts Windows keeps of them.
@@ -404,7 +420,7 @@ pub fn items(paths: &[String]) -> Result<IShellItemArray> {
 }
 
 /// Something the shell will do in the background, showing its own progress and questions.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Change {
     Rename(String, String),
     NewFolder(String, String),
@@ -417,6 +433,7 @@ pub enum Change {
 
 /// Make a change on a thread of its own, then report whether all of it was done.
 pub fn change(owner: isize, c: Change, done: impl FnOnce(bool) + Send + 'static) {
+    let work = super::busy::Work::start();
     std::thread::spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -427,6 +444,7 @@ pub fn change(owner: isize, c: Change, done: impl FnOnce(bool) + Send + 'static)
         }
         done(r.unwrap_or(false));
         unsafe { CoUninitialize() };
+        drop(work);
     });
 }
 
@@ -460,7 +478,7 @@ unsafe fn make(owner: isize, c: &Change) -> Result<bool> {
 }
 
 /// What a menu is about: some items, or the folder they are in.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum About {
     Items(Vec<String>),
     Folder(String),

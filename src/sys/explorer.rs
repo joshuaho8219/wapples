@@ -1,6 +1,7 @@
 //! Asking File Explorer what is selected.
 
 use super::win::*;
+use crate::logic::files::Entry;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
@@ -43,13 +44,8 @@ pub fn files_have_focus(top: HWND) -> bool {
 pub fn selected(top: HWND) -> Option<String> {
     unsafe {
         let wins: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
-        let desktop = matches!(class_name(top).as_str(), "Progman" | "WorkerW");
-        if desktop {
-            let mut h = 0;
-            let d = wins
-                .FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH)
-                .ok()?;
-            return selection_of(&d);
+        if matches!(class_name(top).as_str(), "Progman" | "WorkerW") {
+            return selection_of(&desktop_of(&wins)?);
         }
         // Explorer keeps one shell window per tab; the front tab is the first child of its class.
         let tab = FindWindowExW(Some(top), None, w!("ShellTabWindowClass"), None).ok().filter(|t| !t.is_invalid());
@@ -67,6 +63,26 @@ pub fn selected(top: HWND) -> Option<String> {
             return selection_of(&d);
         }
         None
+    }
+}
+
+unsafe fn desktop_of(wins: &IShellWindows) -> Option<IDispatch> {
+    let mut h = 0;
+    wins.FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH).ok()
+}
+
+/// Everything on the desktop, exactly as Explorer has it: the user's files, those shared by everyone,
+/// and whichever of the shell's own icons are switched on. Nothing if Explorer cannot be asked.
+pub fn desktop_items() -> Option<Vec<Entry>> {
+    unsafe {
+        let wins: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
+        let view: IFolderView2 = browser(&desktop_of(&wins)?)?.QueryActiveShellView().ok()?.cast().ok()?;
+        if view.ItemCount(SVGIO_ALLVIEW).ok()? == 0 {
+            // Either there really is nothing, or Explorer has only just started and is not done yet.
+            return None;
+        }
+        let all: IShellItemArray = view.Items(SVGIO_ALLVIEW).ok()?;
+        Some((0..all.GetCount().ok()?).filter_map(|i| super::folder::entry(&all.GetItemAt(i).ok()?)).collect())
     }
 }
 

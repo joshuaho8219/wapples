@@ -2,7 +2,9 @@
 
 use crate::event::{push, Btn, Ev};
 use crate::geom::IRect;
+use crate::gfx::surface::Dib;
 use crate::gfx::{Gpu, Surface};
+use crate::logic::pixels::Pixels;
 use crate::sys::win::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -32,6 +34,9 @@ pub enum Kind {
     /// The same, and one that Windows can size, snap and maximise. Only the top of its frame is ours
     /// to draw; the other edges are there, but invisible.
     Frame,
+    /// Lies over the desktop, behind everything else, and stays there even while it has the keyboard.
+    /// There is nothing to see of it.
+    Ground,
 }
 
 pub struct Window {
@@ -46,6 +51,8 @@ pub struct Window {
 const CLASS: PCWSTR = w!("WapplesSurface");
 /// Windows of the Finder, which belong to another process and count as an app of their own.
 pub const FINDER: PCWSTR = w!("WapplesFinder");
+/// The sheets that lie over the desktop.
+pub const GROUND: PCWSTR = w!("WapplesDesktop");
 /// Sent by the shell when a folder being watched has changed.
 pub const WM_CHANGED: u32 = WM_APP + 7;
 
@@ -106,6 +113,7 @@ pub fn register() {
         };
         RegisterClassExW(&wc);
         RegisterClassExW(&WNDCLASSEXW { lpszClassName: FINDER, ..wc });
+        RegisterClassExW(&WNDCLASSEXW { lpszClassName: GROUND, ..wc });
     }
 }
 
@@ -118,6 +126,7 @@ impl Window {
             Kind::Sensor => WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
             Kind::Focus => WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             Kind::App | Kind::Frame => WS_EX_APPWINDOW,
+            Kind::Ground => WS_EX_TOOLWINDOW,
         };
         if kind != Kind::Sensor {
             ex |= if comp { WS_EX_NOREDIRECTIONBITMAP } else { WS_EX_LAYERED };
@@ -236,6 +245,25 @@ impl Window {
         }
     }
 
+    /// A sheet over the desktop. `composed` when there is a compositor, which then needs no memory for
+    /// something that is never drawn.
+    pub fn ground(rect: IRect, scale: f32, composed: bool) -> Option<Window> {
+        unsafe {
+            let ex = WS_EX_TOOLWINDOW | if composed { WS_EX_NOREDIRECTIONBITMAP } else { WS_EX_LAYERED };
+            let how = Some(Kind::Ground as u8 as usize as *const _);
+            let (title, me) = (w!("Desktop"), Some(instance()));
+            let hwnd = CreateWindowExW(ex, GROUND, title, WS_POPUP, rect.l, rect.t, rect.w(), rect.h(), None, None, me, how).ok()?;
+            if !composed {
+                SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA).ok()?;
+            }
+            // It covers a whole display, but is no game or film to keep quiet for.
+            let _ = SetPropW(hwnd, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+            let off = 1i32;
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
+            Some(Window { hwnd, kind: Kind::Ground, rect, scale, surface: None, visible: false })
+        }
+    }
+
     pub fn id(&self) -> isize {
         id(self.hwnd)
     }
@@ -333,6 +361,14 @@ impl Drop for Window {
     }
 }
 
+/// Give a window made by `layered` something to show, and a place.
+pub fn show_pixels(h: HWND, p: &Pixels, at: (i32, i32)) {
+    if let Ok(d) = Dib::new(p.w as i32, p.h as i32) {
+        d.write(&p.data);
+        let _ = d.push_at(h, at);
+    }
+}
+
 /// The inside of a window, in screen pixels.
 pub fn client_rect(h: HWND) -> IRect {
     let (mut r, mut p) = (RECT::default(), POINT::default());
@@ -345,6 +381,10 @@ pub fn client_rect(h: HWND) -> IRect {
 
 /// Width of the edges that size a window.
 fn border(h: HWND) -> i32 {
+    if ex_style(h) & WS_EX_LAYERED.0 != 0 {
+        // Without a compositor, a window's picture covers its frame as well, so it has none.
+        return 0;
+    }
     unsafe {
         let d = GetDpiForWindow(h);
         GetSystemMetricsForDpi(SM_CXSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d)
@@ -434,10 +474,6 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             pump();
             Some(LRESULT(0))
         }
-        _ if msg == WM_CHANGED => {
-            push(hid, Ev::Changed);
-            Some(LRESULT(0))
-        }
         _ => None,
     }
 }
@@ -460,7 +496,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let cs = &*(lp.0 as *const CREATESTRUCTW);
             SetWindowLongPtrW(h, GWLP_USERDATA, cs.lpCreateParams as isize);
         }
-        WM_MOUSEACTIVATE if !is(Kind::Focus) && !is(Kind::App) && !is(Kind::Frame) => return LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE if !is(Kind::Focus) && !is(Kind::App) && !is(Kind::Frame) && !is(Kind::Ground) => {
+            return LRESULT(MA_NOACTIVATE as isize)
+        }
+        WM_WINDOWPOSCHANGING if is(Kind::Ground) => {
+            // Windows brings whatever is being used to the front. Not this; we place it ourselves, without asking.
+            (*(lp.0 as *mut WINDOWPOS)).flags |= SWP_NOZORDER;
+        }
+        _ if msg == WM_CHANGED => {
+            push(hid, Ev::Changed);
+            return LRESULT(0);
+        }
         WM_SETCURSOR if lp.0 as u32 & 0xffff == HTCLIENT => {
             if let Some(c) = CURSOR.with(|c| c.borrow().get(&hid).copied()) {
                 SetCursor(LoadCursorW(None, c).ok());
@@ -631,7 +677,9 @@ pub mod grab {
     unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if code >= 0 && matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN) {
             let m = &*(lp.0 as *const MSLLHOOKSTRUCT);
-            if window_pid(WindowFromPoint(m.pt)).0 != windows::Win32::System::Threading::GetCurrentProcessId() {
+            let h = WindowFromPoint(m.pt);
+            let ours = window_pid(h).0 == windows::Win32::System::Threading::GetCurrentProcessId();
+            if !ours || class_name(h) == "WapplesDesktop" {
                 push(TARGET.load(std::sync::atomic::Ordering::Relaxed), Ev::OutsideClick(m.pt.x, m.pt.y));
             }
         }

@@ -81,7 +81,7 @@ impl Desk {
         let hit = [h, root].into_iter().find(|x| self.wins.iter().any(|w| w.hwnd == *x));
         let new = match hit {
             Some(x) => x,
-            None if matches!(class_name(hw(h)).as_str(), "Progman" | "WorkerW") || h == 0 => 0,
+            None if matches!(class_name(hw(h)).as_str(), "Progman" | "WorkerW" | "WapplesDesktop") || h == 0 => 0,
             // A dialog, flyout or something else without a taskbar button: keep showing its app.
             None => {
                 let (pid, _) = window_pid(hw(h));
