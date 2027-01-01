@@ -53,7 +53,7 @@ pub enum News {
     /// Something has come to the front that the panel is in the way of.
     Leads,
     /// It would like to do something that the user has to agree to.
-    Wants(String),
+    Wants(String, &'static str),
     /// That was all.
     Done,
     Failed(String),
@@ -579,9 +579,23 @@ impl Thinker {
         };
         let d = fixed.as_ref().unwrap_or(d);
         if let Some(q) = risk(d).filter(|_| self.foreign && !wanted(d, &self.said)) {
-            self.out.tell(News::Wants(q));
+            self.out.tell(News::Wants(q, "The idea may come from something that was read here."));
             if !self.agreed() {
                 return Ok(Step::told("The user does not want that. Do not try it again."));
+            }
+        }
+        // What is gone from the calendar does not come back. So the user always has to say yes to that, by its full name.
+        if let Deed::Unplan(words, on) = d {
+            let Some(p) = super::deeds::planned(words, on) else {
+                return Ok(Step::told("There is nothing like that in the calendar."));
+            };
+            self.out.tell(News::Wants(format!("Delete {}?", p.name), "It cannot be brought back."));
+            if !self.agreed() {
+                return Ok(Step { told: "The user keeps it after all.".into(), answer: None, plain: true, worked: Some(String::new()) });
+            }
+            // Nothing but what they have said yes to.
+            if super::deeds::planned(words, on).is_none_or(|q| q.name != p.name) {
+                return Ok(Step::told("The calendar has changed in the meantime, so nothing was deleted."));
             }
         }
         match d {

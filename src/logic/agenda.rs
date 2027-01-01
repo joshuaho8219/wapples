@@ -156,6 +156,27 @@ impl Agenda {
         out
     }
 
+    /// The next event from some day on that goes by these words, or only on that day.
+    pub fn called(&self, words: &str, from: i64, only: bool) -> Option<On<'_>> {
+        // Some say what kind of thing it is rather than which.
+        const KINDS: [&str; 14] =
+            ["appointment", "meeting", "event", "reminder", "entry", "date", "my", "the", "a", "an", "our", "with", "about", "to"];
+        let split = |s: &str| -> Vec<String> {
+            s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+        };
+        let which: Vec<String> = split(words).into_iter().filter(|w| !KINDS.contains(&w.as_str())).collect();
+        if which.is_empty() {
+            // Without any of them, it can only be what there is on that day, if that is one thing.
+            let mut all = self.on(from);
+            return (only && all.len() == 1).then(|| all.remove(0));
+        }
+        let days = if only { 1 } else { 400 };
+        (from..from + days).flat_map(|d| self.on(d)).find(|o| {
+            let title = split(&o.event.title);
+            which.iter().all(|w| title.contains(w))
+        })
+    }
+
     /// Put an event in, or the changed one in the place of what it was. Returns its number.
     pub fn put(&mut self, mut e: Event) -> u64 {
         if let Some(o) = self.events.iter_mut().find(|o| o.id == e.id && e.id != 0) {
@@ -229,6 +250,24 @@ mod tests {
     #[test]
     fn the_day_is_right() {
         assert_eq!(when::parts(TODAY), (2027, 1, 1));
+    }
+
+    #[test]
+    fn events_go_by_their_names() {
+        let mut a = Agenda::default();
+        a.put(event("Dentist appointment", TODAY + 4, Some(900)));
+        a.put(event("Lunch with Sara", TODAY + 1, Some(720)));
+        a.put(event("Lunch with Ben", TODAY + 2, Some(720)));
+        a.put(event("Dentist", TODAY - 3, Some(900)));
+        let of = |w: &str, from, only| a.called(w, from, only).map(|o| (o.event.title.clone(), o.began - TODAY));
+        let is = |t: &str, d| Some((t.to_string(), d));
+        assert_eq!(of("dentist appointment", TODAY, false), is("Dentist appointment", 4));
+        assert_eq!(of("the dentist", TODAY, false), is("Dentist appointment", 4));
+        assert_eq!(of("lunch", TODAY, false), is("Lunch with Sara", 1));
+        assert_eq!(of("lunch with Ben", TODAY, false), is("Lunch with Ben", 2));
+        assert_eq!(of("meeting", TODAY + 2, true), is("Lunch with Ben", 2));
+        assert_eq!(of("my appointment", TODAY, false), None);
+        assert_eq!(of("yoga", TODAY, false), None);
     }
 
     #[test]

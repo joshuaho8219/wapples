@@ -70,10 +70,10 @@ Everything Windows does still works: the Windows key, Snap Layouts, Task View, n
 
 ![Qwen summarizes a page in Edge](docs/qwen.jpg)
 
-Open it with the star in the menu bar, with `Alt+Shift+Space`, with the Copilot key, or from Search. The first time, it offers to download what it needs. After that it works without the internet, because the model, [Qwen 3.5](https://huggingface.co/Qwen), runs on your PC.
+Open it with the star in the menu bar, with `Alt+Shift+Space`, or from Search. The first time, it offers to download what it needs. From then on, the Copilot key opens it too. After that it works without the internet, because the model, [Qwen 3.5](https://huggingface.co/Qwen), runs on your PC.
 
 - **Ask about what you see.** “What is on my screen?”, “summarize this page”, “what does this error mean?” It reads web pages, documents and emails in whatever program they are open, PDF, Word and PowerPoint files that are selected in the Finder or open in Preview, and looks at pictures and at the screen itself. You can also drop a file on it.
-- **Have things done.** Timers, alarms, reminders, calendar events, notes, emails to check and send, documents, apps, settings, files by name, Wi-Fi, Bluetooth, sound, brightness, dark mode, music, windows, sums, the time elsewhere. One thing can follow from another: “summarize this”, then “put that into my calendar”.
+- **Have things done.** Timers, alarms, reminders, calendar events and cancelling them, notes, emails to check and send, documents, apps, settings, files by name, Wi-Fi, Bluetooth, sound, brightness, dark mode, music, windows, sums, the time elsewhere. One thing can follow from another: “summarize this”, then “put that into my calendar”.
 - **Work on your words.** Select text in any program and open Qwen: proofread, rewrite, friendlier, more professional, shorter, a summary, key points, a list, a table, or a translation into one of 16 languages. **Replace** puts the result where the text was, and **Insert** puts any other answer where you are writing.
 - **Talk to it.** Click the microphone, or switch on **Hey Qwen** in System Settings and call it by name. Whoever asks by voice is answered by voice. **Dictation** (`Win+H` or `Alt+Shift+D`) types what you say into any program.
 
@@ -90,7 +90,7 @@ The last column is an exam in this repository, with requests such as “wake me 
 
 Wapples suggests the one that suits your PC. Seeing takes another 0.2 to 0.9 GB, understanding speech 1.1 GB, and a natural English voice 0.3 GB; each can be left out, and removed again under **System Settings → Qwen**. With a graphics card that has 2 GB and more, Qwen runs on that, which is usually much faster; should it fail there, it goes on without it by itself, and tries again a day later. The two larger models can be told to **Think First**, in the menu with the three dots, which helps with harder questions and takes longer. A small model is a small model: it can be wrong, so check what matters.
 
-Whatever a page, a file or a picture says is never taken for your wish. Once Qwen has read something, it asks before it opens an address, starts or closes an app or prepares an email that you did not ask for yourself.
+Whatever a page, a file or a picture says is never taken for your wish. Once Qwen has read something, it asks before it opens an address, starts or closes an app or prepares an email that you did not ask for yourself. Before it takes something out of the calendar, it always asks. You can click, type or say your yes.
 
 ## Staying light
 

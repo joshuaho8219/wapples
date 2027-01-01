@@ -87,6 +87,13 @@ impl Hands {
                 Some(d) => Came { told: apps::calendar::told(d, *days), ..Default::default() },
                 None => cannot(format!("{date} is no day that can be found")),
             },
+            Deed::Unplan(words, on) => match planned(words, on) {
+                Some(p) => {
+                    apps::show("calendar", &format!("remove:{}:{}", p.id, if p.again { p.day.to_string() } else { String::new() }));
+                    did(Sym::Calendar, format!("Deleted {}", p.name))
+                }
+                None => cannot("there is nothing like that in the calendar"),
+            },
             Deed::Document(title, text) => write_document(title, text),
             Deed::Mail(to, subject, text) => write_mail(to, subject, text),
             Deed::Read(from) => self.read(*from, tell),
@@ -439,6 +446,31 @@ fn cancel(b: Bell) -> Came {
     apps::show("clock", what);
     let all = if n == 1 { format!("the {word}") } else { format!("{n} {word}s") };
     did(if b == Bell::Timer { Sym::Timer } else { Sym::Alarm }, format!("Switched off {all}"))
+}
+
+/// Something in the calendar.
+pub struct Planned {
+    id: u64,
+    day: i64,
+    /// It takes place more than once.
+    again: bool,
+    /// What it is called, and when it is.
+    pub name: String,
+}
+
+/// What goes by these words in the calendar, on this day or any time from today on.
+pub fn planned(words: &str, on: &str) -> Option<Planned> {
+    use crate::apps::calendar;
+    use crate::logic::agenda::Repeat;
+    let today = calendar::today();
+    let day = if on.trim().is_empty() { None } else { Some(when::date(on, today)?) };
+    let all = calendar::load();
+    let o = all.called(words, day.unwrap_or(today), day.is_some())?;
+    let at = o.event.start.map(|s| format!(" at {}", calendar::clock_time(s))).unwrap_or_default();
+    let again = o.event.repeat != Repeat::Never;
+    let only = if again { ", only this time" } else { "" };
+    let name = format!("\u{201c}{}\u{201d}, {}{at}{only}", o.event.title, when::name(o.began, today));
+    Some(Planned { id: o.event.id, day: o.began, again, name })
 }
 
 fn add_event(title: &str, date: &str, start: Option<u32>, long: Option<u32>, place: &str) -> Came {

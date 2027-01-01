@@ -392,8 +392,14 @@ impl App {
             ("qwen", hotkeys::ASSISTANT),
             ("qwen", hotkeys::DICTATE),
         ];
-        // Windows' own dictation stays until there is something to put in its place.
-        let able = |k: u32| k != hotkeys::DICTATE || crate::ai::store::has(&crate::logic::parts::EARS);
+        // Windows' own dictation, and Copilot, stay until there is something to put in their place.
+        use crate::logic::parts::{EARS, ENGINE, MINDS};
+        let has = crate::ai::store::has;
+        let able = |k: u32| match k {
+            hotkeys::DICTATE => has(&EARS),
+            hotkeys::ASSISTANT => has(&ENGINE) && MINDS.iter().any(|m| has(&m.part)),
+            _ => true,
+        };
         let wanted = all.iter().filter(|k| cfg.keys && crate::apps::stands_in(cfg, k.0) && able(k.1)).map(|k| k.1).sum();
         if wanted != self.wanted {
             (self.wanted, self.hotkeys) = (wanted, None);

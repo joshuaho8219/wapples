@@ -28,8 +28,8 @@ enum Turn {
     Answer(String, bool, bool),
     Did(Sym, String),
     Files(Vec<FileHit>),
-    /// A question, and what the user said to it.
-    Wants(String, Option<bool>),
+    /// A question, a word about it, and what the user said to it.
+    Wants(String, &'static str, Option<bool>),
     Trouble(String),
 }
 
@@ -69,6 +69,8 @@ struct Home {
     busy: Option<String>,
     /// It is to think before it answers.
     thinks: bool,
+    /// It has listened for an answer to its own question.
+    waited: bool,
     /// What the user has asked so far, to ask again.
     asked: Vec<String>,
     fetching: Option<Fetching>,
@@ -159,6 +161,7 @@ impl Home {
             awake: false,
             busy: None,
             thinks: false,
+            waited: false,
             asked: vec![],
             fetching: None,
             trouble: String::new(),
@@ -175,8 +178,11 @@ impl Home {
     /// Listen to what the user says next.
     fn listen(&mut self) {
         self.hush();
-        self.brain.stop();
-        self.finish();
+        // What is said may be the answer to its own question.
+        if !self.asks() {
+            self.brain.stop();
+            self.finish();
+        }
         if !store::has(&EARS) {
             (self.choosing, self.wish) = (true, [false, true, false]);
             return;
@@ -184,6 +190,9 @@ impl Home {
         let core = self.core;
         self.ears.get_or_insert_with(|| Ears::start(core)).listen(Listen::Once);
         (self.hark, self.levels, self.gone) = (Some(Hark::Open), vec![], None);
+        if self.how.speak != Speak::Never {
+            self.voice().warm();
+        }
     }
 
     /// Stop listening, and forget what was heard.
@@ -224,9 +233,13 @@ impl Home {
         }
     }
 
-    fn say(&mut self, t: &str) {
+    fn voice(&mut self) -> &Voice {
         let (core, how) = (self.core, &self.how);
-        self.voice.get_or_insert_with(|| Voice::start(core, &how.voice, how.pace)).say(t);
+        self.voice.get_or_insert_with(|| Voice::start(core, &how.voice, how.pace))
+    }
+
+    fn say(&mut self, t: &str) {
+        self.voice().say(t);
     }
 
     fn hush(&mut self) {
@@ -250,6 +263,11 @@ impl Home {
     /// Whoever was asked something back can answer right away.
     fn go_on(&mut self) {
         let silent = self.voice.as_ref().is_none_or(|v| !v.speaking());
+        // Whoever has asked aloud can say yes or no aloud as well.
+        if self.aloud && self.by_voice && silent && self.hark.is_none() && !self.waited && self.asks() {
+            self.waited = true;
+            self.listen();
+        }
         if self.aloud && self.by_voice && self.busy.is_none() && silent && self.hark.is_none() {
             let asks = matches!(self.turns.last(), Some(Turn::Answer(t, true, _)) if t.trim_end().ends_with(['?', '？']));
             self.aloud = false;
@@ -269,7 +287,7 @@ impl Home {
 
     /// Whether it is the user's turn to say yes or no.
     fn asks(&self) -> bool {
-        self.turns.iter().any(|t| matches!(t, Turn::Wants(_, None)))
+        self.turns.iter().any(|t| matches!(t, Turn::Wants(.., None)))
     }
 
     /// Nothing more comes of the last answer.
@@ -283,7 +301,7 @@ impl Home {
             _ => {}
         }
         for t in &mut self.turns {
-            if let Turn::Wants(_, said @ None) = t {
+            if let Turn::Wants(.., said @ None) = t {
                 *said = Some(false);
             }
         }
@@ -324,11 +342,12 @@ impl Home {
                 }
             }
             News::Leads => self.leads = true,
-            News::Wants(q) => {
+            News::Wants(q, why) => {
                 if self.aloud {
                     self.say(&q);
                 }
-                self.turns.push(Turn::Wants(q, None));
+                self.turns.push(Turn::Wants(q, why, None));
+                self.waited = false;
             }
             News::Done => {
                 self.read_out(true);
@@ -350,10 +369,26 @@ impl Home {
         }
     }
 
+    /// The user says yes or no to what it asks about.
+    fn allow(&mut self, yes: bool) {
+        for t in &mut self.turns {
+            if let Turn::Wants(.., said @ None) = t {
+                *said = Some(yes);
+            }
+        }
+        self.brain.tell(Order::Allow(yes));
+    }
+
     fn ask(&mut self, said: &str, own: isize, by_voice: bool) {
         let said = said.trim();
         if said.is_empty() {
             return;
+        }
+        // To a question of its own, yes and no are answers. Anything else is something new.
+        if let Some(yes) = crate::logic::phrases::agrees(said).filter(|_| self.asks()) {
+            self.deafen();
+            self.hush();
+            return self.allow(yes);
         }
         self.deafen();
         self.hush();
@@ -450,7 +485,7 @@ enum Act {
     Ask(String),
     Work(Way),
     Languages(Rect),
-    Allow(usize, bool),
+    Allow(bool),
     Copy(String),
     Replace(String),
     Open(String),
@@ -559,6 +594,9 @@ impl Qwen {
             with(|h| {
                 h.stop();
                 (h.hark, h.levels, h.gone) = (Some(Hark::Called), vec![], None);
+                if h.how.speak != Speak::Never {
+                    h.voice().warm();
+                }
                 let core = h.core;
                 h.ears.get_or_insert_with(|| Ears::start(core)).listen(Listen::Warm);
             });
@@ -676,9 +714,8 @@ impl Qwen {
                 }
                 b.h + 10.0
             }
-            Turn::Wants(q, said) => {
+            Turn::Wants(q, why, said) => {
                 let th = ui.c.measure(q, TEXT.medium(), w - 24.0).1;
-                let why = "The idea may come from something that was read here.";
                 let b = rect(x, y, w, th + 32.0 + if said.is_none() { 40.0 } else { 4.0 });
                 ui.c.fill_round(b, 12.0, ink.alpha(0.07));
                 ui.text(q, rect(b.x + 12.0, b.y + 9.0, w - 24.0, th + 2.0), TEXT.medium(), ink);
@@ -692,10 +729,10 @@ impl Qwen {
                     let n = (w - 32.0) * 0.5;
                     let at = b.bottom() - 36.0;
                     if ui.button_as(nth("disagree", i), rect(b.x + 12.0, at, n, 28.0), "Don\u{2019}t", Tone::Plain, true) {
-                        acts.push(Act::Allow(i, false));
+                        acts.push(Act::Allow(false));
                     }
                     if ui.button_as(nth("agree", i), rect(b.x + 20.0 + n, at, n, 28.0), "Go Ahead", Tone::Main, true) {
-                        acts.push(Act::Allow(i, true));
+                        acts.push(Act::Allow(true));
                     }
                 }
                 b.h + 10.0
@@ -959,13 +996,8 @@ impl Qwen {
                 });
                 ui.menu(r, true, all.collect());
             }
-            Act::Allow(i, yes) => {
-                with(|h| {
-                    if let Some(Turn::Wants(_, said)) = h.turns.get_mut(i) {
-                        *said = Some(yes);
-                        h.brain.tell(Order::Allow(yes));
-                    }
-                });
+            Act::Allow(yes) => {
+                with(|h| h.allow(yes));
             }
             Act::Copy(s) => crate::ui::field::copy(hw(own), &prose_or_plain(&s)),
             Act::Replace(s) => {

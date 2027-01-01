@@ -48,6 +48,7 @@ function Cam($name) { Shot $name }
 # ---- The first time. What the machine itself has open is not of interest
 foreach ($c in "CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass") { $win = [U]::Find($c); if ($win -ne [IntPtr]::Zero) { [U]::ShowWindow($win, 6) | Out-Null } }
 Start-With ""
+Chord 0x5B, 0x10, 0x86; Start-Sleep 2; Check "the Copilot key is left alone as long as there is no Qwen" (-not (Open-Panel))
 Chord 0x12, 0x10, 0x20; $null = Until { (Open-Panel) -and (Panel) } 15; Start-Sleep 1; Cam "01-first"
 Check "its shortcut opens the panel" (Open-Panel)
 Check "and that says what has to be fetched, before anything is" ((Panel) -match "Download [\d.]+ GB=" -and -not (Test-Path $ai))
@@ -74,7 +75,11 @@ $day = [int]([DateTime]::Today - [DateTime]"1970-01-01").TotalDays; $tue = $day 
 $a = Ask "dentist appointment next Tuesday at 3 pm"; $e = (Kept "calendar").events | Where-Object { $_.title -match "entist" } | Select-Object -First 1; "in the calendar: day $($e.day), which should be $tue, at $($e.start)"
 Check "it puts an appointment into the calendar, on the right day" ($e.day -eq $tue -and $e.start -eq 900)
 $a = Ask "what do I have on Tuesday" -Keep; Check "and finds it there" ($a -match "entist" -and $a -match "3")
+# It asks before it takes something out
+$n = Lines; $null = Tap "New Conversation"; $null = Tap "Ask Qwen"; Write-Keys "cancel my dentist appointment{ENTER}"; $ok = Until { (Panel) -match "Go Ahead=" } 20; Start-Sleep 1; Cam "06a-cancel"; $null = Tap "Don"; $null = Until { (After $n " done: ").Count -gt 0 } 20; After $n " done: " | ForEach-Object { "$_" }
+Check "it asks before it deletes an event, and keeps it if told so" ($ok -and @((Kept "calendar").events | Where-Object { $_.title -match "entist" }).Count -eq 1)
 Ask-For "calendar" "day:$tue"; $null = Until { (App "calendar") -ne [IntPtr]::Zero } 10; Start-Sleep 2; Cam "06-calendar"; if ((App "calendar") -ne [IntPtr]::Zero) { Close-It (App "calendar") }
+Ask-For "qwen"; Start-Sleep 1; $n = Lines; $null = Tap "New Conversation"; $null = Tap "Ask Qwen"; Write-Keys "cancel my dentist appointment next Tuesday{ENTER}"; $null = Until { (After $n "window Qwen:.*Go Ahead=").Count -gt 0 } 20; Start-Sleep 1; $null = Tap "Go Ahead"; $ok = Until { @((Kept "calendar").events | Where-Object { $_.title -match "entist" }).Count -eq 0 } 15; After $n " done: " | ForEach-Object { "$_" }; Check "and deletes it once it may" $ok
 
 # ---- A page in a browser
 $html = "<title>The Norbury lighthouse</title><style>body{max-width:760px;margin:56px auto;padding:0 40px;font:18px/1.65 Georgia,serif;color:#222}nav{font:15px Segoe UI;margin-bottom:44px}nav a{color:#567;margin-right:22px;text-decoration:none}h1{font-size:38px;line-height:1.2}footer{font:13px Segoe UI;color:#999;margin-top:60px}</style><nav><a href=#>Home</a> <a href=#>Politics</a> <a href=#>Sport</a> <a href=#>Subscribe now</a></nav><h1>Norbury lighthouse opens as a museum</h1><p>After eleven years of repairs, the lighthouse of Norbury opens its doors again this Saturday, this time as a museum. It was built in 1871 by the engineer Ada Fenwick, and its lamp guided ships past the cliffs until 2009, when it was switched off for good.</p><p>The town bought the tower for one pound and raised nearly two million for the work. Visitors can climb the 212 steps to the lamp room, where the original lens has been polished by volunteers. Tickets cost six pounds, and children get in free of charge.</p><p>The mayor, Tom Hale, hopes for thirty thousand visitors in the first year. The old keeper's cottage next to the tower will become a small cafe in the spring.</p><footer>Cookie settings - Imprint - Contact</footer>"
@@ -111,7 +116,7 @@ Start-Sleep 12; $n = Lines; $a = Ask "what is the capital of France"; After $n "
 # ---- By voice
 Say "What is the capital of France?" "$tmp/france.wav" 1; Say "Hello there, this is a test of dictation.", "The second sentence follows right after the first one." "$tmp/hello.wav" 1; Say "Hey Qwen, set a timer for five minutes." "$tmp/hey.wav" 6
 End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; Check "closing it for good gives the memory back" ((Engines).Count -eq 0 -and -not (Open-Panel)); Chord 0x5B, 0x10, 0x86; Check "the Copilot key opens it" (Until { Open-Panel } 10); End-Qwen
-$env:WAPPLES_MIC = "$tmp/france.wav"; $n = Lines; Ask-For "qwen" "listen"; Start-Sleep 3; Cam "11-listening"; $null = Until { (After $n " done: ").Count -gt 0 } 120; Start-Sleep 4; $a = "$(After $n ' done: ' | Select-Object -Last 1)"; $a; After $n "of speech took", " heard: ", "says something", "speaking:", "listening:" | ForEach-Object { "$_" }; Cam "12-heard"
+$env:WAPPLES_MIC = "$tmp/france.wav"; $n = Lines; Ask-For "qwen" "listen"; Start-Sleep 3; Cam "11-listening"; $null = Until { (After $n " done: ").Count -gt 0 } 120; $null = Until { (After $n "says something").Count -gt 0 } 20; $a = "$(After $n ' done: ' | Select-Object -Last 1)"; $a; After $n "of speech took", " heard: ", "says something", "speaking:", "listening:" | ForEach-Object { "$_" }; Cam "12-heard"
 Check "it understands a question that is spoken" ($a -match "Paris"); Check "and speaks the answer" ((After $n "says something").Count -gt 0)
 End-Qwen
 # By the shortcut that Windows has for that. Whoever takes the shortcut starts the one who listens, and hands on what the microphone is here

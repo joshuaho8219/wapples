@@ -67,6 +67,15 @@ pub fn add(what: &str) {
     }
 }
 
+/// Take out what comes as `remove:`, its number, and the only day on which it is not to take place, if it is one.
+pub fn remove(what: &str) {
+    let mut p = what.strip_prefix("remove:").unwrap_or_default().split(':');
+    if let Some(id) = p.next().and_then(|n| n.parse().ok()) {
+        let only = p.next().and_then(|d| d.parse().ok());
+        change(|a| a.remove(id, only));
+    }
+}
+
 /// Whatever somebody has to be reminded of now, each as something to open.
 pub fn due() -> Vec<String> {
     let v = change(|a| a.take_due(moment()));

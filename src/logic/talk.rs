@@ -354,6 +354,8 @@ pub enum Deed {
     Event(String, String, Option<u32>, Option<u32>, String),
     /// What is on a day, and on so many after that.
     Events(String, u32),
+    /// Take something out of the calendar: words that it goes by, and its day if there is one.
+    Unplan(String, String),
     /// A title and a text.
     Document(String, String),
     /// To whom, about what, and the text.
@@ -400,6 +402,7 @@ impl Deed {
             Deed::Bluetooth(on) => ("set_wireless", json!({"what": "bluetooth", "on": on})),
             Deed::Cancel(b) => ("cancel", json!({"what": if *b == Bell::Timer { "timer" } else { "alarm" }})),
             Deed::Events(d, n) => ("list_events", json!({"date": d, "days": n})),
+            Deed::Unplan(t, d) => ("delete_event", json!({"title": t, "date": d})),
             Deed::Read(f) => (
                 "read_text",
                 json!({"from": match f { From::Page => "page", From::Selection => "selection", From::Clipboard => "clipboard" }}),
@@ -626,6 +629,7 @@ pub fn deed(c: &Call) -> Result<Deed, String> {
             let date = Some(text("date")).filter(|d| !d.is_empty()).unwrap_or("today".into());
             Deed::Events(date, number("days").map_or(1, |d| d.clamp(1.0, 31.0) as u32))
         }
+        "delete_event" => Deed::Unplan(need("title")?, text("date")),
         "write_document" => Deed::Document(text("title"), need("text")?),
         "write_email" => Deed::Mail(text("to"), text("subject"), need("text")?),
         "read_text" => Deed::Read(match text("from").as_str() {

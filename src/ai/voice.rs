@@ -370,6 +370,10 @@ impl Voice {
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
+                if t.is_empty() {
+                    mouth.warm();
+                    continue;
+                }
                 let when = mouth.hush.load(Acquire);
                 let sound = mouth.make(&t).inspect_err(|e| crate::log!("speaking: {e}")).ok();
                 if ready.send((when, sound)).is_err() {
@@ -381,6 +385,12 @@ impl Voice {
         };
         let _ = std::thread::Builder::new().name("wapples-voice".into()).spawn(run);
         Voice { to, hush, left }
+    }
+
+    /// There will be something to say soon. It can take seconds until the first word is ready, which is shorter while
+    /// somebody else still speaks or thinks.
+    pub fn warm(&self) {
+        let _ = self.to.send(String::new());
     }
 
     /// Say a sentence, after whatever is being said.
@@ -416,6 +426,18 @@ struct Mouth {
 }
 
 impl Mouth {
+    /// Have everything there that it takes to speak.
+    fn warm(&mut self) {
+        if self.chosen == "natural" && store::has(&VOICE) && store::has(&ENGINE) {
+            if self.engine.as_mut().is_none_or(|e| e.ready().is_err()) {
+                self.engine = Engine::start(Role::Speak, &VOICE, None).ok();
+            }
+        } else if self.synth.is_none() {
+            // Windows loads its voices when the first of them has to say something.
+            let _ = self.ordinary("a", None);
+        }
+    }
+
     /// A sentence as sound.
     fn make(&mut self, t: &str) -> std::result::Result<Vec<u8>, String> {
         let letters = prose::script(t);

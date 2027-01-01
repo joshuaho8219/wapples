@@ -445,12 +445,14 @@ impl Host {
             return calendar::due().iter().for_each(|d| self.open(d));
         }
         // Set from elsewhere, which takes no window.
-        if self.o.id == "clock" && what.starts_with("set:") || self.o.id == "calendar" && what.starts_with("add:") {
-            if what.starts_with("add:") {
-                calendar::add(what);
-            } else {
-                clock::set(what);
-            }
+        let set: Option<fn(&str)> = match self.o.id {
+            "clock" if what.starts_with("set:") => Some(clock::set),
+            "calendar" if what.starts_with("add:") => Some(calendar::add),
+            "calendar" if what.starts_with("remove:") => Some(calendar::remove),
+            _ => None,
+        };
+        if let Some(f) = set {
+            f(what);
             self.wins.iter_mut().for_each(|w| w.dirty = true);
             return;
         }

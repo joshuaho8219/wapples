@@ -61,6 +61,77 @@ impl<'a> Words<'a> {
     }
 }
 
+/// Whether somebody says yes or no to a question, if this is an answer to one at all.
+pub fn agrees(said: &str) -> Option<bool> {
+    const YES: [&str; 26] = [
+        "yes",
+        "yeah",
+        "yep",
+        "yup",
+        "sure",
+        "ok",
+        "okay",
+        "go ahead",
+        "do it",
+        "please do",
+        "of course",
+        "right",
+        "that's right",
+        "correct",
+        "delete it",
+        "open it",
+        "go on",
+        "ja",
+        "oui",
+        "sí",
+        "si",
+        "sim",
+        "是",
+        "是的",
+        "好",
+        "好的",
+    ];
+    const NO: [&str; 22] = [
+        "no",
+        "nope",
+        "nah",
+        "don't",
+        "do not",
+        "don't do it",
+        "stop",
+        "cancel",
+        "never mind",
+        "leave it",
+        "keep it",
+        "not now",
+        "nein",
+        "non",
+        "não",
+        "nao",
+        "不",
+        "不要",
+        "不用",
+        "不是",
+        "no way",
+        "rather not",
+    ];
+    let t = said.to_lowercase().replace('\u{2019}', "'");
+    let t = t.trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | ',' | '。' | '！' | '，'));
+    let cut = |t: &str| {
+        let t = t.trim_end_matches(" please").trim_end_matches(" thanks").trim_end_matches(" thank you");
+        t.trim_end_matches([',', ' ']).to_string()
+    };
+    // "Yes, go ahead" says it twice.
+    let of = |t: &str| {
+        let t = cut(t);
+        YES.contains(&t.as_str()).then_some(true).or(NO.contains(&t.as_str()).then_some(false))
+    };
+    of(t).or_else(|| {
+        let (a, b) = t.split_once([',', ' '])?;
+        of(a).filter(|x| of(b.trim_start_matches([',', ' '])) == Some(*x))
+    })
+}
+
 /// What to do about it, if that is plain. `now` is how many minutes of the day have gone by.
 pub fn plain(said: &str, now: u32) -> Option<Deed> {
     let raw: String = said.trim().trim_end_matches(['.', '!', '?', ' ']).replace('\u{2019}', "'").replace('\n', " ");
@@ -98,6 +169,7 @@ pub fn plain(said: &str, now: u32) -> Option<Deed> {
     timer(w)
         .or_else(|| reminder(w, now))
         .or_else(|| alarm(w, now))
+        .or_else(|| unplan(w))
         .or_else(|| appointment(w))
         .or_else(|| sound(w))
         .or_else(|| look(w))
@@ -382,6 +454,34 @@ fn reminder(w: Words, now: u32) -> Option<Deed> {
     make(what, when(t)?)
 }
 
+/// Whether this is a day and nothing else. What else there is would be lost.
+fn day(s: &str) -> bool {
+    let only = |w: &str| {
+        let n = w.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let number = !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+        let named = when::DAYS.iter().chain(&when::MONTHS).any(|n| n.eq_ignore_ascii_case(w));
+        number || named || matches!(w, "on" | "next" | "this" | "the" | "of" | "day" | "after" | "today" | "tonight" | "tomorrow")
+    };
+    !s.trim().is_empty() && s.split_whitespace().all(only) && when::date(s, 20_000).is_some()
+}
+
+/// "Cancel my dentist appointment", or "remove lunch with Sara on Friday from my calendar".
+fn unplan(w: Words) -> Option<Deed> {
+    const KINDS: [&str; 12] =
+        ["appointment", "meeting", "event", "reminder", "lunch", "dinner", "breakfast", "party", "lesson", "class", "visit", "entry"];
+    let r = w.after(&["cancel", "delete", "remove", "call off"])?;
+    let there = r.before(&["from my calendar", "from the calendar", "in my calendar", "on my calendar", "off my calendar"]);
+    let r = there.unwrap_or(r);
+    if there.is_none() && !r.low.split_whitespace().any(|w| KINDS.contains(&w)) {
+        return None;
+    }
+    // The day comes last.
+    let cut = r.low.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).find(|i| day(&r.low[*i..]));
+    let (what, on) = cut.map_or((r, ""), |i| (r.cut(0, i), r.low[i..].trim()));
+    let what = what.bare();
+    (!what.empty()).then(|| Deed::Unplan(what.owned(), on.to_string()))
+}
+
 /// "Dentist appointment next Tuesday at 3 pm": something, a day and a time, and nothing else.
 fn appointment(w: Words) -> Option<Deed> {
     const ADD: [&str; 12] =
@@ -390,10 +490,10 @@ fn appointment(w: Words) -> Option<Deed> {
     let asked = w.after(&ADD);
     let w = asked.unwrap_or(w);
     // Questions, and what people say about themselves, are something else.
-    const NOT: [&str; 45] = [
-        "to", "what", "what's", "when", "when's", "who", "who's", "where", "how", "why", "which", "is", "are", "am", "was", "were", "do",
-        "does", "did", "can", "could", "will", "would", "should", "have", "has", "had", "i", "i'm", "i'll", "we", "we're", "he", "she",
-        "it", "it's", "they", "you", "there", "if", "tell", "show", "search", "move", "find",
+    const NOT: [&str; 49] = [
+        "cancel", "delete", "remove", "call off", "to", "what", "what's", "when", "when's", "who", "who's", "where", "how", "why", "which",
+        "is", "are", "am", "was", "were", "do", "does", "did", "can", "could", "will", "would", "should", "have", "has", "had", "i", "i'm",
+        "i'll", "we", "we're", "he", "she", "it", "it's", "they", "you", "there", "if", "tell", "show", "search", "move", "find",
     ];
     if w.after(&NOT).is_some() || w.low.split_whitespace().count() > 14 || w.low.contains([',', ';']) {
         return None;
@@ -402,14 +502,6 @@ fn appointment(w: Words) -> Option<Deed> {
     let words: Vec<usize> = w.low.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).collect();
     let at = |t: Words| -> Option<(String, u32)> {
         let (d, r) = t.around("at").or_else(|| t.after(&["at"]).map(|r| (r.cut(0, 0), r)))?;
-        // Nothing but a day, or a part of what it is about would be lost.
-        let only = |w: &str| {
-            let n = w.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-            let number = !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
-            let named = when::DAYS.iter().chain(&when::MONTHS).any(|n| n.eq_ignore_ascii_case(w));
-            number || named || matches!(w, "on" | "next" | "this" | "the" | "of" | "day" | "after" | "today" | "tonight" | "tomorrow")
-        };
-        let day = |s: &str| !s.trim().is_empty() && s.split_whitespace().all(only) && when::date(s, 20_000).is_some();
         // Nobody has an appointment in the middle of the night without saying so.
         let time = |s: &str| time(s).map(|t| if !t.1 && t.0 < 7 * 60 { t.0 + 720 } else { t.0 });
         if day(d.low) {
@@ -866,6 +958,10 @@ mod tests {
             ),
             ("meeting with Ben at 10 on Thursday", Deed::Event(s("Meeting with Ben"), s("on thursday"), Some(600), None, none())),
             ("schedule a call with Anna on March 3 at 4", Deed::Event(s("Call with Anna"), s("on march 3"), Some(960), None, none())),
+            ("cancel my dentist appointment", Deed::Unplan(s("dentist appointment"), none())),
+            ("Delete the meeting with Ben on Tuesday", Deed::Unplan(s("meeting with Ben"), s("on tuesday"))),
+            ("remove yoga from my calendar", Deed::Unplan(s("yoga"), none())),
+            ("cancel my dentist appointment next Tuesday", Deed::Unplan(s("dentist appointment"), s("next tuesday"))),
             ("said a timer for five minutes.", Deed::Timer(300, none())),
             ("Sat an alarm for 7 am", Deed::Alarm(7, 0, none())),
             ("said the volume to 30", Deed::Volume(30)),
@@ -925,6 +1021,28 @@ mod tests {
             ("show me the wifi settings", Deed::Settings(s("wifi"))),
         ] {
             assert_eq!(plain(said, NOW), Some(want), "{said}");
+        }
+    }
+
+    #[test]
+    fn yes_and_no() {
+        for (t, want) in [
+            ("yes", Some(true)),
+            ("Yes, please.", Some(true)),
+            ("Yes, go ahead.", Some(true)),
+            ("OK do it", Some(true)),
+            ("Sure!", Some(true)),
+            ("好的。", Some(true)),
+            ("no", Some(false)),
+            ("No, thanks.", Some(false)),
+            ("No, don\u{2019}t.", Some(false)),
+            ("never mind", Some(false)),
+            ("yes, but on Friday", None),
+            ("no idea what you mean", None),
+            ("what is that?", None),
+            ("", None),
+        ] {
+            assert_eq!(agrees(t), want, "{t}");
         }
     }
 
