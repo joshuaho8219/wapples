@@ -29,4 +29,5 @@ pub mod taskbutton;
 pub mod text;
 pub mod tile;
 pub mod traywire;
+pub mod view;
 pub mod waves;

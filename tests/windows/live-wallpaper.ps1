@@ -44,8 +44,9 @@ public class LiveWallpaper : Form {
     if (host == IntPtr.Zero) host = progman;
     int w = Width, t = Height;
     SetLong(Handle, -16, (IntPtr)0x54000000L);
-    if (inside) { SetLong(Handle, -20, (IntPtr)((long)GetLong(Handle, -20) | 0x80000)); SetLayeredWindowAttributes(Handle, 0, 255, 2); }
     SetParent(Handle, host);
+    // Explorer's window has no picture of its own there, so this one has to bring one along.
+    if (inside) { SetLong(Handle, -20, (IntPtr)((long)GetLong(Handle, -20) | 0x80000)); Console.WriteLine("layered: " + SetLayeredWindowAttributes(Handle, 0, 255, 2)); }
     SetWindowPos(Handle, inside ? FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) : IntPtr.Zero, 0, 0, w, t, 0x0050);
     Console.WriteLine("live wallpaper in " + host + (inside ? ", the desktop window" : ""));
   }

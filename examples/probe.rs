@@ -372,6 +372,251 @@ mod probe {
         Ok(())
     }
 
+    fn transparency(on: u32) {
+        let k = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        println!("transparency was {:?}", wapples::sys::reg::read_dword(wapples::sys::reg::Root::User, k, "EnableTransparency"));
+        let ok = std::process::Command::new("reg")
+            .args(["add", &format!(r"HKCU\{k}"), "/v", "EnableTransparency", "/t", "REG_DWORD", "/d", &on.to_string(), "/f"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        unsafe {
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                WPARAM(0),
+                LPARAM(w!("ImmersiveColorSet").as_ptr() as isize),
+                SMTO_ABORTIFHUNG,
+                500,
+                None,
+            );
+        }
+        println!("  set to {on}: {ok}");
+    }
+
+    static SEEN: std::sync::Mutex<(u32, [u8; 4], i32, i32)> = std::sync::Mutex::new((0, [0; 4], 0, 0));
+    #[allow(clippy::too_many_arguments)]
+    unsafe extern "system" fn magnified(
+        _: HWND,
+        src: *mut core::ffi::c_void,
+        h: MAGIMAGEHEADER,
+        _: *mut core::ffi::c_void,
+        _: MAGIMAGEHEADER,
+        _: RECT,
+        _: RECT,
+        _: HRGN,
+    ) -> BOOL {
+        let mut s = SEEN.lock().unwrap();
+        s.0 += 1;
+        let at = h.offset as usize + (h.height / 2 * h.stride) as usize + (h.width / 2 * 4) as usize;
+        let p = (src as *const u8).add(at);
+        s.1 = [*p, *p.add(1), *p.add(2), *p.add(3)];
+        (s.2, s.3) = (h.width as i32, h.height as i32);
+        true.into()
+    }
+    use windows::Win32::UI::Magnification::*;
+
+    /// Again, more carefully: what keeps a window out of a picture of the screen?
+    fn hide() -> Result<()> {
+        let gpu = Gpu::new(Default::default())?;
+        let class = w!("ProbeStripes");
+        let back = unsafe {
+            let wc = WNDCLASSW { lpfnWndProc: Some(stripes), hInstance: instance(), lpszClassName: class, ..Default::default() };
+            RegisterClassW(&wc);
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                class,
+                w!("Stripes"),
+                WS_POPUP | WS_VISIBLE,
+                200,
+                200,
+                800,
+                600,
+                None,
+                None,
+                Some(instance()),
+                None,
+            )?
+        };
+        pump(200);
+        let (x, y) = (500, 500);
+        for kind in [Kind::Overlay, Kind::Panel] {
+            for early in [true, false] {
+                let mut w = Window::new(&gpu, kind, "Probe Glass", irect(300, 300, 800, 700), 1.0)?;
+                let mut ok = None;
+                if early {
+                    ok = Some(hide_from_duplication(w.hwnd));
+                }
+                paint(&gpu, &w, hex(0xff0000));
+                w.show();
+                w.raise();
+                pump(100);
+                if !early {
+                    ok = Some(hide_from_duplication(w.hwnd));
+                }
+                let mut d = Dup::open()?;
+                let mut seen = vec![];
+                for i in 0..4 {
+                    paint(&gpu, &w, hex(0xff0000 + i));
+                    COLOR.store(i % 2 * 0x010101, Relaxed);
+                    unsafe {
+                        let _ = InvalidateRect(Some(back), None, false);
+                    }
+                    pump(40);
+                    seen.push(d.pixel(x, y));
+                }
+                println!("{kind:?} told {} ({ok:?}): duplication {seen:?}, gdi {}", if early { "first" } else { "later" }, gdi(x, y));
+            }
+        }
+        // The magnifier can leave windows out as well.
+        unsafe {
+            println!("magnifier starts: {}", MagInitialize().as_bool());
+            let host = CreateWindowExW(WS_EX_LAYERED, class, w!("Host"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance()), None)?;
+            let mag = CreateWindowExW(
+                Default::default(),
+                w!("Magnifier"),
+                w!("Mag"),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                0,
+                0,
+                Some(host),
+                None,
+                Some(instance()),
+                None,
+            )?;
+            let _ = ShowWindow(host, SW_HIDE);
+            #[allow(deprecated)]
+            let cb = MagSetImageScalingCallback(mag, Some(magnified)).as_bool();
+            let mut w = Window::new(&gpu, Kind::Overlay, "Probe Glass", irect(300, 300, 800, 700), 1.0)?;
+            paint(&gpu, &w, hex(0xff0000));
+            w.show();
+            w.raise();
+            pump(100);
+            let mut list = [w.hwnd];
+            let f = MagSetWindowFilterList(mag, MW_FILTERMODE_EXCLUDE, 1, list.as_mut_ptr()).as_bool();
+            for (a, b) in [(200, 160), (900, 160)] {
+                let r = RECT { left: 500 - a / 2, top: 500 - b / 2, right: 500 + a / 2, bottom: 500 + b / 2 };
+                let _ = SetWindowPos(mag, None, r.left, r.top, a, b, SWP_NOZORDER);
+                let (t, n) = (Instant::now(), 30);
+                let mut ok = true;
+                for _ in 0..n {
+                    ok &= MagSetWindowSource(mag, r).as_bool();
+                }
+                let s = *SEEN.lock().unwrap();
+                println!(
+                    "magnifier callback {cb} filter {f} source {ok}: {} calls, middle {:?}, {}x{}, {:.2} ms each",
+                    s.0,
+                    s.1,
+                    s.2,
+                    s.3,
+                    t.elapsed().as_secs_f64() * 1000.0 / n as f64
+                );
+            }
+            let _ = DestroyWindow(host);
+            let _ = MagUninitialize();
+        }
+        unsafe {
+            let _ = DestroyWindow(back);
+        }
+        Ok(())
+    }
+
+    /// Ways to have the compositor show what is behind a window.
+    fn behind() -> Result<()> {
+        use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
+        use windows::UI::Composition::*;
+        let gpu = Gpu::new(Default::default())?;
+        let class = w!("ProbeStripes");
+        let back = unsafe {
+            let wc = WNDCLASSW { lpfnWndProc: Some(stripes), hInstance: instance(), lpszClassName: class, ..Default::default() };
+            RegisterClassW(&wc);
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                class,
+                w!("Stripes"),
+                WS_POPUP | WS_VISIBLE,
+                200,
+                200,
+                800,
+                600,
+                None,
+                None,
+                Some(instance()),
+                None,
+            )?
+        };
+        for on in [1, 0] {
+            transparency(on);
+            pump(600);
+            // The effect brush as it will be used; this also readies the thread for a compositor.
+            let mut w = Window::new(&gpu, Kind::Focus, "Probe Frost", irect(300, 300, 800, 700), 1.0)?;
+            paint(&gpu, &w, Color::WHITE.alpha(0.0));
+            let f = Frost::new(w.hwnd)?;
+            f.fit(500.0, 400.0, 18.0);
+            w.show();
+            pump(500);
+            println!("frost: middle {} seam {}", gdi(400, 500), gdi(600, 500));
+            shot(&format!("frost-{on}"), irect(180, 180, 1020, 820));
+            drop(f);
+            drop(w);
+            for (name, accent) in [("raw", 0u32), ("raw with accent 5", 5), ("raw with accent 3", 3), ("plain colour", 9)] {
+                let mut w = Window::new(&gpu, Kind::Focus, "Probe Raw", irect(300, 300, 800, 700), 1.0)?;
+                paint(&gpu, &w, Color::WHITE.alpha(0.0));
+                if accent == 0 {
+                    let yes = BOOL::from(true);
+                    let r = unsafe { DwmSetWindowAttribute(w.hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &yes as *const _ as _, 4) };
+                    println!("  attribute: {r:?}");
+                } else if accent < 9 {
+                    println!("  accent: {}", set_composition(w.hwnd, 19, &[accent, 0, 0, 0]));
+                }
+                let c = Compositor::new()?;
+                let t = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(w.hwnd, false)? };
+                let v = c.CreateSpriteVisual()?;
+                v.SetSize(windows_numerics::Vector2 { X: 500.0, Y: 400.0 })?;
+                if accent == 9 {
+                    v.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 255, R: 10, G: 200, B: 10 })?)?;
+                } else {
+                    v.SetBrush(&c.CreateHostBackdropBrush()?)?;
+                }
+                t.SetRoot(&v)?;
+                w.show();
+                pump(500);
+                println!("{name}: middle {} seam {}", gdi(400, 500), gdi(600, 500));
+                shot(&format!("{}-{on}", name.replace(' ', "-")), irect(180, 180, 1020, 820));
+            }
+            for (name, accent) in [("accent-3", 3u32), ("accent-4", 4)] {
+                let mut w = Window::new(&gpu, Kind::Focus, "Probe Accent", irect(300, 300, 800, 700), 1.0)?;
+                paint(&gpu, &w, Color::WHITE.alpha(0.0));
+                let ok = set_composition(w.hwnd, 19, &[accent, 2, 0x10ffffffu32, 0]);
+                w.show();
+                pump(500);
+                println!("{name} ({ok}): middle {} seam {}", gdi(400, 500), gdi(600, 500));
+            }
+            {
+                let mut w = Window::new(&gpu, Kind::Focus, "Probe Acrylic", irect(300, 300, 800, 700), 1.0)?;
+                paint(&gpu, &w, Color::WHITE.alpha(0.0));
+                let (kind, all) = (
+                    3i32,
+                    windows::Win32::UI::Controls::MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 },
+                );
+                let r = unsafe {
+                    (
+                        DwmExtendFrameIntoClientArea(w.hwnd, &all).is_ok(),
+                        DwmSetWindowAttribute(w.hwnd, DWMWINDOWATTRIBUTE(38), &kind as *const _ as _, 4).is_ok(),
+                    )
+                };
+                w.show();
+                pump(500);
+                println!("system backdrop {r:?}: middle {} seam {}", gdi(400, 500), gdi(600, 500));
+            }
+        }
+        unsafe {
+            let _ = DestroyWindow(back);
+        }
+        Ok(())
+    }
+
     /// Can the desktop as it really looks be had as a live picture?
     fn desk() -> Result<()> {
         let gpu = Gpu::new(Default::default())?;
@@ -422,6 +667,8 @@ mod probe {
         let r = match std::env::args().nth(1).as_deref() {
             Some("glass") => glass(),
             Some("desk") => desk(),
+            Some("hide") => hide(),
+            Some("behind") => behind(),
             _ => {
                 tree("now");
                 Ok(())

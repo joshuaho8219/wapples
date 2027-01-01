@@ -54,6 +54,7 @@ features = [
   "System",
   "System_Power",
   "System_UserProfile",
+  "UI",
   "UI_Composition",
   "UI_Composition_Desktop",
   "Win32_Devices_Display",

@@ -28,30 +28,14 @@ function Main-Window($name) {
 }
 "start $Part"
 if ($Part -eq "glass") {
-  & $Probe tree
-  & $Probe glass $Out
-  $pic = New-Item -ItemType Directory -Force "$Out/a"; & $Probe desk $pic; Get-ChildItem $pic | ForEach-Object { Move-Item $_ "$Out/a-$($_.Name)" }
-  $live = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$PSScriptRoot\live-wallpaper.ps1" -PassThru -RedirectStandardOutput "$Out/live.txt"
-  Start-Sleep 5; Get-Content "$Out/live.txt"
+  & $Probe hide
+  & $Probe behind $Out
+  $live = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$PSScriptRoot\live-wallpaper.ps1" -PassThru -RedirectStandardOutput "$Out/live.txt" -RedirectStandardError "$Out/live-err.txt" -WindowStyle Hidden
+  Start-Sleep 5; Get-Content "$Out/live.txt", "$Out/live-err.txt"
   & $Probe tree
   Shot "10-live"
   $pic = New-Item -ItemType Directory -Force "$Out/b"; & $Probe desk $pic; Get-ChildItem $pic | ForEach-Object { Move-Item $_ "$Out/b-$($_.Name)" }
-  $rain = Start-Process choco -ArgumentList "install rainmeter -y --no-progress --limit-output" -PassThru -RedirectStandardOutput "$Out/choco.txt"
-  Start-Process $Exe; $null = Until { [U]::Shown("Dock") } 20; Start-Sleep 5
-  Shot "11-live-wapples"
-  & $Probe tree
-  $null = $rain.WaitForExit(120000); Get-Content "$Out/choco.txt" | Select-Object -Last 4
-  $r = "$env:ProgramFiles\Rainmeter\Rainmeter.exe"
-  if (Test-Path $r) {
-    Start-Process $r; Start-Sleep 9; Shot "12-rainmeter"; [U]::Pile(); & $Probe tree
-    # Restarted below and above
-    Get-Process Rainmeter | ForEach-Object { "Rainmeter $($_.Id)" }
-    Click 900 500; Start-Sleep 2; "after a click on the desktop"; [U]::Pile()
-    Chord 0x5B, 0x44; Start-Sleep 2; Shot "13-show-desktop"; "after Win+D"; [U]::Pile()
-    Chord 0x5B, 0x44; Start-Sleep 2; "after Win+D again"; [U]::Pile()
-  }
-  & $Exe --quit; Start-Sleep 3
-  Shot "14-after"
+  Stop-Process $live
 }
 else {
   $pf = $env:ProgramFiles; $x86 = ${env:ProgramFiles(x86)}; $la = $env:LOCALAPPDATA
