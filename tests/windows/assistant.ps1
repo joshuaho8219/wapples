@@ -6,6 +6,8 @@ $env:WAPPLES_MOTION = "1"; Add-Type -AssemblyName System.Speech
 $cfg = "$env:APPDATA/Wapples/settings.json"; New-Item (Split-Path $cfg) -ItemType Directory -Force | Out-Null
 $ai = "$env:LOCALAPPDATA/Wapples/ai"; $tmp = "$env:TEMP/qwen-test"; New-Item $tmp -ItemType Directory -Force | Out-Null
 function App($id) { [U]::Find("WapplesApp.$id") }
+# The panel is no window like those of the others
+function Open-Panel { [U]::Shown("Qwen") }
 function Ask-For($id, $what = "") { $a = @("--app", $id); if ($what) { $a += "`"$what`"" }; Start-Process $Exe -ArgumentList $a }
 function Start-With($more) {
   Get-Process wapples, llama-server -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
@@ -26,8 +28,8 @@ function Ask($text, $secs = 150, [switch]$Keep) {
   $null = Until { (Panel) -match "Ask Qwen=" } 60
   if (-not $Keep -and (Panel) -match "New Conversation=") { $null = Tap "New Conversation" }
   $n = Lines; $null = Tap "Ask Qwen"; Write-Keys $text; Start-Sleep -Milliseconds 300; $t = [Diagnostics.Stopwatch]::StartNew(); Write-Keys "{ENTER}"
-  $null = Until { (After $n " Qwen: ").Count -gt 0 } $secs; Start-Sleep -Milliseconds 700
-  $a = "$(After $n ' Qwen: ' | Select-Object -Last 1)" -replace "^.*? Qwen: ", ""
+  $null = Until { (After $n " done: ").Count -gt 0 } $secs; Start-Sleep -Milliseconds 700
+  $a = "$(After $n ' done: ' | Select-Object -Last 1)" -replace "^.*? done: ", ""
   Write-Host "asked: $text -- after $([math]::Round($t.Elapsed.TotalSeconds - 0.7, 1)) s: $a"; $a
 }
 function Say($text, $file, $quiet = 2) {
@@ -38,15 +40,15 @@ function Say($text, $file, $quiet = 2) {
 }
 # The main window of whatever has this in its title, and the end of Qwen's process, not only of its panel
 function Titled($t) { $q = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match $t } | Select-Object -First 1; if ($q) { $q.MainWindowHandle } else { [IntPtr]::Zero } }
-function End-Qwen { $h = [U]::Find("WapplesApp.qwen.Core"); if ($h -ne [IntPtr]::Zero) { Close-It $h }; $null = Until { [U]::Find("WapplesApp.qwen.Core") -eq [IntPtr]::Zero } 10 }
+function End-Qwen { $win = [U]::Find("WapplesApp.qwen.Core"); if ($win -ne [IntPtr]::Zero) { Close-It $win }; $null = Until { [U]::Find("WapplesApp.qwen.Core") -eq [IntPtr]::Zero } 10 }
 function Kept($name) { Get-Content "$env:APPDATA/Wapples/$name.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue }
 function Engines { @(Get-Process llama-server -ErrorAction SilentlyContinue) }
 function Cam($name) { Shot $name }
 
 # ---- The first time
 Start-With ""
-Chord 0x12, 0x10, 0x20; $null = Until { (App "qwen") -ne [IntPtr]::Zero -and (Panel) } 15; Start-Sleep 1; Cam "01-first"
-Check "its shortcut opens the panel" ((App "qwen") -ne [IntPtr]::Zero)
+Chord 0x12, 0x10, 0x20; $null = Until { (Open-Panel) -and (Panel) } 15; Start-Sleep 1; Cam "01-first"
+Check "its shortcut opens the panel" (Open-Panel)
 Check "and that says what has to be fetched, before anything is" ((Panel) -match "Download [\d.]+ GB=" -and -not (Test-Path $ai))
 $t = [Diagnostics.Stopwatch]::StartNew(); $null = Tap "Download"; Start-Sleep 8; Cam "02-fetching"
 $ok = Until { (Test-Path "$ai/hey-qwen-3m/complete.txt") -and (Panel) -match "Ask Qwen=" } 420; "fetched after $([int]$t.Elapsed.TotalSeconds) s: $(Get-ChildItem $ai -Directory | ForEach-Object { "$($_.Name) $([int]((Get-ChildItem $_.FullName -Recurse | Measure-Object Length -Sum).Sum / 1MB)) MB" })"
@@ -65,7 +67,7 @@ $null = Ask "light mode" 20; $a = Ask "open calculator" 30; Check "it opens an a
 $a = Ask "note: water the plants" 30; $ok = Until { (Get-Content "$env:APPDATA/Wapples/stickies*", "$env:APPDATA/Wapples/stickies/*" -ErrorAction SilentlyContinue) -match "ater the plants" } 10; Check "it writes a note" $ok; if ((App "stickies") -ne [IntPtr]::Zero) { Close-It (App "stickies") }
 
 # ---- What does
-if ((App "qwen") -eq [IntPtr]::Zero) { Ask-For "qwen"; Start-Sleep 2 }
+Ask-For "qwen"; Start-Sleep 2
 $a = Ask "who wrote Romeo and Juliet"; Check "it answers a question" ($a -match "Shakespeare"); Cam "05-answer"
 $day = [int]([DateTime]::Today - [DateTime]"1970-01-01").TotalDays; $tue = $day + ((2 - [int][DateTime]::Today.DayOfWeek + 7) % 7); if ($tue -eq $day) { $tue += 7 }
 $a = Ask "dentist appointment next Tuesday at 3 pm"; $e = (Kept "calendar").events | Where-Object { $_.title -match "entist" } | Select-Object -First 1; "in the calendar: day $($e.day), which should be $tue, at $($e.start)"
@@ -85,28 +87,34 @@ Check "it looks at the screen, and says what is there" ($a -match "Looked at the
 Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 
 # ---- Text that is selected
-"Their going to the libary tomorow, becuase the book is do back." | Set-Content "$tmp/text.txt"; $np = Start-Process notepad "$tmp/text.txt" -PassThru; $h = Window-Of $np; if (-not $h -or $h -eq [IntPtr]::Zero) { $h = Titled "text" }; Start-Sleep 2
-[U]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 500; Write-Keys "^a"; Start-Sleep -Milliseconds 400; Ask-For "qwen"; $ok = Until { (Panel) -match "Proofread=" } 8; Cam "09-tools"; Check "it offers to work on text that is selected" $ok
+"Their going to the libary tomorow, becuase the book is do back." | Set-Content "$tmp/text.txt"; $np = Start-Process notepad "$tmp/text.txt" -PassThru; $win = Window-Of $np; if (-not $win -or $win -eq [IntPtr]::Zero) { $win = Titled "text" }; Start-Sleep 2
+[U]::SetForegroundWindow($win) | Out-Null; Start-Sleep -Milliseconds 500; Write-Keys "^a"; Start-Sleep -Milliseconds 400; Ask-For "qwen"; $ok = Until { (Panel) -match "Proofread=" } 8; Cam "09-tools"; Check "it offers to work on text that is selected" $ok
 if ($ok) {
-  $n = Lines; $null = Tap "Proofread"; $null = Until { (After $n " Qwen: ").Count -gt 0 } 90; $a = "$(After $n ' Qwen: ' | Select-Object -Last 1)"; $a; Check "corrects it" ($a -match "library" -and $a -match "tomorrow" -and $a -match "because")
-  $null = Tap "Replace"; Start-Sleep 2; [U]::SetForegroundWindow($h) | Out-Null; Write-Keys "^s"; Start-Sleep 1; $now = Get-Content "$tmp/text.txt" -Raw; "in the file: $now"; Cam "10-replaced"; Check "and puts it where it was" ($now -match "library" -and $now -notmatch "libary")
+  $n = Lines; $null = Tap "Proofread"; $null = Until { (After $n " done: ").Count -gt 0 } 90; $a = "$(After $n ' done: ' | Select-Object -Last 1)"; $a; Check "corrects it" ($a -match "library" -and $a -match "tomorrow" -and $a -match "because")
+  $null = Tap "Replace"; Start-Sleep 2; [U]::SetForegroundWindow($win) | Out-Null; Write-Keys "^s"; Start-Sleep 1; $now = Get-Content "$tmp/text.txt" -Raw; "in the file: $now"; Cam "10-replaced"; Check "and puts it where it was" ($now -match "library" -and $now -notmatch "libary")
 }
 Stop-Process $np -Force -ErrorAction SilentlyContinue
 
 # ---- By voice
 Say "What is the capital of France?" "$tmp/france.wav" 1; Say "Hello there. This is a test of dictation." "$tmp/hello.wav" 1; Say "Hey Qwen, set a timer for five minutes." "$tmp/hey.wav" 6
-End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; Check "closing it for good gives the memory back" ((Engines).Count -eq 0 -and (App "qwen") -eq [IntPtr]::Zero)
-$env:WAPPLES_MIC = "$tmp/france.wav"; $n = Lines; Ask-For "qwen" "listen"; Start-Sleep 3; Cam "11-listening"; $null = Until { (After $n " Qwen: ").Count -gt 0 } 120; Start-Sleep 4; $a = "$(After $n ' Qwen: ' | Select-Object -Last 1)"; $a; After $n "of speech took", "says something", "speaking:", "listening:" | ForEach-Object { "$_" }; Cam "12-heard"
+End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; Check "closing it for good gives the memory back" ((Engines).Count -eq 0 -and -not (Open-Panel))
+$env:WAPPLES_MIC = "$tmp/france.wav"; $n = Lines; Ask-For "qwen" "listen"; Start-Sleep 3; Cam "11-listening"; $null = Until { (After $n " done: ").Count -gt 0 } 120; Start-Sleep 4; $a = "$(After $n ' done: ' | Select-Object -Last 1)"; $a; After $n "of speech took", "says something", "speaking:", "listening:" | ForEach-Object { "$_" }; Cam "12-heard"
 Check "it understands a question that is spoken" ($a -match "Paris"); Check "and speaks the answer" ((After $n "says something").Count -gt 0)
 End-Qwen
-"" | Set-Content "$tmp/dictated.txt"; $np = Start-Process notepad "$tmp/dictated.txt" -PassThru; $h = Window-Of $np; if (-not $h -or $h -eq [IntPtr]::Zero) { $h = Titled "dictated" }; Start-Sleep 2; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+"" | Set-Content "$tmp/dictated.txt"; $np = Start-Process notepad "$tmp/dictated.txt" -PassThru; $win = Window-Of $np; if (-not $win -or $win -eq [IntPtr]::Zero) { $win = Titled "dictated" }; Start-Sleep 2; [U]::SetForegroundWindow($win) | Out-Null; Start-Sleep 1
 $env:WAPPLES_MIC = "$tmp/hello.wav"; $n = Lines; Ask-For "qwen" "dictate"; Start-Sleep 4; Cam "13-dictating"; $null = Until { (After $n "of speech took").Count -gt 0 } 60; Start-Sleep 2; Ask-For "qwen" "dictate"; Start-Sleep 1
-[U]::SetForegroundWindow($h) | Out-Null; Write-Keys "^s"; Start-Sleep 1; $now = Get-Content "$tmp/dictated.txt" -Raw; "dictated: $now"; Cam "14-dictated"; Check "it types what is dictated into another program" ($now -match "(?i)hello" -and $now -match "(?i)dictation"); Stop-Process $np -Force -ErrorAction SilentlyContinue
+[U]::SetForegroundWindow($win) | Out-Null; Write-Keys "^s"; Start-Sleep 1; $now = Get-Content "$tmp/dictated.txt" -Raw; "dictated: $now"; Cam "14-dictated"; Check "it types what is dictated into another program" ($now -match "(?i)hello" -and $now -match "(?i)dictation"); Stop-Process $np -Force -ErrorAction SilentlyContinue
 $env:WAPPLES_MIC = "$tmp/hey.wav"; $n = Lines; Start-With ',"wake":true'; $ear = Until { @(Get-CimInstance Win32_Process -Filter "Name='wapples.exe'" | Where-Object { $_.CommandLine -match "--ear" }).Count -eq 1 } 15
-Check "a small process waits for its name" $ear; $null = Until { (After $n "called by name").Count -gt 0 } 40; Start-Sleep 1; Cam "15-called"; $ok = Until { (Kept "clock").timers.length -contains 300000 } 60; After $n "listening for", "called by name", "of speech took", " Qwen: " | ForEach-Object { "$_" }
+Check "a small process waits for its name" $ear; $null = Until { (After $n "called by name").Count -gt 0 } 40; Start-Sleep 1; Cam "15-called"; $ok = Until { (Kept "clock").timers.length -contains 300000 } 60; After $n "listening for", "called by name", "of speech took", " done: " | ForEach-Object { "$_" }
 Check "it is called by its name" ((After $n "called by name").Count -gt 0); Check "and does what was said after that" $ok
 $e = Get-CimInstance Win32_Process -Filter "Name='wapples.exe'" | Where-Object { $_.CommandLine -match "--ear" } | Select-Object -First 1
 if ($e) { $q = Get-Process -Id $e.ProcessId; $s0 = $q.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $q.Refresh(); "waiting for the name takes $([math]::Round(($q.TotalProcessorTime.TotalMilliseconds - $s0) / 100, 1))% of a core, and $(Memory $q)" }
+
+# ---- A recording in Voice Memos becomes a text
+$env:WAPPLES_MIC = $null; $rec = "$([Environment]::GetFolderPath('MyDocuments'))\Sound Recordings"; New-Item $rec -ItemType Directory -Force | Out-Null; Copy-Item "$tmp/hello.wav" "$rec\Greeting.wav"; $n = Lines
+Ask-For "recorder"; $null = Until { "$(Last-Log 'window Voice Memos:')" -match "Greeting" } 15; $at = Place "window Voice Memos:" "Greeting"; Click $at[0] $at[1]; Start-Sleep 1; $at = Place "window Voice Memos:" "Turn into Text"; Click $at[0] $at[1]; $file = "$([Environment]::GetFolderPath('MyDocuments'))\Greeting.txt"
+$ok = Until { Test-Path $file } 60; Start-Sleep 2; Cam "16-written"; $now = Get-Content $file -Raw -ErrorAction SilentlyContinue; "written down: $now"; Check "a recording becomes a text" ($ok -and $now -match "(?i)hello" -and $now -match "(?i)dictation")
+Remove-Item $file, "$rec\Greeting.wav" -ErrorAction SilentlyContinue; foreach ($q in "recorder", "textedit") { if ((App $q) -ne [IntPtr]::Zero) { Close-It (App $q) } }
 
 # ---- The end
 & $Exe --quit | Out-Null; $null = Until { @(Get-Process wapples, llama-server -ErrorAction SilentlyContinue).Count -eq 0 } 15; Get-Process wapples, llama-server -ErrorAction SilentlyContinue | ForEach-Object { "still there: $($_.Name) $($_.Id)" }

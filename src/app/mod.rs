@@ -184,6 +184,7 @@ impl App {
         app.take_over();
         app.claim_win_e();
         app.start_tray();
+        app.sync_ear();
         app.refresh_windows();
         if app.cx.cfg.dock.pins.is_none() {
             app.cx.work.send(Job::ImportPins);

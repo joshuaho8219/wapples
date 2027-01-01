@@ -95,7 +95,9 @@ pub fn plain(said: &str, now: u32) -> Option<Deed> {
     }
     // Two things at once take somebody who can think, but names and notes may have that in them.
     timer(w)
+        .or_else(|| reminder(w, now))
         .or_else(|| alarm(w, now))
+        .or_else(|| appointment(w))
         .or_else(|| sound(w))
         .or_else(|| look(w))
         .or_else(|| around_here(w))
@@ -313,6 +315,108 @@ fn timer(w: Words) -> Option<Deed> {
         }
     }
     None
+}
+
+/// "Remind me tomorrow at nine to call the bank", or the other way round: something in the calendar that takes no
+/// time itself.
+fn reminder(w: Words, now: u32) -> Option<Deed> {
+    let r = w.after(&["remind me"])?;
+    // Any day will do here, as long as it can be told apart from what is to be done.
+    let day = |s: &str| when::date(s, 20_000).is_some();
+    let clear = |s: &str| {
+        let s = s.trim_start_matches("on ").trim_start_matches("next ").trim_start_matches("this ");
+        when::DAYS.iter().chain(&when::MONTHS).any(|n| s.split_whitespace().next().is_some_and(|f| n.eq_ignore_ascii_case(f)))
+            || ["today", "tonight", "tomorrow", "the day after tomorrow", "next week", "week", "in "].iter().any(|b| s.starts_with(b))
+    };
+    // When: a day, a time, or both in any order.
+    let when = |t: Words| -> Option<(String, Option<u32>)> {
+        let (d, at) = match t.around("at").or_else(|| t.after(&["at"]).map(|r| (r.cut(0, 0), r))) {
+            Some((d, r)) => match time(r.low) {
+                Some(m) => (d, Some(m)),
+                // "At nine tomorrow".
+                None => {
+                    let i = r.low.rfind([' ']).filter(|i| day(&r.low[*i..]))?;
+                    (r.cut(i, r.low.len()), Some(time(&r.low[..i])?))
+                }
+            },
+            None => (t, None),
+        };
+        if !(d.empty() || clear(d.low) && day(d.low)) {
+            return None;
+        }
+        let at = at.map(|t| {
+            let (h, m) = hour(t, if d.empty() { now } else { 419 }, false);
+            h * 60 + m
+        });
+        // Without a day it is the next time it is that late.
+        let day = match at {
+            _ if !d.empty() => d.low.to_string(),
+            Some(m) if m <= now => "tomorrow".into(),
+            Some(_) => "today".into(),
+            None => return None,
+        };
+        Some((day, at))
+    };
+    let make = |what: Words, (day, at): (String, Option<u32>)| {
+        let t = what.owned();
+        let mut c = t.chars();
+        let title = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str())?;
+        Some(Deed::Event(title, day, at, Some(0), String::new()))
+    };
+    if let Some(r) = r.after(&["to", "about", "that"]) {
+        // The time comes last, and may be any of the last few words.
+        let cuts = r.low.char_indices().filter(|c| c.1 == ' ').map(|c| c.0);
+        return cuts.filter_map(|i| Some((r.cut(0, i), when(r.cut(i, r.low.len()))?))).next().and_then(|(what, t)| make(what, t));
+    }
+    let (t, what) = ["to", "about", "that"].iter().find_map(|m| r.around(m))?;
+    make(what, when(t)?)
+}
+
+/// "Dentist appointment next Tuesday at 3 pm": something, a day and a time, and nothing else.
+fn appointment(w: Words) -> Option<Deed> {
+    const ADD: [&str; 12] =
+        ["add", "schedule", "create", "put", "book", "plan", "enter", "new event", "add an event", "create an event", "i have", "set up"];
+    let w = w.before(&["to my calendar", "in my calendar", "into my calendar", "on my calendar", "to the calendar"]).unwrap_or(w);
+    let asked = w.after(&ADD);
+    let w = asked.unwrap_or(w);
+    // Questions, and what people say about themselves, are something else.
+    const NOT: [&str; 45] = [
+        "to", "what", "what's", "when", "when's", "who", "who's", "where", "how", "why", "which", "is", "are", "am", "was", "were", "do",
+        "does", "did", "can", "could", "will", "would", "should", "have", "has", "had", "i", "i'm", "i'll", "we", "we're", "he", "she",
+        "it", "it's", "they", "you", "there", "if", "tell", "show", "search", "move", "find",
+    ];
+    if w.after(&NOT).is_some() || w.low.split_whitespace().count() > 14 || w.low.contains([',', ';']) {
+        return None;
+    }
+    // The day and the time may stand in any order, but at the end.
+    let words: Vec<usize> = w.low.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).collect();
+    let at = |t: Words| -> Option<(String, u32)> {
+        let (d, r) = t.around("at").or_else(|| t.after(&["at"]).map(|r| (r.cut(0, 0), r)))?;
+        // Nothing but a day, or a part of what it is about would be lost.
+        let only = |w: &str| {
+            let n = w.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            let number = !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+            let named = when::DAYS.iter().chain(&when::MONTHS).any(|n| n.eq_ignore_ascii_case(w));
+            number || named || matches!(w, "on" | "next" | "this" | "the" | "of" | "day" | "after" | "today" | "tonight" | "tomorrow")
+        };
+        let day = |s: &str| !s.trim().is_empty() && s.split_whitespace().all(only) && when::date(s, 20_000).is_some();
+        // Nobody has an appointment in the middle of the night without saying so.
+        let time = |s: &str| time(s).map(|t| if !t.1 && t.0 < 7 * 60 { t.0 + 720 } else { t.0 });
+        if day(d.low) {
+            return Some((d.low.to_string(), time(r.low)?));
+        }
+        let i = r.low.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).find(|i| day(&r.low[*i..]) && time(&r.low[..*i]).is_some())?;
+        d.empty().then(|| Some((r.low[i..].trim().to_string(), time(&r.low[..i])?))).flatten()
+    };
+    let (title, (day, start)) = words.iter().find_map(|i| Some((w.cut(0, *i), at(w.cut(*i, w.low.len()))?)))?;
+    // Those are for the Clock, and not on any day.
+    if title.low.split_whitespace().any(|w| matches!(w, "alarm" | "timer" | "countdown")) {
+        return None;
+    }
+    let title = title.bare().owned();
+    let mut c = title.chars();
+    let title = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str())?;
+    Some(Deed::Event(title, day, Some(start), None, String::new()))
 }
 
 fn alarm(w: Words, now: u32) -> Option<Deed> {
@@ -745,6 +849,18 @@ mod tests {
             ("set a timer for ten minutes called Eggs", Deed::Timer(600, s("Eggs"))),
             ("remind me in 45 minutes to call mom", Deed::Timer(2700, s("Call mom"))),
             ("remind me to check the oven in half an hour", Deed::Timer(1800, s("Check the oven"))),
+            ("dentist appointment next Tuesday at 3 pm", Deed::Event(s("Dentist appointment"), s("next tuesday"), Some(900), None, none())),
+            (
+                "Add lunch with Sara tomorrow at noon to my calendar",
+                Deed::Event(s("Lunch with Sara"), s("tomorrow"), Some(720), None, none()),
+            ),
+            ("meeting with Ben at 10 on Thursday", Deed::Event(s("Meeting with Ben"), s("on thursday"), Some(600), None, none())),
+            ("schedule a call with Anna on March 3 at 4", Deed::Event(s("Call with Anna"), s("on march 3"), Some(960), None, none())),
+            ("remind me tomorrow at 9 to call the bank", Deed::Event(s("Call the bank"), s("tomorrow"), Some(540), Some(0), none())),
+            ("remind me to call the bank tomorrow at 9 am", Deed::Event(s("Call the bank"), s("tomorrow"), Some(540), Some(0), none())),
+            ("Remind me at 5 pm to pick up Ben", Deed::Event(s("Pick up Ben"), s("today"), Some(1020), Some(0), none())),
+            ("remind me at 8 am to take my pills", Deed::Event(s("Take my pills"), s("tomorrow"), Some(480), Some(0), none())),
+            ("remind me to water the plants on Friday", Deed::Event(s("Water the plants"), s("on friday"), None, Some(0), none())),
             ("Can you wake me up at half past seven tomorrow?", Deed::Alarm(7, 30, none())),
             ("set an alarm for 6 pm", Deed::Alarm(18, 0, none())),
             ("set an alarm for 6", Deed::Alarm(18, 0, none())),
@@ -809,10 +925,13 @@ mod tests {
             "open my tax return file",
             "turn on dark mode and open Spotify",
             "set an alarm for Monday at 8",
-            "remind me on Friday to call Ben",
+            "remind me to look at the report",
             "remind me to call Ben",
-            "dentist appointment next Tuesday at 3 pm",
-            "add lunch with Sara tomorrow at noon to my calendar",
+            "what did I do on Friday at 3 pm",
+            "haircut on Friday at 4 pm, and lunch with Sara tomorrow at noon",
+            "I have to be at work on Monday at 8",
+            "lunch with Sara",
+            "the flight lands at the airport tomorrow",
             "play some jazz",
             "write a letter to my landlord",
             "translate 'good morning' into French",

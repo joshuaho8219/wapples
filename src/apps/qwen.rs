@@ -269,10 +269,6 @@ impl Home {
             Some(Turn::Answer(_, done, _)) => *done = true,
             _ => {}
         }
-        if crate::log::verbose() {
-            let last = self.turns.iter().rev().take_while(|t| !matches!(t, Turn::User(_))).collect::<Vec<_>>();
-            crate::log!("Qwen: {}", format!("{last:?}").chars().take(900).collect::<String>());
-        }
         for t in &mut self.turns {
             if let Turn::Wants(_, said @ None) = t {
                 *said = Some(false);
@@ -324,6 +320,10 @@ impl Home {
             News::Done => {
                 self.read_out(true);
                 self.finish();
+                if crate::log::verbose() {
+                    let last = self.turns.iter().rev().take_while(|t| !matches!(t, Turn::User(_))).collect::<Vec<_>>();
+                    crate::log!("done: {}", format!("{last:?}").chars().take(900).collect::<String>());
+                }
                 if std::mem::take(&mut self.leads) {
                     self.gone = Some(now() + 3.0);
                 }
@@ -455,6 +455,8 @@ pub struct Qwen {
     read: f32,
     /// What is selected in the window in use, and who is asking that.
     marked: Option<String>,
+    /// Nothing has been done with that since it was found.
+    offer: bool,
     window: isize,
     asking: Option<Receiver<Option<String>>>,
     /// Which of the earlier questions is in the field.
@@ -489,6 +491,7 @@ impl Qwen {
             want: tall,
             read: 0.0,
             marked: None,
+            offer: false,
             window: 0,
             asking: None,
             back: 0,
@@ -603,9 +606,15 @@ impl Qwen {
                     if t.clicked {
                         acts.push(Act::Copy(s.clone()));
                     }
-                    if *replaces && self.window != 0 {
-                        let n = ui.button_width("Replace");
-                        if ui.button_as(nth("replace", i), rect(b.right() + 6.0, y + h - 1.0, n, 26.0), "Replace", Tone::Plain, true) {
+                    // In place of what was selected there, or wherever the caret is.
+                    if self.window != 0 {
+                        let name = if *replaces { "Replace" } else { "Insert" };
+                        let n = ui.width(name, Style::new(12.0).medium()) + 22.0;
+                        let r = rect(b.right() + 4.0, y + h, n, 24.0);
+                        let t = ui.touch(nth("replace", i), r, name);
+                        ui.c.fill_round(r, 12.0, ink.alpha(if t.hover { 0.16 } else { 0.08 }));
+                        ui.text(name, r, Style::new(12.0).medium().center(), ink.alpha(0.85));
+                        if t.clicked {
                             acts.push(Act::Replace(s.clone()));
                         }
                     }
@@ -906,6 +915,9 @@ impl Qwen {
 
     fn act(&mut self, ui: &mut Ui, a: Act) {
         let own = ui.st.hwnd;
+        if matches!(a, Act::Ask(_) | Act::Work(_) | Act::Listen) {
+            self.offer = false;
+        }
         match a {
             Act::Ask(s) => {
                 with(|h| h.ask(&s, own, false));
@@ -1101,6 +1113,11 @@ impl App for Qwen {
                 y += self.turn(ui, i, t, y, &mut acts);
             }
             with(|h| h.turns = turns);
+            // Whoever comes back with something selected wants to do something with that.
+            if let (Some(t), true, None) = (self.marked.clone(), self.offer, &busy) {
+                y += 4.0;
+                y += self.tools(ui, &t, y, &mut acts);
+            }
             if let Some(b) = &busy {
                 // Three dots that take turns.
                 let at = (ui.cx.now * 2.4) as usize % 3;
@@ -1181,6 +1198,7 @@ impl App for Qwen {
     fn poll(&mut self, _: &mut Ctx, _: &mut State) -> bool {
         if let Some(Ok(m)) = self.asking.as_ref().map(|a| a.try_recv()) {
             self.asking = None;
+            self.offer = m.is_some();
             self.marked = m;
         }
         true

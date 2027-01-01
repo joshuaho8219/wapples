@@ -185,6 +185,36 @@ pub fn after_name(text: &str) -> &str {
     }
 }
 
+/// Cut a long recording into pieces that are not too long to be written down at once, where it is quietest. What
+/// has no sound in it at all is left out.
+pub fn cut(sound: &[i16], rate: u32) -> Vec<std::ops::Range<usize>> {
+    let (least, most) = (rate as usize * 10, rate as usize * 24);
+    // A twentieth of a second.
+    let step = (rate / 20).max(1) as usize;
+    let loud = |r: std::ops::Range<usize>| -> f64 {
+        let n = r.len().max(1) as f64;
+        sound[r].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / n
+    };
+    let (mut all, mut at) = (vec![], 0);
+    while at < sound.len() {
+        let end = if sound.len() - at <= most {
+            sound.len()
+        } else {
+            let places = (at + least..at + most).step_by(step);
+            // A longer pause is a better place than a short one.
+            let quiet = |i: &usize| loud(i.saturating_sub(step * 2)..(i + step * 2).min(sound.len()));
+            places.min_by(|a, b| quiet(a).total_cmp(&quiet(b))).unwrap_or(at + most)
+        };
+        let most_of = (at..end).step_by(step).map(|i| loud(i..(i + step).min(end))).fold(0.0, f64::max);
+        // Noise of a microphone is below that.
+        if most_of > 40.0 * 40.0 {
+            all.push(at..end);
+        }
+        at = end;
+    }
+    all
+}
+
 /// What to type for something that was dictated: whoever says "new line" wants one.
 pub fn typed(text: &str) -> String {
     let mut out = String::new();
@@ -244,6 +274,34 @@ mod tests {
             }
         }
         (ear.turn(), t)
+    }
+
+    #[test]
+    fn long_recordings_are_cut_in_their_pauses() {
+        let rate = 1000;
+        // Nine seconds of speech and one of silence, again and again.
+        let speech = |n: usize| {
+            (0..n)
+                .map(|i| {
+                    if i / 1000 % 10 == 9 {
+                        3
+                    } else if i % 2 == 0 {
+                        8000
+                    } else {
+                        -8000
+                    }
+                })
+                .collect::<Vec<i16>>()
+        };
+        let s = speech(65_000);
+        let all = cut(&s, rate);
+        assert_eq!((all[0].start, all.last().unwrap().end), (0, 65_000));
+        for (a, b) in all.iter().zip(&all[1..]) {
+            assert_eq!(a.end, b.start);
+            assert!(a.len() <= 24_000 && a.end / 1000 % 10 == 9, "{a:?}");
+        }
+        assert_eq!(cut(&s[..5000], rate), vec![0..5000]);
+        assert!(cut(&vec![5; 90_000], rate).is_empty() && cut(&[], rate).is_empty());
     }
 
     #[test]

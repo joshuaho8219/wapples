@@ -408,6 +408,19 @@ impl Deed {
                 };
                 ("media", json!({"action": p}))
             }
+            Deed::Event(t, d, start, long, place) => {
+                let mut v = json!({"title": t, "date": d});
+                if let Some(s) = start {
+                    v["time"] = json!(format!("{:02}:{:02}", s / 60, s % 60));
+                }
+                if let Some(l) = long {
+                    v["minutes"] = json!(l);
+                }
+                if !place.is_empty() {
+                    v["place"] = json!(place);
+                }
+                ("add_event", v)
+            }
             Deed::Timer(s, l) => ("set_timer", json!({"minutes": s / 60, "seconds": s % 60, "label": l})),
             Deed::Alarm(h, m, l) => ("set_alarm", json!({"time": format!("{h:02}:{m:02}"), "label": l})),
             Deed::Note(t) => ("make_note", json!({"text": t})),
@@ -491,7 +504,7 @@ pub fn tools(small: bool) -> Value {
         one("cancel", "Stop the timers, or switch off the alarms.", json!({"what": either(&["timer", "alarm"])}), &["what"]),
         one(
             "add_event",
-            "Put an event, an appointment or a reminder into the calendar.",
+            "Put an event or an appointment into the calendar. With minutes 0 it is a reminder.",
             json!({"title": text(), "date": text(), "time": clock, "minutes": number(), "place": text()}),
             &["title", "date"]
         ),
@@ -597,7 +610,7 @@ pub fn deed(c: &Call) -> Result<Deed, String> {
         "add_event" => {
             let time = text("time");
             let start = if time.is_empty() { None } else { Some(clock(&time).map(|(h, m)| h * 60 + m).ok_or("time has to be HH:MM")?) };
-            let long = number("minutes").filter(|m| (1.0..=43_200.0).contains(m)).map(|m| m as u32);
+            let long = number("minutes").filter(|m| (0.0..=43_200.0).contains(m)).map(|m| m as u32);
             let date = Some(text("date")).filter(|d| !d.is_empty()).unwrap_or("today".into());
             Deed::Event(need("title")?, date, start, long, text("place"))
         }
@@ -812,6 +825,7 @@ mod tests {
             Deed::Bluetooth(true),
             Deed::Cancel(Bell::Alarm),
             Deed::Events("monday".into(), 7),
+            Deed::Event("Call".into(), "tomorrow".into(), Some(545), Some(0), String::new()),
             Deed::Read(From::Selection),
             Deed::Look(false),
             Deed::Sum("1 + 1".into()),

@@ -184,11 +184,13 @@ struct Step {
     answer: Option<String>,
     /// There is nothing more to say about it.
     plain: bool,
+    /// Something was done, and what there is to say about that besides.
+    worked: Option<String>,
 }
 
 impl Step {
     fn told(t: impl Into<String>) -> Step {
-        Step { told: t.into(), answer: None, plain: false }
+        Step { told: t.into(), answer: None, plain: false, worked: None }
     }
 }
 
@@ -419,9 +421,21 @@ impl Thinker {
         let id = format!("plain{}", self.count);
         if let Some((d, c)) = plain.as_ref().filter(|d| d.complete()).and_then(|d| Some((d, d.call(&id)?))) {
             let s = self.perform(d)?;
-            if s.plain {
+            if let Some(more) = s.worked {
                 self.talk.user(&now, said);
                 self.talk.said.extend([Said::Model(String::new(), vec![c]), Said::Came(id, s.told)]);
+                if !more.is_empty() {
+                    self.out.tell(News::Says(more.clone()));
+                    self.talk.said.push(Said::Model(more, vec![]));
+                }
+                return Ok(());
+            }
+            // An app or a page of settings may go by another name, which the model can guess. There is no other
+            // way to make this computer louder.
+            if !matches!(d, Deed::App(_) | Deed::Quit(_) | Deed::Settings(_) | Deed::Time(_) | Deed::Event(..)) {
+                self.talk.user(&now, said);
+                self.talk.said.extend([Said::Model(String::new(), vec![c]), Said::Came(id, s.told.clone())]);
+                self.out.tell(News::Says(s.told));
                 return Ok(());
             }
         }
@@ -477,7 +491,7 @@ impl Thinker {
             let (mut plain, mut answer) = (true, None);
             for c in &calls {
                 let s = match deed(c) {
-                    Ok(Deed::Say(t)) => Step { told: "Said.".into(), answer: Some(t), plain: true },
+                    Ok(Deed::Say(t)) => Step { told: "Said.".into(), answer: Some(t), plain: true, worked: None },
                     Ok(d) if !self.stopped() => self.perform(&d)?,
                     Ok(_) => Step::told("The user stopped this."),
                     Err(e) => Step::told(format!("That did not work: {e}")),
@@ -531,8 +545,13 @@ impl Thinker {
             }
             !stop.load(Acquire)
         });
-        let worked = c.shown.as_ref().is_some_and(|s| c.told == format!("Done: {}", s.1));
-        let plain = worked || !c.files.is_empty();
+        let worked = c
+            .shown
+            .as_ref()
+            .and_then(|s| c.told.strip_prefix(&format!("Done: {}", s.1)))
+            .map(|m| m.trim_start_matches(['.', ' ']).to_string());
+        let worked = worked.or((!c.files.is_empty()).then(String::new));
+        let plain = worked.as_ref().is_some_and(String::is_empty);
         if let Some((sym, t)) = c.shown {
             self.out.tell(News::Did(sym, t, c.files));
         }
@@ -548,13 +567,13 @@ impl Thinker {
                 Some(a) => format!("You looked, and told the user: {a}\n\n{words}"),
                 None => format!("There is no picture, because what it takes to see has not been downloaded. What is known:\n{words}"),
             };
-            return Ok(Step { told, answer: a, plain: false });
+            return Ok(Step { answer: a, ..Step::told(told) });
         }
         if let Some(r) = c.read {
             self.foreign = true;
             return Ok(Step::told(self.digest(&r)?));
         }
-        Ok(Step { told: c.told, answer: None, plain })
+        Ok(Step { told: c.told, answer: None, plain, worked })
     }
 
     /// Wait for the user to say yes or no.

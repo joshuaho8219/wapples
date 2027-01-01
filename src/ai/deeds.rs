@@ -447,7 +447,9 @@ fn add_event(title: &str, date: &str, start: Option<u32>, long: Option<u32>, pla
     let Some(day) = when::date(date, today) else {
         return cannot(format!("{date} is no day that can be found. Ask the user which day it is"));
     };
-    let long = long.unwrap_or(60);
+    // What takes no time is only to be thought of, and at that time.
+    let remind = long == Some(0);
+    let long = if remind { 15 } else { long.unwrap_or(60) };
     let e = Event {
         title: title.trim().into(),
         day,
@@ -456,28 +458,33 @@ fn add_event(title: &str, date: &str, start: Option<u32>, long: Option<u32>, pla
         // Small models repeat what it is called when they know of no place.
         place: if title.to_lowercase().contains(&place.trim().to_lowercase()) { String::new() } else { place.trim().into() },
         // Long enough ahead to get there, and in the morning for a whole day.
-        alert: Some(if start.is_some() { 15 } else { 0 }),
+        alert: Some(if start.is_some() && !remind { 15 } else { 0 }),
         ..Default::default()
     };
     // Whatever takes place at the same time is worth a word.
     let there = calendar::load();
     let same: Vec<String> = match start {
-        Some(s) => {
+        Some(s) if !remind => {
             there.on(day).iter().filter(|o| o.from.is_some_and(|f| f.0 < s + long && s < f.1)).map(|o| o.event.title.clone()).collect()
         }
-        None => vec![],
+        _ => vec![],
     };
     let Ok(text) = serde_json::to_string(&e) else { return cannot("it could not be written down") };
     apps::show("calendar", &format!("add:{}", text::hex(&text)));
     let at = start.map(|s| format!(" at {}", calendar::clock_time(s))).unwrap_or_default();
-    let mut c = did(Sym::Calendar, format!("{}: {}{at}", e.title, when::name(day, today)));
+    let what = if remind {
+        format!("Reminder: {}, {}{at}", e.title, when::name(day, today))
+    } else {
+        format!("{}: {}{at}", e.title, when::name(day, today))
+    };
+    let mut c = did(if remind { Sym::Bell } else { Sym::Calendar }, what);
     if !same.is_empty() {
         c.told += &format!(". At the same time there is: {}", same.join("; "));
     }
     c
 }
 
-fn write_document(title: &str, text: &str) -> Came {
+pub fn write_document(title: &str, text: &str) -> Came {
     use windows::Win32::UI::Shell::FOLDERID_Documents;
     let Some(dir) = folder::known(&FOLDERID_Documents) else { return cannot("there is no folder for documents") };
     let clean: String = title.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { ' ' } else { c }).collect();

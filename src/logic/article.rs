@@ -142,6 +142,38 @@ pub fn lines<'a>(words: impl Iterator<Item = (&'a str, usize)>) -> String {
     out
 }
 
+/// What a page is called, out of the title of a browser's window, which has the browser's name and more at its end.
+pub fn page_title(window: &str) -> String {
+    const BROWSERS: [&str; 9] = [
+        "Microsoft Edge",
+        "Google Chrome",
+        "Mozilla Firefox",
+        "Brave",
+        "Opera",
+        "Vivaldi",
+        "Chromium",
+        "Mozilla Firefox Private Browsing",
+        "Arc",
+    ];
+    let clean: String = window.chars().filter(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{feff}')).collect();
+    let mut t = clean.trim();
+    let end = |t: &str| t.rfind(" - ").or_else(|| t.rfind(" \u{2014} ")).or_else(|| t.rfind(" \u{2013} "));
+    let last = |t: &str, i: usize| t[i..].trim_start_matches([' ', '-', '\u{2014}', '\u{2013}']).to_string();
+    let Some(i) = end(t).filter(|i| BROWSERS.contains(&last(t, *i).as_str())) else { return t.to_string() };
+    t = t[..i].trim_end();
+    // Whose window it is, and how many more pages there are in it.
+    if let Some(i) = end(t) {
+        let l = last(t, i);
+        if l.starts_with("Profile ") || matches!(l.as_str(), "Personal" | "Work" | "[InPrivate]" | "Incognito") {
+            t = t[..i].trim_end();
+        }
+    }
+    if let Some(i) = t.rfind(" and ").filter(|i| t[*i + 5..].trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(" more page")) {
+        t = t[..i].trim_end();
+    }
+    t.to_string()
+}
+
 /// The words in a document of Word, PowerPoint or LibreOffice, which are XML inside.
 pub fn markup(xml: &str) -> String {
     let (mut out, mut rest) = (String::new(), xml);
@@ -170,6 +202,21 @@ pub fn markup(xml: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_are_called_what_they_are() {
+        for (w, want) in [
+            ("The Norbury lighthouse - Profile 1 - Microsoft\u{200b} Edge", "The Norbury lighthouse"),
+            ("News - Today and 3 more pages - Personal - Microsoft Edge", "News - Today"),
+            ("Rust - Google Chrome", "Rust"),
+            ("Rust \u{2014} Mozilla Firefox", "Rust"),
+            ("letter.docx - Word", "letter.docx - Word"),
+            ("Untitled", "Untitled"),
+            ("", ""),
+        ] {
+            assert_eq!(page_title(w), want, "{w}");
+        }
+    }
 
     #[test]
     fn documents_are_words_in_between_marks() {

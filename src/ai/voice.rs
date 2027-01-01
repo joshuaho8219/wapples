@@ -241,29 +241,49 @@ impl Listener {
 
     /// Have it written down.
     fn write(&mut self, sound: &[i16]) -> std::result::Result<(), String> {
-        let stop = self.stop.clone();
         let e = self.engine.as_mut().ok_or("There is nothing to understand speech with")?;
-        let t = Instant::now();
-        e.wait(&stop)?;
-        let (kind, body) = wire::form(&[("response_format", "json")], ("file", "speech.wav", &ears::wav(sound, RATE)));
-        let mut got = vec![];
-        let n = e.send("/v1/audio/transcriptions", &kind, &body, &stop, &mut |b| got.extend_from_slice(b));
-        if self.stopped() {
-            return Ok(());
-        }
-        let text = match n {
-            Ok(200) => {
-                serde_json::from_slice::<serde_json::Value>(&got).ok().and_then(|v| Some(v.get("text")?.as_str()?.trim().to_string()))
-            }
-            Ok(n) => return Err(format!("The engine answered with {n}")),
-            Err(e) => return Err(format!("The engine does not answer: {e}")),
-        };
-        crate::log!("{:.1} s of speech took {:.1} s", sound.len() as f32 / RATE as f32, t.elapsed().as_secs_f32());
-        if let Some(t) = text.filter(|t| !t.is_empty()) {
+        if let Some(t) = written(e, sound, &self.stop)? {
             self.tell(Heard::Text(t));
         }
         Ok(())
     }
+}
+
+/// What is said in a piece of sound. Nothing if there are no words in it, or nobody wants to know any more.
+fn written(e: &mut Engine, sound: &[i16], stop: &AtomicBool) -> std::result::Result<Option<String>, String> {
+    let t = Instant::now();
+    e.wait(stop)?;
+    let (kind, body) = wire::form(&[("response_format", "json")], ("file", "speech.wav", &ears::wav(sound, RATE)));
+    let mut got = vec![];
+    let n = e.send("/v1/audio/transcriptions", &kind, &body, stop, &mut |b| got.extend_from_slice(b));
+    if stop.load(Acquire) {
+        return Ok(None);
+    }
+    let text = match n {
+        Ok(200) => serde_json::from_slice::<serde_json::Value>(&got).ok().and_then(|v| Some(v.get("text")?.as_str()?.trim().to_string())),
+        Ok(n) => return Err(format!("The engine answered with {n}")),
+        Err(e) => return Err(format!("The engine does not answer: {e}")),
+    };
+    crate::log!("{:.1} s of speech took {:.1} s", sound.len() as f32 / RATE as f32, t.elapsed().as_secs_f32());
+    Ok(text.filter(|t| !t.is_empty()))
+}
+
+/// Everything that is said in a recording, which has `RATE` numbers a second. `tell` hears how much of it is done.
+pub fn transcribe(sound: &[i16], stop: &AtomicBool, tell: &dyn Fn(f32)) -> std::result::Result<String, String> {
+    if !store::has(&ENGINE) || !store::has(&EARS) {
+        return Err("What it takes to understand speech has not been downloaded yet".into());
+    }
+    let mut e = Engine::start(Role::Listen, &EARS, None).map_err(|e| format!("The engine did not start: {e}"))?;
+    let mut all = vec![];
+    for r in ears::cut(sound, RATE) {
+        let end = r.end;
+        all.extend(written(&mut e, &sound[r], stop)?);
+        if stop.load(Acquire) {
+            return Err(String::new());
+        }
+        tell(end as f32 / sound.len().max(1) as f32);
+    }
+    Ok(all.join(" "))
 }
 
 // ---- Speaking --------------------------------------------------------------------------------------

@@ -163,6 +163,7 @@ pub fn window(h: isize) -> Option<Read> {
         let text = ours(w, false).filter(|t| !is_finder(w) && !t.starts_with("file:"))?;
         return Some(Read { title, text, ..Default::default() });
     }
+    let title = if is_browser(w) { article::page_title(&title) } else { title };
     let r = Reader::new().ok()?;
     let t = Instant::now();
     // Browsers only put together what can be read once somebody asks for it, and that takes a moment.

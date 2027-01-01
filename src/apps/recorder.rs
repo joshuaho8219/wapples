@@ -32,6 +32,9 @@ enum News {
     Wave(String, Vec<f32>, f64),
     /// Files have changed.
     Again,
+    /// How much of a recording has been written down, and what came of it: its name, and the words.
+    Words(f32),
+    Written(String, std::result::Result<String, String>),
 }
 
 struct Live {
@@ -61,6 +64,8 @@ pub struct Recorder {
     named: Option<String>,
     /// Where to allow it, if Windows did not.
     denied: Option<String>,
+    /// A recording that is being turned into text: which one, how far that is, and a way to stop it.
+    writing: Option<(String, f32, Arc<std::sync::atomic::AtomicBool>)>,
 }
 
 const SIDE: f32 = 248.0;
@@ -129,6 +134,7 @@ impl Recorder {
             active: true,
             named: None,
             denied: None,
+            writing: None,
         };
         r.reload();
         r
@@ -360,6 +366,36 @@ impl Recorder {
     }
 
     /// The one that was picked.
+    /// Have a recording turned into text, or stop that.
+    fn write_down(&mut self, m: &Memo) {
+        use crate::ai::voice;
+        use crate::logic::ears::RATE;
+        if let Some(w) = self.writing.take() {
+            w.2.store(true, std::sync::atomic::Ordering::Release);
+            if w.0 == m.path {
+                return;
+            }
+        }
+        if !crate::ai::store::has(&crate::logic::parts::EARS) {
+            // That can be had in Qwen's panel.
+            return super::show("qwen", "choose");
+        }
+        let stop = Arc::<std::sync::atomic::AtomicBool>::default();
+        self.writing = Some((m.path.clone(), 0.0, stop.clone()));
+        let (tx, core, path, name) = (self.tx.clone(), self.core, m.path.clone(), m.name.clone());
+        std::thread::spawn(move || {
+            let tell = |n| {
+                let _ = tx.send(n);
+                core::wake(core);
+            };
+            let sound = crate::sys::record::sound(&path, RATE, || !stop.load(std::sync::atomic::Ordering::Acquire));
+            let r = sound.map_err(|e| e.message()).and_then(|s| voice::transcribe(&s, &stop, &|v| tell(News::Words(v))));
+            if !stop.load(std::sync::atomic::Ordering::Acquire) {
+                tell(News::Written(name, r));
+            }
+        });
+    }
+
     fn one(&mut self, ui: &mut Ui, r: Rect) {
         let th = ui.th;
         let Some(m) = self.memo().cloned() else {
@@ -391,6 +427,11 @@ impl Recorder {
                 crate::log!("share: {e}");
             }
         }
+        let busy = self.writing.as_ref().is_some_and(|w| w.0 == m.path);
+        if tool(ui, 4.0, Sym::Words, if busy { "Stop" } else { "Turn into Text" }) {
+            self.write_down(&m);
+            ui.again();
+        }
         let e = ui.field(NAME, rect(r.x + 40.0, r.y + 58.0, r.w - 80.0, 30.0), "Name", "", Style::new(20.0).semi());
         let to = ui.st.text(NAME).trim().to_string();
         if e.entered {
@@ -400,7 +441,11 @@ impl Recorder {
             self.rename(ui.st, &to);
             ui.again();
         }
-        ui.text(&when(m.when, folder::now_seconds()), rect(r.x + 40.0, r.y + 90.0, r.w - 80.0, 20.0), Style::new(13.0), th.dim());
+        let about = match self.writing.as_ref().filter(|w| w.0 == m.path) {
+            Some(w) => format!("Turning it into text: {:.0}%", w.1 * 100.0),
+            None => when(m.when, folder::now_seconds()),
+        };
+        ui.text(&about, rect(r.x + 40.0, r.y + 90.0, r.w - 80.0, 20.0), Style::new(13.0), th.dim());
         // What it sounds like, and how far it has come.
         let (long, at) = (self.length(), self.place());
         let w = rect(r.x + 40.0, r.y + 128.0, r.w - 80.0, (r.h - 340.0).clamp(60.0, 220.0));
@@ -548,6 +593,26 @@ impl App for Recorder {
                     self.waves.insert(p, (v, long));
                 }
                 News::Again => self.reload(),
+                News::Words(v) => self.writing.iter_mut().for_each(|w| w.1 = v),
+                News::Written(name, r) => {
+                    self.writing = None;
+                    let sorry = |title: &str, text: String| Alert {
+                        about: TOLD + 1,
+                        title: title.into(),
+                        text,
+                        buttons: vec![("OK".into(), Tone::Main)],
+                        ..Default::default()
+                    };
+                    match r {
+                        Ok(t) if t.trim().is_empty() => {
+                            st.ask(sorry("Nobody says anything in it", "No words were recognised in this recording.".into()))
+                        }
+                        // As a document, where it can be corrected and kept.
+                        Ok(t) => drop(crate::ai::deeds::write_document(&name, &t)),
+                        Err(e) if e.is_empty() => {}
+                        Err(e) => st.ask(sorry("It could not be turned into text", e)),
+                    }
+                }
             }
         }
         any

@@ -502,6 +502,26 @@ unsafe fn buffer<T>(s: &IMFSample, f: impl FnOnce(&[u8]) -> T) -> Result<T> {
 
 /// How loud a file is from moment to moment, and how many seconds it lasts.
 pub fn waves(path: &str, go_on: impl Fn() -> bool) -> Result<(Vec<f32>, f64)> {
+    let (mut out, mut n, mut m) = (vec![], 0usize, None::<Meter>);
+    let (rate, channels) = through(path, None, go_on, |v, rate, channels| {
+        n += v.len();
+        m.get_or_insert_with(|| Meter::new(rate, channels)).add(v, |v| out.push(v));
+    })?;
+    Ok((out, n as f64 / (rate * channels).max(1) as f64))
+}
+
+/// The sound in a file as one channel, with so many numbers a second.
+pub fn sound(path: &str, rate: u32, go_on: impl Fn() -> bool) -> Result<Vec<i16>> {
+    let mut out = vec![];
+    through(path, Some(rate), go_on, |v, _, channels| {
+        let c = channels.max(1) as usize;
+        out.extend(v.chunks_exact(c).map(|s| (s.iter().map(|v| *v as i32).sum::<i32>() / c as i32) as i16));
+    })?;
+    Ok(out)
+}
+
+/// Go through the sound in a file, in pieces. Returns how many numbers a second there are, and how many channels.
+fn through(path: &str, rate: Option<u32>, go_on: impl Fn() -> bool, mut each: impl FnMut(&[i16], u32, u32)) -> Result<(u32, u32)> {
     start()?;
     unsafe {
         let (url, mut r) = (HSTRING::from(path), None);
@@ -511,26 +531,26 @@ pub fn waves(path: &str, go_on: impl Fn() -> bool) -> Result<(Vec<f32>, f64)> {
         r.SetStreamSelection(SOUND, true)?;
         let t = media_type(&MFMediaType_Audio, &MFAudioFormat_PCM)?;
         t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        if let Some(n) = rate {
+            t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, n)?;
+        }
         r.SetCurrentMediaType(SOUND, None, &t)?;
         let t = r.GetCurrentMediaType(SOUND)?;
         let (rate, channels) = (t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, t.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?);
-        let mut m = Meter::new(rate, channels);
-        let (mut out, mut n) = (vec![], 0usize);
         while go_on() {
             let (mut flags, mut s) = (0, None);
             r.ReadSample(SOUND, 0, None, Some(&mut flags), None, Some(&mut s))?;
             if let Some(s) = &s {
                 buffer(s, |b| {
                     let v: Vec<i16> = b.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-                    n += v.len();
-                    m.add(&v, |v| out.push(v));
+                    each(&v, rate, channels);
                 })?;
             }
             if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 {
                 break;
             }
         }
-        Ok((out, n as f64 / (rate * channels).max(1) as f64))
+        Ok((rate, channels))
     }
 }
 
