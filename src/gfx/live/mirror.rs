@@ -81,6 +81,18 @@ pub fn forget() {
     STATE.store(UNKNOWN, Release);
 }
 
+/// Once may have been bad luck, such as a display that was asleep.
+const TRIES: u32 = 5;
+
+/// How often it has failed here, as written down the last time. Not at all means that it works.
+fn known(text: &str, here: &str) -> Option<u32> {
+    let said = text.strip_prefix(here)?.trim();
+    if said == "works" {
+        return Some(0);
+    }
+    said.strip_prefix("failed ")?.parse().ok().filter(|n| *n > 0)
+}
+
 /// Whether it has been seen to work with this version of Windows.
 fn proven() -> bool {
     if STATE.load(Acquire) == UNKNOWN {
@@ -92,13 +104,13 @@ fn proven() -> bool {
         let from = if origin == (0, 0) { String::new() } else { format!(" from {},{}", origin.0, origin.1) };
         let here = format!("{} on {}.{part}{range}{from}: ", env!("CARGO_PKG_VERSION"), win::os_build());
         let file = crate::settings::cache_dir().join("mirror.txt");
-        let known = std::fs::read_to_string(&file).ok().and_then(|s| Some(s.strip_prefix(&here)?.trim() == "works"));
-        let good = known.unwrap_or_else(|| {
+        let known = known(&std::fs::read_to_string(&file).unwrap_or_default(), &here);
+        let good = known == Some(0) || known.is_none_or(|n| n < TRIES) && {
             let good = tried();
             crate::log!("the compositor {} glass with views of what is behind it", if good { "provides" } else { "cannot provide" });
-            let _ = std::fs::write(&file, here + if good { "works" } else { "does not" });
+            let _ = std::fs::write(&file, if good { format!("{here}works") } else { format!("{here}failed {}", known.unwrap_or(0) + 1) });
             good
-        });
+        };
         STATE.store(if good { GOOD } else { BAD }, Release);
     }
     STATE.load(Acquire) == GOOD
@@ -702,5 +714,22 @@ impl Drop for View {
                 let _ = DwmUnregisterThumbnail(*p);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_found_out_holds_for_the_same_windows_only() {
+        let here = "0.5.1 on 26100.1: ";
+        assert_eq!(known("0.5.1 on 26100.1: works", here), Some(0));
+        assert_eq!(known("0.5.1 on 26100.1: failed 3\r\n", here), Some(3));
+        // After an update, or with anything else in there, it is found out anew.
+        assert_eq!(known("0.5.1 on 26100.2: works", here), None);
+        assert_eq!(known("0.5.1 on 26100.1: failed 0", here), None);
+        assert_eq!(known("0.5.1 on 26100.1: ", here), None);
+        assert_eq!(known("", here), None);
     }
 }

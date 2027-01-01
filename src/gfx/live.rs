@@ -256,13 +256,12 @@ const STEADY: Duration = Duration::from_millis(32);
 /// After this many looks in a row that showed nothing new, the next one can wait.
 const DULL: u32 = 10;
 
-/// For how long, in milliseconds. Whatever has been still for seconds may be a moment late when it moves.
-fn yawn(dull: u32) -> u64 {
-    match dull {
-        0..=DULL => 0,
-        11..=40 => 50,
-        41..=60 => 100,
-        61..=80 => 200,
+/// For how long, in milliseconds, where nothing has moved for this many. Whatever has been still for
+/// seconds may be a moment late when it moves.
+fn yawn(still: u128) -> u64 {
+    match still {
+        0..=1999 => 50,
+        2000..=3999 => 150,
         _ => 1000,
     }
 }
@@ -278,6 +277,7 @@ struct Spot {
     /// The graphics card holds something that has not been looked at.
     pending: bool,
     last: Option<Instant>,
+    born: Instant,
     /// How many looks there have been since then, and when the last one was.
     dull: u32,
     looked: Option<Instant>,
@@ -287,15 +287,16 @@ struct Spot {
 
 impl Spot {
     fn new((id, place, strip): (u32, Place, Arc<Strip>)) -> Spot {
-        Spot { id, place, strip, before: vec![], primed: false, pending: false, last: None, dull: 0, looked: None, run: None }
+        Spot { id, place, strip, before: vec![], primed: false, pending: false, last: None, born: Instant::now(), dull: 0, looked: None, run: None }
     }
 
     /// When it may be looked at again, if that is not at once.
     fn due(&self, held: bool) -> Option<Instant> {
         let long = self.run.is_some_and(|r| r.elapsed() > LONG) && !held;
         let next = self.last.map(|l| l + if long { self.place.every.max(STEADY) } else { self.place.every });
-        let bored = self.dull > DULL && !held;
-        next.max(self.looked.filter(|_| bored).map(|l| l + self.place.every.max(Duration::from_millis(yawn(self.dull)))))
+        let Some(l) = self.looked.filter(|_| self.dull > DULL && !held) else { return next };
+        let still = l.duration_since(self.last.unwrap_or(self.born)).as_millis();
+        next.max(Some(l + self.place.every.max(Duration::from_millis(yawn(still)))))
     }
 
     /// Take a picture as it has come, and hand it over if it shows something new.
@@ -450,16 +451,18 @@ mod tests {
         assert_eq!(s.due(false), None);
         s.offer(4, 1, vec![1; 16], now);
         assert_eq!(s.due(false), Some(now + EVERY));
-        for _ in 0..=DULL {
-            s.offer(4, 1, vec![1; 16], now);
+        let ms = Duration::from_millis;
+        for i in 0..=DULL as u64 {
+            s.offer(4, 1, vec![1; 16], now + ms(i));
         }
-        assert_eq!(s.due(false), Some(now + Duration::from_millis(50)));
+        assert_eq!(s.due(false), Some(now + ms(10 + 50)));
         // Whoever is moving something looks closely.
         assert_eq!(s.due(true), Some(now + EVERY));
-        for _ in 0..100 {
-            s.offer(4, 1, vec![1; 16], now);
+        for (at, wait) in [(2000, 150), (3990, 150), (4000, 1000), (60_000, 1000)] {
+            s.offer(4, 1, vec![1; 16], now + ms(at));
+            assert_eq!(s.due(false), Some(now + ms(at + wait)), "after {at} ms");
         }
-        assert_eq!(s.due(false), Some(now + Duration::from_secs(1)));
+        let now = now + ms(61_000);
         s.offer(4, 1, vec![2; 16], now);
         assert_eq!(s.due(false), Some(now + EVERY));
     }

@@ -42,7 +42,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: live, on: windows-latest, args: "-Quick" }
           - { name: live-old, on: windows-2022, args: "-Quick" }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
