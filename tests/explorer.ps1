@@ -56,16 +56,16 @@ function Fresh {
 function Age($id) { ((Get-Date) - (Get-Process -Id $id).StartTime).TotalSeconds }
 
 "build $([Environment]::OSVersion.Version)"; Start-Sleep 5; [W]::Stand()
-function Try($name, $wait, [scriptblock]$do, $times = 2) {
+function Attempt($name, $wait, [scriptblock]$do, $times = 2) {
   foreach ($k in 1..$times) { $h = Fresh; $id = [W]::Pid($h); $began = Get-Date; Start-Sleep -Milliseconds ($wait * 1000); $b = Age $id; & $do; Start-Sleep 6
     "{0} at {1:0.00} s: {2}, crashes {3}, autohide {4}" -f $name, $b, $(if (Get-Process -Id $id -ErrorAction SilentlyContinue) { "alive" } else { "GONE" }), (Crashes $began), [W]::State() }
   [W]::First = $false; [W]::Last(); [W]::Prop($false); [W]::AutoHide($false) | Out-Null; Start-Sleep 1
 }
-Try "nothing" 0.5 { }
-Try "autohide" 0.5 { [W]::AutoHide($true) | Out-Null }
-Try "autohide" 1.5 { [W]::AutoHide($true) | Out-Null }
-Try "announcing" 0.5 { [W]::Announce() }
-Try "buttons" 0.5 { [W]::Buttons() }
-Try "a stand-in that says it has the buttons" 0 { [W]::Prop($true); [W]::First = $true }
-Try "autohide, then hidden" 0.5 { [W]::AutoHide($true) | Out-Null; [W]::Down([W]::Theirs()) }
-Try "all of it" 0.5 { [W]::Prop($true); [W]::First = $true; [W]::Announce(); [W]::Buttons(); [W]::First = $false; [W]::Last(); [W]::AutoHide($true) | Out-Null; [W]::First = $true; [W]::Down([W]::Theirs()) }
+Attempt "nothing" 0.5 { }
+Attempt "autohide" 0.5 { [W]::AutoHide($true) | Out-Null }
+Attempt "autohide" 1.5 { [W]::AutoHide($true) | Out-Null }
+Attempt "announcing" 0.5 { [W]::Announce() }
+Attempt "buttons" 0.5 { [W]::Buttons() }
+Attempt "a stand-in that says it has the buttons" 0 { [W]::Prop($true); [W]::First = $true }
+Attempt "autohide, then hidden" 0.5 { [W]::AutoHide($true) | Out-Null; [W]::Down([W]::Theirs()) }
+Attempt "all of it" 0.5 { [W]::Prop($true); [W]::First = $true; [W]::Announce(); [W]::Buttons(); [W]::First = $false; [W]::Last(); [W]::AutoHide($true) | Out-Null; [W]::First = $true; [W]::Down([W]::Theirs()) }
