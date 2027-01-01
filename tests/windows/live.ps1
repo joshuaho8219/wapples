@@ -100,8 +100,8 @@ $tf.Close()
 Wall $red; Start-Sleep 1; [System.Windows.Forms.Clipboard]::Clear(); Set-ItemProperty "HKCU:/Control Panel/Keyboard" PrintScreenKeyForSnippingEnabled 0 -ErrorAction SilentlyContinue
 # Windows can take a moment to put it there, and may not have heard of the setting above yet
 $i = $null; foreach ($n in 1..3) { if (-not $i) { Key 0x2C; $null = Until { $script:i = [System.Windows.Forms.Clipboard]::GetImage(); $null -ne $script:i } 3 } }
-if ($i) { $x = Slot "Finder"; $c = ([System.Drawing.Bitmap]$i).GetPixel($x, $H - 40); "Print Screen over the Finder's icon: $($c.R),$($c.G),$($c.B)"; $i.Save("$Out/11-print-screen.png"); $blue = $c.B -gt 150 } else { "Print Screen gave no picture"; $blue = $false }
-Check "Print Screen shows the dock" $blue
+if ($i) { $x = Slot "Finder"; $c = ([System.Drawing.Bitmap]$i).GetPixel($x, $H - 40); "Print Screen over the Finder's icon: $($c.R),$($c.G),$($c.B)"; $i.Save("$Out/11-print-screen.png"); $good = $c.B -gt 150 } else { "Print Screen gave no picture"; $good = $false }
+Check "Print Screen shows the dock" $good
 
 # ---- Recorders: many duplicate the desktop, which used to leave the glass out
 Check "the glass gets its pictures from the compositor" ([bool](Last-Log "the compositor provides glass")); Last-Log "the compositor"
