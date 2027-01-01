@@ -881,10 +881,11 @@ impl Deck {
         let fg = unsafe { GetForegroundWindow() };
         // Bringing a dialog forward brings the window it belongs to along with it.
         let root = unsafe { id(GetAncestor(fg, GA_ROOTOWNER)) };
+        // While one of our own panels is open, whatever was in use still is. Settings are no panel.
+        let panel = || window_pid(fg).0 == std::process::id() && class_name(fg) != "WapplesDesktop" && !is_app_window(fg);
         match self.find(id(fg)).or_else(|| self.find(root)) {
             Some(i) => id(self.frames[i].target),
-            // One of our own panels: whatever was in use still is.
-            None if window_pid(fg).0 == std::process::id() && class_name(fg) != "WapplesDesktop" => self.want.active,
+            None if panel() => self.want.active,
             None => 0,
         }
     }
