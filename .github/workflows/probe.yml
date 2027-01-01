@@ -1,0 +1,29 @@
+# Temporary: questions about speech models, on machines that can reach them.
+name: probe
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/probe.yml"]
+permissions:
+  contents: read
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/probe.py list
+  ears:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tests/probe.py ears
+        env: { PYTHONIOENCODING: utf-8 }
+  wake:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tests/probe.py wake
+        env: { PYTHONIOENCODING: utf-8 }
