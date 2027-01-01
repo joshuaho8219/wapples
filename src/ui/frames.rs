@@ -1405,6 +1405,10 @@ impl Deck {
         let Some(f) = self.find(h).map(|i| &self.frames[i]).filter(|f| !f.form.zoomed) else { return };
         let r = frame_rect(f.target);
         let Some(m) = on_monitor(f.target) else { return };
+        if window_rect(f.target).covers(&m.rect) {
+            // It wants all of the screen, and its title bar is not supposed to be seen.
+            return self.after(0.02, h, Later::Examine);
+        }
         // The top of the work area already leaves room for a bar, which only some windows have.
         let least = if matches!(f.kind, Kind::Above(_)) { m.work.t } else { m.work.t - f.band };
         if m.work.t > m.rect.t && r.t < least && r.b > least {

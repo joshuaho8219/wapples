@@ -551,6 +551,30 @@ fn hangs_over(h: HWND) -> bool {
     os_build() >= 22000 && ex_style(h) & WS_EX_LAYERED.0 == 0
 }
 
+/// Windows 10 makes a window that it maximises larger by its borders, whatever the window has to say about that.
+/// Once that is over, it can have any size.
+fn pull_in(h: HWND) {
+    thread_local!(static BUSY: Cell<bool> = const { Cell::new(false) });
+    let Some(m) = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }) else { return };
+    if window_rect(h) == m.work || BUSY.replace(true) {
+        return;
+    }
+    let was = window_rect(h);
+    for less in [0, 1] {
+        unsafe {
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING;
+            let _ = SetWindowPos(h, None, m.work.l, m.work.t, m.work.w(), m.work.h() - less, flags);
+        }
+        if window_rect(h).l == m.work.l {
+            break;
+        }
+    }
+    if crate::log::verbose() {
+        crate::log!("maximised at {was:?}, and now at {:?}", window_rect(h));
+    }
+    BUSY.set(false);
+}
+
 /// Width of the edges that size a window.
 fn border(h: HWND) -> i32 {
     if ex_style(h) & WS_EX_LAYERED.0 != 0 {
@@ -627,9 +651,6 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
         // Whatever Windows has made of the above in the end.
         WM_WINDOWPOSCHANGING if !hangs_over(h) && IsZoomed(h).as_bool() && !IsIconic(h).as_bool() => {
             let p = &mut *(lp.0 as *mut WINDOWPOS);
-            if crate::log::verbose() {
-                crate::log!("maximised: {},{} {}x{} {:#x}", p.x, p.y, p.cx, p.cy, p.flags.0);
-            }
             if p.flags.0 & (SWP_NOSIZE.0 | SWP_NOMOVE.0) == 0 {
                 let to = RECT { left: p.x, top: p.y, right: p.x + p.cx, bottom: p.y + p.cy };
                 if let Some(m) = monitor_info(MonitorFromRect(&to, MONITOR_DEFAULTTONEAREST)) {
@@ -640,8 +661,8 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
         }
         WM_WINDOWPOSCHANGED => {
             let p = &*(lp.0 as *const WINDOWPOS);
-            if crate::log::verbose() && IsZoomed(h).as_bool() && !hangs_over(h) {
-                crate::log!("maximised at {},{} {}x{} {:#x}, {:?}", p.x, p.y, p.cx, p.cy, p.flags.0, window_rect(h));
+            if !hangs_over(h) && IsZoomed(h).as_bool() && !IsIconic(h).as_bool() {
+                pull_in(h);
             }
             if !IsIconic(h).as_bool() {
                 if p.flags.0 & SWP_NOSIZE.0 == 0 {
