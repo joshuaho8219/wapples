@@ -35,11 +35,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: new, on: windows-latest, args: "-Model" }
+          - { name: new, on: windows-latest, args: "" }
           - { name: old, on: windows-2022, args: "" }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 9
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
