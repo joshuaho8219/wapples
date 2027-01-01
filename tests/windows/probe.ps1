@@ -57,17 +57,24 @@ $d = "C:\probe"; $env:WAPPLES_VERBOSE = "1"
 $pw = "Wa1!" + [guid]::NewGuid().ToString("N").Substring(0, 10)
 net user wtest $pw /add | Out-Null; net localgroup "Remote Desktop Users" wtest /add | Out-Null
 $ts = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server"
-Set-ItemProperty $ts fDenyTSConnections 0; Set-ItemProperty "$ts\WinStations\RDP-Tcp" UserAuthentication 0; Set-ItemProperty "$ts\WinStations\RDP-Tcp" SecurityLayer 0
-Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" DisableLoopbackCheck 1
+Set-ItemProperty $ts fDenyTSConnections 0; Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" DisableLoopbackCheck 1
 New-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE" | Out-Null; Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE" DisablePrivacyExperience 1
-Set-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" EnableFirstLogonAnimation 0
-Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue; Start-Service TermService; Start-Sleep 2; "service: $((Get-Service TermService).Status)"
+$sys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"; Set-ItemProperty $sys EnableFirstLogonAnimation 0; Set-ItemProperty $sys dontdisplaylastusername 1
+Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
 New-Item -Force "HKCU:\Software\Microsoft\Terminal Server Client" | Out-Null; Set-ItemProperty "HKCU:\Software\Microsoft\Terminal Server Client" AuthenticationLevelOverride 0
-"screen mode id:i:1","desktopwidth:i:1920","desktopheight:i:1080","session bpp:i:32","enablecredsspsupport:i:0","authentication level:i:0","prompt for credentials:i:0","redirectclipboard:i:0","redirectprinters:i:0","redirectsmartcards:i:0","redirectdrives:i:0","audiomode:i:2","allow desktop composition:i:1","allow font smoothing:i:1","disable wallpaper:i:0" | Set-Content "$([Environment]::GetFolderPath('MyDocuments'))\Default.rdp" -Encoding unicode
-cmdkey /generic:TERMSRV/127.0.0.2 /user:wtest /pass:$pw | Out-Null
-$m = Start-Process mstsc "/v:127.0.0.2" -PassThru; Start-Sleep 12; Shot "a-outer"
+cmdkey /generic:TERMSRV/127.0.0.2 "/user:$env:COMPUTERNAME\wtest" "/pass:$pw" | Out-Null
 function Theirs { Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object { $_.UserName -like "*wtest" } }
-foreach ($i in 1..40) { if (Theirs) { break }; Start-Sleep 2 }
+function Connect($ssp) {
+  Set-ItemProperty "$ts\WinStations\RDP-Tcp" UserAuthentication $ssp; Set-ItemProperty "$ts\WinStations\RDP-Tcp" SecurityLayer (2 * $ssp); Restart-Service TermService -Force; Start-Sleep 3
+  "screen mode id:i:1","desktopwidth:i:1920","desktopheight:i:1080","session bpp:i:32","enablecredsspsupport:i:$ssp","authentication level:i:0","prompt for credentials:i:0","redirectclipboard:i:0","redirectprinters:i:0","redirectsmartcards:i:0","redirectdrives:i:0","audiomode:i:2","allow desktop composition:i:1","allow font smoothing:i:1","disable wallpaper:i:0" | Set-Content "$([Environment]::GetFolderPath('MyDocuments'))\Default.rdp" -Encoding unicode
+  Start-Process mstsc "/v:127.0.0.2" -PassThru
+}
+$m = Connect 1; foreach ($i in 1..15) { Start-Sleep 2; if (Theirs) { break } }; Shot "a-outer"
+if (-not (Theirs)) {
+  "saved credentials did not do it"; Stop-Process $m -Force -ErrorAction SilentlyContinue; $m = Connect 0; Start-Sleep 9; $m.Refresh(); [U]::SetForegroundWindow($m.MainWindowHandle) | Out-Null; Start-Sleep 1; Shot "a2-outer"
+  Write-Keys "wtest{TAB}"; Start-Sleep -Milliseconds 400; Write-Keys ($pw -replace '([+^%~(){}\[\]])', '{$1}'); Start-Sleep -Milliseconds 400; Shot "a3-outer"; Write-Keys "{ENTER}"
+  foreach ($i in 1..25) { Start-Sleep 2; if (Theirs) { break } }; Shot "a4-outer"
+}
 "their Explorer: $((Theirs | ForEach-Object { "$($_.Id) in session $($_.SessionId), rights $([User]::Level($_.Id))" }) -join ', ')"; qwinsta
 if (Theirs) {
   Start-Sleep 12; Shot "b-outer"
