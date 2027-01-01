@@ -305,6 +305,8 @@ impl App {
                 c if c == ipc::PRESSED + hotkeys::SETTINGS => self.cx.cmd(Cmd::Settings("general")),
                 c if c == ipc::PRESSED + hotkeys::ACTIVITY => crate::apps::show("activity", ""),
                 c if c == ipc::PRESSED + hotkeys::PICTURE => crate::apps::show("screenshot", "part"),
+                c if c == ipc::PRESSED + hotkeys::DICTATE => self.cx.cmd(Cmd::Assistant("dictate".into())),
+                c if c == ipc::PRESSED + hotkeys::ASSISTANT => self.cx.cmd(Cmd::Assistant("toggle".into())),
                 ipc::SETTINGS => self.cx.cmd(Cmd::Settings("general")),
                 ipc::QUIT => self.cx.cmd(Cmd::Quit),
                 ipc::SEARCH => self.cx.cmd(Cmd::Search),
@@ -324,6 +326,10 @@ impl App {
             }
             Ev::Request(ipc::WALLPAPER, what) => self.cx.cmd(Cmd::SetWallpaper(what)),
             Ev::Request(ipc::ALARMS, _) => self.plan_alarm(),
+            Ev::Request(ipc::PARTS, _) => {
+                self.choose_apps();
+                self.sync_ear();
+            }
             Ev::Request(ipc::RESET, _) => self.cx.cmd(Cmd::ResetSettings),
             Ev::Request(ipc::LAUNCH, aumid) => {
                 let cx = &mut self.cx;

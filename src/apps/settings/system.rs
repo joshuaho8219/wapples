@@ -587,7 +587,11 @@ pub fn wapples(m: &Model) -> Vec<G> {
         group(
             "",
             vec![
-                row("Windows’ shortcuts lead to them", "Win + I, Ctrl + Shift + Esc and Win + Shift + S.", set(m, |s| &mut s.keys)),
+                row(
+                    "Windows’ shortcuts lead to them",
+                    "Win + I, Ctrl + Shift + Esc, Win + Shift + S, Win + H and the Copilot key.",
+                    set(m, |s| &mut s.keys),
+                ),
                 row(
                     "Colors for Terminal",
                     "From the next time it starts. What you chose there yourself stays.",

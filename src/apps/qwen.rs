@@ -127,6 +127,8 @@ pub fn hear(_: &mut Ctx) -> bool {
             if h.trouble.is_empty() {
                 h.brain.tell(Order::Warm);
                 (h.awake, h.choosing) = (true, false);
+                // The shortcut for dictation depends on what there is.
+                std::thread::spawn(|| core::ask_main(crate::app::ipc::PARTS, ""));
             }
         }
         any || h.fetching.is_some()

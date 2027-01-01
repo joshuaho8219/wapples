@@ -56,6 +56,8 @@ pub mod ipc {
     pub const LAUNCH: u32 = 12;
     /// A window by its number, and where it is to go.
     pub const ARRANGE: u32 = 13;
+    /// Parts of the assistant have come or gone.
+    pub const PARTS: u32 = 14;
     /// One of the shortcuts of Windows' own that lead to an app of ours, and which one.
     pub const PRESSED: u32 = 100;
 }
@@ -382,8 +384,16 @@ impl App {
             self.dock.setup(&mut self.cx);
         }
         let cfg = &self.cx.cfg;
-        let all = [("settings", hotkeys::SETTINGS), ("activity", hotkeys::ACTIVITY), ("screenshot", hotkeys::PICTURE)];
-        let wanted = all.iter().filter(|k| cfg.keys && crate::apps::stands_in(cfg, k.0)).map(|k| k.1).sum();
+        let all = [
+            ("settings", hotkeys::SETTINGS),
+            ("activity", hotkeys::ACTIVITY),
+            ("screenshot", hotkeys::PICTURE),
+            ("qwen", hotkeys::ASSISTANT),
+            ("qwen", hotkeys::DICTATE),
+        ];
+        // Windows' own dictation stays until there is something to put in its place.
+        let able = |k: u32| k != hotkeys::DICTATE || crate::ai::store::has(&crate::logic::parts::EARS);
+        let wanted = all.iter().filter(|k| cfg.keys && crate::apps::stands_in(cfg, k.0) && able(k.1)).map(|k| k.1).sum();
         if wanted != self.wanted {
             (self.wanted, self.hotkeys) = (wanted, None);
             self.hotkeys = hotkeys::Keys::start(id(self.cx.core), wanted);

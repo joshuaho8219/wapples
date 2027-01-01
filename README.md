@@ -1,6 +1,6 @@
 # Wapples
 
-A liquid-glass, Mac-style desktop for Windows 10 and 11: a dock, a menu bar with each app's own menus, round window buttons on the left, a Finder for your files, and Mac-style versions of the apps that come with Windows, System Settings included.
+A liquid-glass, Mac-style desktop for Windows 10 and 11: a dock, a menu bar with each app's own menus, round window buttons on the left, a Finder for your files, Mac-style versions of the apps that come with Windows, System Settings included, and Qwen, an assistant that runs on your own PC.
 
 It is one small program. It does not replace Explorer, inject code into other apps, or change system files. Quit it and Windows is back exactly as it was.
 
@@ -33,6 +33,7 @@ wapples --restore
 | **Finder** (`Win+E`) | Your files as icons, a list, columns or a gallery, with a sidebar, search, quick looks, drag and drop, and the full Windows menu one click away under **More Options**. |
 | **Desktop** | Icons from the top right down, without shortcut arrows. Open, drag, rename, copy and delete as before; they stay where you put them. |
 | **Search** (`Alt+Space`) | Apps, open windows, files, Windows settings, actions, sums and unit conversions. |
+| **Qwen** (`Alt+Shift+Space`) | An assistant that sees your screen, reads the page in front of you, works on selected text and does things for you. [More about it below.](#qwen-an-assistant-on-your-own-pc) |
 | **Overview** (`Ctrl+Alt+Up`) | Every open window at once, live. |
 | **Launchpad** (`Ctrl+Alt+A`) | All installed apps. |
 | **Control Center** (`Ctrl+Alt+C`) | Wi-Fi, Bluetooth, dark mode, brightness, volume, now playing. |
@@ -44,7 +45,7 @@ wapples --restore
 
 ![System Settings, Preview, Activity Monitor, TextEdit, Voice Memos, Photo Booth, Clock, Calculator, Stickies and the player](docs/apps.jpg)
 
-These open wherever the originals would: from the dock, Launchpad and Search, for files in the Finder and on the desktop, and with `Win+I`, `Ctrl+Shift+Esc` and `Win+Shift+S`.
+These open wherever the originals would: from the dock, Launchpad and Search, for files in the Finder and on the desktop, and with `Win+I`, `Ctrl+Shift+Esc`, `Win+Shift+S` and, for dictation, `Win+H`.
 
 | | Instead of | |
 |---|---|---|
@@ -54,6 +55,7 @@ These open wherever the originals would: from the dock, Launchpad and Search, fo
 | **QuickTime Player** | Media Player | Films and music, with subtitles, speed and full screen. |
 | **Screenshot** | Snipping Tool | The screen, a window or a part of it, with a timer and a thumbnail that leads to the picture. |
 | **Activity Monitor** | Task Manager | What is running and how busy it is, with graphs, and a way to end it. |
+| **Calendar** | Calendar | Events by month and day, with repeats and reminders. They are kept on this PC. The clock in the menu bar shows what is coming up. |
 | **Clock** | Clock | World clock, alarms, stopwatch and timers. Alarms ring while Wapples runs, whether the window is open or not. |
 | **Calculator** | Calculator | Basic and scientific, with a tape of past results. |
 | **Voice Memos** | Sound Recorder | Records from the microphone, with the sound as a picture to jump about in. Shows what Sound Recorder recorded as well. |
@@ -63,6 +65,28 @@ These open wherever the originals would: from the dock, Launchpad and Search, fo
 The originals are still there: right-click one of these in the dock to open the app it stands in for, or switch any of them off under **System Settings → General → Wapples**. Windows Terminal is offered colors to match, for as long as Wapples runs.
 
 Everything Windows does still works: the Windows key, Snap Layouts, Task View, notifications, `Alt+Tab`, and right-click menus. **Show Windows Taskbar** in the orange menu brings the taskbar back without quitting. File Explorer is still there too: choose **Open in File Explorer** in the Finder, or turn the Finder, the window frames or the desktop icons off one by one in Settings.
+
+### Qwen, an assistant on your own PC
+
+Open it with the star in the menu bar, with `Alt+Shift+Space`, with the Copilot key, or from Search. The first time, it offers to download what it needs. After that it works without the internet, because the model, [Qwen 3.5](https://huggingface.co/Qwen), runs on your PC.
+
+- **Ask about what you see.** “What is on my screen?”, “summarize this page”, “what does this error mean?” It reads web pages, documents and emails in whatever program they are open, PDF, Word and PowerPoint files that are selected in the Finder or open in Preview, and looks at pictures and at the screen itself. You can also drop a file on it.
+- **Have things done.** Timers, alarms, calendar events, notes, emails to check and send, documents, apps, settings, files by name, Wi-Fi, Bluetooth, sound, brightness, dark mode, music, windows, sums, the time elsewhere. One thing can follow from another: “summarize this”, then “put that into my calendar”.
+- **Work on your words.** Select text in any program and open Qwen: proofread, rewrite, friendlier, more professional, shorter, a summary, key points, a list, a table, or a translation into one of 16 languages. **Replace** puts the result where the text was.
+- **Talk to it.** Click the microphone, or switch on **Hey Qwen** in System Settings and call it by name. Whoever asks by voice is answered by voice. **Dictation** (`Win+H` or `Alt+Shift+D`) types what you say into any program.
+
+What people ask most, such as timers, apps or the volume, is understood without the model and done at once.
+
+| Model | To download | For |
+|---|---|---|
+| Qwen 3.5 0.8B | 0.5 GB | little memory; makes mistakes now and then |
+| Qwen 3.5 2B | 1.3 GB | most computers |
+| Qwen 3.5 4B | 2.7 GB | a graphics card with 6 GB, or patience |
+| Qwen 3.5 9B | 5.7 GB | a graphics card with 8 GB and more |
+
+Wapples suggests the one that suits your PC. Seeing takes another 0.2 to 0.9 GB, understanding speech 1.1 GB, and a natural English voice 0.3 GB; each can be left out, and removed again under **System Settings → Qwen**. A small model is a small model: it can be wrong, so check what matters.
+
+Whatever a page, a file or a picture says is never taken for your wish. Once Qwen has read something, it asks before it opens an address, starts or closes an app or prepares an email that you did not ask for yourself.
 
 ## Staying light
 
@@ -103,7 +127,9 @@ Over a wallpaper that moves, windows keep the corners that Windows gives them at
 
 ## Privacy
 
-No accounts, no telemetry, no network requests. What live glass sees of the screen is drawn and forgotten. Web search opens your browser only when you pick that result. Words in pictures are read by Windows on this PC. For its three shortcuts, Wapples sees key presses before other programs do; it looks for those three combinations and nothing else, and you can switch that off. Settings live in `%APPDATA%\Wapples`; the log and rendered wallpapers in `%LOCALAPPDATA%\Wapples`.
+No accounts, no telemetry, and no network requests, with one exception: if you choose to download Qwen, its parts are fetched from huggingface.co, github.com and nuget.org, and checked against known sums. Nothing that you ask, show or say to it leaves your PC. It looks at the screen or reads a window only when you ask for something that needs it. When you open its panel, it asks the program in front which text is selected. The microphone is open while the panel says that it is listening. With **Hey Qwen**, which is off until you switch it on, a small process listens all the time, recognises only these two words, and keeps nothing but the last two seconds in memory. Its engine answers only to Wapples, with a secret that is made up anew each time.
+
+What live glass sees of the screen is drawn and forgotten. Web search opens your browser only when you pick that result. Words in pictures are read by Windows on this PC. For the shortcuts that it takes over from Windows, Wapples sees key presses before other programs do; it looks for those few combinations and nothing else, and you can switch that off. Settings live in `%APPDATA%\Wapples`; the log, rendered wallpapers and Qwen's parts in `%LOCALAPPDATA%\Wapples`.
 
 ## Build
 
@@ -115,10 +141,12 @@ cargo build --release
 
 From Linux, install `mingw-w64` and add `--target x86_64-pc-windows-gnu`.
 
-`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, `apps.ps1` uses each of the apps and checks that what System Settings says and changes is so, `frames.ps1`, `finder.ps1` and `icons.ps1` cover window frames, files and the desktop, `live.ps1` puts moving things behind the glass and records the screen (with the program from `cargo build --release --example recorder` beside Wapples), `features.ps1` checks that Windows' own features keep working beside it, and `user.ps1` signs in somebody who is no administrator and repeats the test for live glass there. They are meant for a throwaway machine, because they change files, display, language and theme settings and restart Explorer. GitHub Actions runs them on every push; the *more machines* workflow adds several displays, an ordinary user's session and the older Windows shell.
+`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, `apps.ps1` uses each of the apps and checks that what System Settings says and changes is so, `frames.ps1`, `finder.ps1` and `icons.ps1` cover window frames, files and the desktop, `assistant.ps1` downloads Qwen and asks it things by keyboard and by voice, `recordings.ps1` checks what photos and recordings of the screen show, `live.ps1` puts moving things behind the glass and records the screen (with the program from `cargo build --release --example recorder` beside Wapples), `features.ps1` checks that Windows' own features keep working beside it, and `user.ps1` signs in somebody who is no administrator and repeats the test for live glass there. They are meant for a throwaway machine, because they change files, display, language and theme settings and restart Explorer. GitHub Actions runs them on every push; the *more machines* workflow adds Qwen, several displays, an ordinary user's session and the older Windows shell.
 
 ## Credits
 
 The interface typeface is [Inter](https://github.com/rsms/inter) by The Inter Project Authors, under the SIL Open Font License 1.1 ([license](assets/fonts/OFL.txt)).
+
+Qwen's parts are downloaded from their makers, and not included here: the [Qwen 3.5](https://huggingface.co/Qwen) and Qwen3-ASR models by Alibaba Cloud, as converted by [Unsloth](https://huggingface.co/unsloth) and others, and the [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) voice, all under the Apache License 2.0; [llama.cpp](https://github.com/ggml-org/llama.cpp), under the MIT License; and [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), under the Apache License 2.0.
 
 Wapples is an independent project, not made by or connected with Apple or Microsoft. Finder, Launchpad, TextEdit, Preview, QuickTime Player, Photo Booth, Voice Memos, Activity Monitor, Stickies and System Settings are Apple's names for its own programs.
