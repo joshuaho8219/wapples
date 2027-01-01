@@ -47,6 +47,12 @@ impl Entry {
     }
 }
 
+/// Somewhere on a disk or a server. The shell's own places, such as "::{645FF040-…}", are not.
+pub fn is_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() > 1 && b[0].is_ascii_alphabetic() && b[1] == b':' || s.starts_with(r"\\")
+}
+
 /// Lower-case extension with its dot, or nothing.
 pub fn extension(path: &str) -> String {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
@@ -326,6 +332,10 @@ mod tests {
         assert_eq!(parent(r"\\server\share\docs"), Some(r"\\server\share"));
         assert_eq!(parent(r"\\server\share"), None);
         assert_eq!(parent("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), None);
+        assert!(is_path(r"C:\Users") && is_path(r"\\server\share") && is_path("d:"));
+        for s in ["::{645FF040-5081-101B-9F08-00AA002F954E}", "shell:AppsFolder", "wapples:recents", "", "C", ":"] {
+            assert!(!is_path(s), "{s}");
+        }
         assert_eq!(
             (extension(r"C:\a.b\Photo.JPG").as_str(), extension(r"C:\a.b\README").as_str(), extension(".gitignore").as_str()),
             (".jpg", "", "")

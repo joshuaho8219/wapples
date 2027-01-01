@@ -66,7 +66,8 @@ fn app(e: &Entry, n: u32) -> Pixels {
     // A shortcut looks like what it leads to, without an arrow.
     let target = if e.extension() == ".lnk" { shell::read_shortcut(&e.path).map(|s| s.target).unwrap_or_default() } else { e.path.clone() };
     if !target.is_empty() && target != e.path {
-        if std::path::Path::new(&target).is_dir() {
+        // A server that is switched off would hold up every other picture.
+        if !target.starts_with(r"\\") && std::path::Path::new(&target).is_dir() {
             return icons::folder(n, folder::mark(&target));
         }
         let class = folder::class_of(&target);

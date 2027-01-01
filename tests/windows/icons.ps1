@@ -13,14 +13,6 @@ function Ground($x, $y) { [U]::Class([U]::At($x, $y)) -eq "WapplesDesktop" }
 Start-Sleep 2; Shot "00-before"
 $list = [U]::DeskList(); "Explorer's list: $list visible $([U]::IsWindowVisible($list))"
 
-foreach ($hidden in 0, 1) {
-  if ($hidden) { [U]::ShowWindow([U]::DeskList(), 0) | Out-Null; Start-Sleep 1 }
-  foreach ($how in 0..4) {
-    Move-To 1300 640; $was = [U]::Windows(); [U]::DeskMenu($how, 1300, 640); Start-Sleep 1.5
-    "asking for the desktop's menu, way $how, icons hidden ${hidden}: $(([U]::Windows() | Where-Object { $_ -notin $was }) -join ', ')"; Key 0x1B; Start-Sleep -Milliseconds 400
-  }
-}
-[U]::ShowWindow([U]::DeskList(), 8) | Out-Null; Start-Sleep 1
 $p = Start-Process $Exe -PassThru; Start-Sleep 9; Key 0x1B; Start-Sleep 1; Shot "01-icons"
 Check "still running" (-not $p.HasExited)
 Check "Explorer's icons are out of sight" (-not [U]::IsWindowVisible([U]::DeskList()))
@@ -75,9 +67,9 @@ Chord 0x11, 0x5A; Check "Ctrl+Z brings it back" (Until { Test-Path "$desk/beta.t
 # ---- Menus
 Click 1300 640 -Right; Start-Sleep 1; Shot "08-menu"
 Check "a glass menu for the desktop" ([U]::Shown("Menu"))
-$was = [U]::Windows(); Key 0x26; Start-Sleep -Milliseconds 200; Key 0x0D; Start-Sleep 2.5; Shot "09-explorers-menu"
-$new = [U]::Windows() | Where-Object { $_ -notin $was }; "new windows: $($new -join ', ')"
-Check "More Options brings up Explorer's own" ([bool]($new -match "explorer/|#32768")); Key 0x1B; Start-Sleep -Milliseconds 500; Key 0x1B
+$was = [U]::Windows(); Key 0x26; Start-Sleep -Milliseconds 200; Key 0x0D
+$ok = Until { [bool](([U]::Windows() | Where-Object { $_ -notin $was }) -match "explorer/|#32768") } 10; Start-Sleep -Milliseconds 500; Shot "09-explorers-menu"
+Check "More Options brings up Explorer's own" $ok; Key 0x1B; Start-Sleep -Milliseconds 500; Key 0x1B
 $photo = Spot "Holiday$png"; Click $photo[0] $photo[1] -Right; Start-Sleep 1; Shot "10-file-menu"
 $was = [U]::Windows(); Key 0x26; Start-Sleep -Milliseconds 200; Key 0x0D; $ok = Until { [U]::Find("#32768") -ne [IntPtr]::Zero } 10; Start-Sleep -Milliseconds 500; Shot "11-full-menu"
 Check "and for a file, the full menu" $ok; Key 0x1B; Start-Sleep -Milliseconds 500; Key 0x1B; Start-Sleep -Milliseconds 300

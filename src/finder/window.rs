@@ -1130,7 +1130,7 @@ impl FileWindow {
             f.blink_from = cx.now;
             cx.after(Tick::FilesFind, 0.22);
             self.dirty = true;
-        } else if c == ' ' && self.typed.0.is_empty() {
+        } else if c == ' ' && (self.typed.0.is_empty() || cx.now - self.typed.1 > 0.9) {
             cx.cmd(Cmd::File(FileCmd::Look));
         } else {
             if cx.now - self.typed.1 > 0.9 {

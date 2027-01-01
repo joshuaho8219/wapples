@@ -169,7 +169,7 @@ pub fn show(path: &str, select: bool) {
     let path = path.to_string();
     // A Finder that is busy must not hold up the dock.
     std::thread::spawn(move || {
-        if !core::ask_finder(if select { SELECT } else { OPEN }, &path) {
+        if !core::ask_finder(if select { SELECT } else { OPEN }, &path, true) {
             start_process(&[if select { "--select" } else { "--files" }, &path]);
         }
     });
@@ -200,13 +200,16 @@ pub fn open(path: &str) {
 pub fn run_errand(e: Errand) {
     std::thread::spawn(move || {
         let Ok(text) = serde_json::to_string(&e) else { return };
-        if core::ask_finder(RUN, &text) {
+        // The shell has a window for each operation, even if it is over before there is anything to show.
+        // For the quickest of them that must not take the keyboard: a name may be about to be typed.
+        let front = !matches!(e, Errand::Change(Change::NewFolder(..) | Change::Rename(..)) | Errand::Undo);
+        if core::ask_finder(RUN, &text, front) {
             return;
         }
         start_process(&["--errands"]);
         for _ in 0..100 {
             std::thread::sleep(std::time::Duration::from_millis(50));
-            if core::ask_finder(RUN, &text) {
+            if core::ask_finder(RUN, &text, front) {
                 return;
             }
         }
@@ -233,7 +236,7 @@ pub fn main(args: &[String]) -> i32 {
         let _turn = CreateMutexW(None, true, w!("Local\\Wapples.Finder.Start")).inspect(|m| {
             WaitForSingleObject(*m, 5000);
         });
-        if core::ask_finder(what, &path) {
+        if core::ask_finder(what, &path, true) {
             return 0;
         }
         let _ = SetCurrentProcessExplicitAppUserModelID(w!("Wapples.Finder"));

@@ -144,6 +144,8 @@ struct Icon {
     spot: Spot,
     win: Window,
     pic: Option<Pixels>,
+    /// What picture was last asked for: which one, how large, and of which set of workers.
+    asked: (String, i32, u32),
     name: Vec<Pixels>,
     drawn: Option<(Look, IRect)>,
 }
@@ -172,6 +174,7 @@ struct Layer {
     icons: Vec<Icon>,
     picks: Picks,
     work: Option<finder::Workers>,
+    crew: u32,
     watch: Vec<Watch>,
     hooks: Vec<HWINEVENTHOOK>,
     /// Where everything was left, by lower-case path.
@@ -186,6 +189,8 @@ struct Layer {
     fresh: Option<(String, bool)>,
     /// Where new files were dropped, and until when that counts.
     landing: Option<((i32, i32), f64)>,
+    /// Where the desktop's menu was opened, and until when what is chosen from it goes there.
+    spoke: Option<((i32, i32), f64)>,
     /// What we are dragging ourselves, and how far each icon's cell is from the pointer.
     carried: Vec<(String, (i32, i32))>,
     hot: Option<usize>,
@@ -257,6 +262,22 @@ fn run(layer: Layer) {
     busy::finish();
 }
 
+/// Give one of our windows the keyboard, even if another program has just been handed it by accident.
+fn take_keyboard(h: HWND) {
+    unsafe {
+        let _ = SetForegroundWindow(h);
+        let front = GetForegroundWindow();
+        if front != h && !front.is_invalid() && !IsHungAppWindow(front).as_bool() {
+            let (me, them) = (GetCurrentThreadId(), window_pid(front).1);
+            if AttachThreadInput(me, them, true).as_bool() {
+                let _ = SetForegroundWindow(h);
+                let _ = AttachThreadInput(me, them, false);
+            }
+        }
+        let _ = SetFocus(Some(h));
+    }
+}
+
 fn file() -> std::path::PathBuf {
     crate::settings::config_dir().join("desktop.json")
 }
@@ -274,6 +295,7 @@ impl Layer {
             icons: vec![],
             picks: Picks::default(),
             work: None,
+            crew: 0,
             watch: vec![],
             hooks: vec![],
             spots: std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
@@ -284,6 +306,7 @@ impl Layer {
             rename: None,
             fresh: None,
             landing: None,
+            spoke: None,
             carried: vec![],
             hot: None,
             later: vec![],
@@ -390,21 +413,29 @@ impl Layer {
             self.sheets = w.areas.iter().filter_map(|a| Window::ground(a.sheet, a.k, w.composed)).collect();
             self.sheets.iter().for_each(|s| dnd::accept(s.hwnd));
             if let Some(h) = self.sheets.first().map(|s| s.hwnd) {
-                self.watch = [Some(String::new()), folder::known(&FOLDERID_Desktop), folder::known(&FOLDERID_PublicDesktop)]
+                self.watch = [Some("shell:Desktop".to_string()), folder::known(&FOLDERID_Desktop), folder::known(&FOLDERID_PublicDesktop)]
                     .into_iter()
                     .flatten()
                     .filter_map(|p| Watch::new(h, WM_CHANGED, &p))
                     .collect();
                 self.work = Some(finder::Workers::new(id(h)));
+                self.crew += 1;
             }
         }
         if grids.iter().zip(&self.grids).any(|(a, b)| a.icon != b.icon || a.k != b.k) || grids.len() != self.grids.len() {
-            self.icons.iter_mut().for_each(|i| (i.pic, i.drawn) = (None, None));
             self.icons.iter_mut().for_each(|i| i.name.clear());
         }
         let first = self.want.is_none();
         self.icons.iter_mut().for_each(|i| i.drawn = None);
         (self.grids, self.want) = (grids, Some(w));
+        // At once, and not only when the desktop has been read again: nothing may be on a display that
+        // has just been unplugged.
+        let known: Vec<Option<Spot>> =
+            self.icons.iter().map(|i| self.spots.get(&i.e.path.to_lowercase()).copied().or(Some(i.spot))).collect();
+        for (i, s) in settle(&known, &self.grids).into_iter().enumerate() {
+            self.icons[i].spot = s;
+        }
+        self.show_all();
         if first {
             let hook = |lo, hi, pid| unsafe {
                 SetWinEventHook(lo, hi, None, Some(on_event), pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
@@ -443,18 +474,16 @@ impl Layer {
                         i.name.clear();
                         i.drawn = None;
                     }
-                    if i.key != key {
-                        // The old picture stays until there is a new one.
-                        i.key = key;
-                        self.ask_picture(&i.key, &e, s);
+                    if e.class == Class::Trash {
+                        // It may have been filled or emptied, which changes nothing else about it.
+                        i.asked = Default::default();
                     }
-                    i.e = e;
+                    (i.e, i.key) = (e, key);
                     i
                 }
                 None => {
                     let Some(win) = Window::layered("Icon") else { continue };
-                    self.ask_picture(&key, &e, s);
-                    Icon { e, key, spot: s, win, pic: None, name: vec![], drawn: None }
+                    Icon { e, key, spot: s, win, pic: None, asked: Default::default(), name: vec![], drawn: None }
                 }
             };
             i.spot = s;
@@ -507,10 +536,22 @@ impl Layer {
         Some(spot(s, c, r))
     }
 
-    fn ask_picture(&self, key: &str, e: &Entry, s: Spot) {
-        if let (Some(w), Some(g)) = (&self.work, self.grids.get(s.screen)) {
-            w.draw(key.into(), g.icon as u32, e);
+    /// See that an icon has the picture it should. Until there is a new one, the old one stays.
+    fn ask_picture(&mut self, i: usize) {
+        let (Some(w), Some(g)) = (&self.work, self.grids.get(self.icons[i].spot.screen)) else { return };
+        let want = (self.icons[i].key.clone(), g.icon, self.crew);
+        if self.icons[i].asked == want {
+            return;
         }
+        // Folders, and files of one type, look alike.
+        let twin = self.icons.iter().find(|t| t.asked == want && t.e.class != Class::Trash).map(|t| t.pic.clone());
+        match twin {
+            Some(p @ Some(_)) => (self.icons[i].pic, self.icons[i].drawn) = (p, None),
+            // On its way already, for both.
+            Some(None) => {}
+            None => w.draw(want.0.clone(), g.icon as u32, &self.icons[i].e),
+        }
+        self.icons[i].asked = want;
     }
 
     fn save(&mut self) {
@@ -550,28 +591,29 @@ impl Layer {
             SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0 | SWP_NOOWNERZORDER.0 | SWP_NOSENDCHANGING.0 | SWP_SHOWWINDOW.0,
         );
         let mine: Vec<HWND> = self.icons.iter().map(|i| i.win.hwnd).chain(self.sheets.iter().map(|s| s.hwnd)).collect();
+        // In a pile, right behind a given window. Windows refuses if that one belongs to an administrator
+        // and we do not.
         let stack = |first: HWND| {
             let mut after = first;
-            for h in &mine {
-                unsafe {
-                    let _ = SetWindowPos(*h, Some(after), 0, 0, 0, 0, KEEP);
-                }
-                after = *h;
-            }
+            mine.iter().all(|h| unsafe { SetWindowPos(*h, Some(std::mem::replace(&mut after, *h)), 0, 0, 0, 0, KEEP) }.is_ok())
+        };
+        // Behind everything there is. Explorer's desktop stays behind that by itself.
+        let sink = || {
+            mine.iter().for_each(|h| unsafe {
+                let _ = SetWindowPos(*h, Some(HWND_BOTTOM), 0, 0, 0, 0, KEEP);
+            })
         };
         let ready = || unsafe { mine.iter().all(|h| IsWindowVisible(*h).as_bool() && !IsIconic(*h).as_bool()) };
         let Some(host) = desktop::host() else {
-            // No Explorer to keep to, so behind everything there is.
+            // No Explorer to keep to.
             if !ready() {
-                mine.iter().for_each(|h| unsafe {
-                    let _ = SetWindowPos(*h, Some(HWND_BOTTOM), 0, 0, 0, 0, KEEP);
-                });
+                sink();
             }
             return;
         };
-        // How many of ours are right in front of it, and the first visible window of anyone else's.
-        let look = || {
-            let (mut p, mut n) = (host, 0);
+        // How many of ours are right in front of a window, and the first visible one of anyone else's.
+        let look = |from: HWND| {
+            let (mut p, mut n) = (from, 0);
             loop {
                 p = match unsafe { GetWindow(p, GW_HWNDPREV) } {
                     Ok(w) if !w.is_invalid() => w,
@@ -585,7 +627,7 @@ impl Layer {
             }
         };
         let topmost = |h: HWND| ex_style(h) & WS_EX_TOPMOST.0 != 0;
-        let (next, n) = look();
+        let (next, n) = look(host);
         if n == mine.len() && ready() {
             return;
         }
@@ -597,21 +639,28 @@ impl Layer {
             }
         }
         match next.filter(|w| !topmost(*w)) {
-            Some(w) => stack(w),
+            Some(w) => {
+                if !stack(w) {
+                    sink();
+                }
+            }
             None => {
-                stack(HWND_TOP);
                 // Windows lets nobody put a window in front of the one being used, except among those that
-                // are always in front. So join them, at the very back.
-                if let (Some(w), n) = look() {
-                    if n < mine.len() && topmost(w) {
-                        stack(HWND_TOPMOST);
-                        stack(look().0.unwrap_or(HWND_TOPMOST));
+                // are always in front. Then join them, as far to the back as we may.
+                if !stack(HWND_TOP) || look(host).1 < mine.len() {
+                    stack(HWND_TOPMOST);
+                    let mut p = look(host).0;
+                    while let Some(w) = p.filter(|w| topmost(*w)) {
+                        if stack(w) {
+                            break;
+                        }
+                        p = look(w).0;
                     }
                 }
             }
         }
         if crate::log::verbose() {
-            let (w, n) = look();
+            let (w, n) = look(host);
             let after = w.map_or(String::new(), class_name);
             crate::log!("desktop: {n} of {} in front of {}, behind {after}", mine.len(), class_name(host));
         }
@@ -627,6 +676,7 @@ impl Layer {
 
     fn show(&mut self, i: usize) {
         let Some(accent) = self.want.as_ref().map(|w| w.accent) else { return };
+        self.ask_picture(i);
         let look = Look {
             picked: self.picks.has(i),
             hot: self.hot == Some(i),
@@ -644,14 +694,6 @@ impl Layer {
             let (a, b) = two_lines(&ic.e.name, |s| self.font.width(s, size, 500) <= room);
             ic.name = [a, b].iter().filter_map(|s| self.font.print(s, size, room + 2.0, 500)).collect();
         }
-        if ic.pic.is_none() {
-            // Asked for again, as it may have been drawn for another size.
-            let (key, e, s) = (ic.key.clone(), ic.e.clone(), ic.spot);
-            if ic.drawn.is_some() {
-                self.ask_picture(&key, &e, s);
-            }
-        }
-        let ic = &mut self.icons[i];
         show_pixels(ic.win.hwnd, &face(&g, ic.pic.as_ref(), &ic.name, look, accent), (cell.l, cell.t));
         ic.drawn = Some((look, cell));
     }
@@ -772,6 +814,12 @@ impl Layer {
                     self.show(i);
                 }
             }
+            Ev::Wheel(d, ..) if key_down(VK_CONTROL) => {
+                if let Some(w) = &self.want {
+                    let to = (w.icon + d.signum() * 8.0).clamp(40.0, 112.0) as usize;
+                    self.ask(Cmd::Edit(|s, v| s.desktop.size = v as f32, to));
+                }
+            }
             Ev::Char(c) => self.char(c),
             Ev::Key { vk, down: true } => self.key(VIRTUAL_KEY(vk as u16)),
             // Alt+F4 here means the whole computer.
@@ -789,6 +837,7 @@ impl Layer {
     }
 
     fn pressed(&mut self, x: i32, y: i32) {
+        self.spoke = None;
         let more = key_down(VK_CONTROL) || key_down(VK_SHIFT);
         let p = match self.icon_at(x, y) {
             Some(i) => {
@@ -860,9 +909,9 @@ impl Layer {
                         let first = self.icons.first().map(|i| i.win.hwnd).or(self.sheets.first().map(|s| s.hwnd));
                         let above = first.and_then(|h| GetWindow(h, GW_HWNDPREV).ok()).filter(|h| *h != f.hwnd && !h.is_invalid());
                         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
-                        match above.filter(|a| ex_style(*a) & WS_EX_TOPMOST.0 == 0) {
-                            Some(a) => drop(SetWindowPos(f.hwnd, Some(a), 0, 0, 0, 0, flags)),
-                            None => drop(SetWindowPos(f.hwnd, None, 0, 0, 0, 0, flags | SWP_NOZORDER)),
+                        let above = above.filter(|a| ex_style(*a) & WS_EX_TOPMOST.0 == 0);
+                        if above.is_none_or(|a| SetWindowPos(f.hwnd, Some(a), 0, 0, 0, 0, flags).is_err()) {
+                            let _ = SetWindowPos(f.hwnd, None, 0, 0, 0, 0, flags | SWP_NOZORDER);
                         }
                     }
                 }
@@ -916,14 +965,12 @@ impl Layer {
     }
 
     fn move_to(&mut self, i: usize, s: Spot) {
-        let same_size = self.grids[self.icons[i].spot.screen].icon == self.grids[s.screen].icon;
+        if self.grids[self.icons[i].spot.screen].icon != self.grids[s.screen].icon {
+            // Another scale, where the name has to be printed afresh as well.
+            self.icons[i].name.clear();
+        }
         self.icons[i].spot = s;
         self.spots.insert(self.icons[i].e.path.to_lowercase(), s);
-        if !same_size {
-            self.icons[i].name.clear();
-            let (k, e) = (self.icons[i].key.clone(), self.icons[i].e.clone());
-            self.ask_picture(&k, &e, s);
-        }
         self.show(i);
     }
 
@@ -938,12 +985,12 @@ impl Layer {
     }
 
     fn char(&mut self, c: char) {
+        if now() - self.typed.1 > 0.9 {
+            self.typed.0.clear();
+        }
         if c == ' ' && self.typed.0.is_empty() {
             self.command(FileCmd::Look);
             return;
-        }
-        if now() - self.typed.1 > 0.9 {
-            self.typed.0.clear();
         }
         self.typed.0.push(c);
         self.typed.1 = now();
@@ -1019,6 +1066,7 @@ impl Layer {
         let f = |n: &str, c: FileCmd| Item::new(n, Cmd::File(c));
         let n = self.picks.set.len();
         let items = if n == 0 {
+            self.spoke = Some((at, now() + 60.0));
             let sort = [("Name", SortBy::Name), ("Date Modified", SortBy::Date), ("Size", SortBy::Size), ("Kind", SortBy::Kind)];
             vec![
                 f("New Folder", FileCmd::NewFolder).key("Ctrl+Shift+N"),
@@ -1066,6 +1114,9 @@ impl Layer {
         let dir = real.first().and_then(|p| parent(p)).unwrap_or(&home).to_string();
         let free = |n: &str| free_name(n, |n| std::path::Path::new(&dir).join(n).exists());
         let verb = |v: &str| finder::run_errand(Errand::Verb { about: About::Items(paths.clone()), verb: v.into() });
+        if matches!(c, FileCmd::NewFolder | FileCmd::Paste) {
+            self.landing = self.spoke.take().filter(|s| now() < s.1).map(|s| (s.0, now() + 20.0));
+        }
         match c {
             FileCmd::Open => self.say(Reply::Do(paths.into_iter().take(20).map(Cmd::Open).collect())),
             FileCmd::OpenNew => paths.iter().take(8).for_each(|p| finder::show(p, false)),
@@ -1144,7 +1195,7 @@ impl Layer {
                 self.arrange(order);
             }
             FileCmd::Refresh => {
-                self.icons.iter_mut().for_each(|i| i.key.clear());
+                self.icons.iter_mut().for_each(|i| i.asked = Default::default());
                 self.read();
             }
             FileCmd::More if some => finder::run_errand(Errand::Menu { about: About::Items(paths), at: cursor() }),
@@ -1190,8 +1241,7 @@ impl Layer {
             // Typing replaces the name but leaves the extension.
             let end = name[..name.len() - keep].encode_utf16().count();
             SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(end as isize)));
-            let _ = SetForegroundWindow(edit);
-            let _ = SetFocus(Some(edit));
+            take_keyboard(edit);
             self.rename = Some(Rename { path: self.icons[i].e.path.clone(), edit, font });
         }
         self.show(i);
@@ -1241,6 +1291,12 @@ impl Layer {
                 self.spots.insert(to.to_lowercase(), self.icons[i].spot);
                 self.fresh = Some((to, false));
             }
+            // Show it at once, and look again later in case nothing came of it.
+            self.icons[i].e.name = name;
+            self.icons[i].name.clear();
+            self.icons[i].drawn = None;
+            self.show(i);
+            self.after(5.0, Later::Read);
             finder::run_errand(Errand::Change(Change::Rename(e.path, full)));
         }
     }

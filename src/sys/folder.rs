@@ -7,6 +7,7 @@
 use super::reg::{self, Root};
 use super::shell::{self, take};
 use super::win::*;
+pub use crate::logic::files::is_path;
 use crate::logic::files::*;
 use crate::logic::symbols::Sym;
 use std::cell::RefCell;
@@ -51,10 +52,6 @@ fn local_seconds(t: u64) -> i64 {
 pub fn now_seconds() -> i64 {
     let t = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
     local_seconds((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64)
-}
-
-pub fn is_path(s: &str) -> bool {
-    s.as_bytes().get(1) == Some(&b':') || s.starts_with(r"\\")
 }
 
 /// What kind of thing a file is, from its name alone.

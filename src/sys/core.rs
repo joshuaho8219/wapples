@@ -60,14 +60,15 @@ fn make(class: PCWSTR) -> Result<HWND> {
     }
 }
 
-/// Hand a request to a running Finder. Returns false if there is none.
-pub fn ask_finder(code: u32, text: &str) -> bool {
-    ask(FINDER_CLASS, code, text)
+/// Hand a request to a running Finder. Returns false if there is none. `front` lets it bring windows
+/// to the front, which would otherwise be refused.
+pub fn ask_finder(code: u32, text: &str, front: bool) -> bool {
+    ask(FINDER_CLASS, code, text, front)
 }
 
 /// The same, from the Finder to the dock and menu bar.
 pub fn ask_main(code: u32, text: &str) -> bool {
-    ask(CLASS, code, text)
+    ask(CLASS, code, text, false)
 }
 
 /// Tell a running Finder to close its windows.
@@ -79,10 +80,12 @@ pub fn close_finder() {
     }
 }
 
-fn ask(class: PCWSTR, code: u32, text: &str) -> bool {
+fn ask(class: PCWSTR, code: u32, text: &str, front: bool) -> bool {
     unsafe {
         let Ok(h) = FindWindowW(class, None) else { return false };
-        let _ = AllowSetForegroundWindow(window_pid(h).0);
+        if front {
+            let _ = AllowSetForegroundWindow(window_pid(h).0);
+        }
         let w = wide(text);
         let d = COPYDATASTRUCT { dwData: code as usize, cbData: (w.len() * 2) as u32, lpData: w.as_ptr() as *mut _ };
         send_timeout(h, WM_COPYDATA, 0, &d as *const _ as isize, 3000).is_some()

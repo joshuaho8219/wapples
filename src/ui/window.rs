@@ -404,6 +404,19 @@ pub fn pump() {
     }
 }
 
+/// Have a maximised window take the room above it that others need for their strip.
+unsafe fn reach_up(h: HWND) {
+    let room = (HEADROOM.get() * GetDpiForWindow(h) as f32 / 96.0).round() as i32;
+    if room == 0 || !IsZoomed(h).as_bool() || IsIconic(h).as_bool() {
+        return;
+    }
+    let Some(m) = monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) else { return };
+    let r = window_rect(h);
+    if m.work.t - m.rect.t >= room && r.t + border(h) == m.work.t {
+        let _ = SetWindowPos(h, None, r.l, r.t - room, r.w(), r.h() + room, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
 /// Messages that only matter to a window with a real frame. `None` leaves the rest to the others.
 unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     let hid = id(h);
@@ -442,19 +455,6 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32, y: (w.1 as f32 * k) as i32 };
             Some(LRESULT(0))
         }
-        WM_WINDOWPOSCHANGING if IsZoomed(h).as_bool() => {
-            let p = &mut *(lp.0 as *mut WINDOWPOS);
-            if p.flags.0 & (SWP_NOMOVE.0 | SWP_NOSIZE.0) == 0 {
-                let at = RECT { left: p.x, top: p.y, right: p.x + p.cx, bottom: p.y + p.cy };
-                let room = (HEADROOM.get() * GetDpiForWindow(h) as f32 / 96.0).round() as i32;
-                let m = monitor_info(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST));
-                if m.is_some_and(|m| m.work.t - m.rect.t >= room && p.y + border(h) == m.work.t) {
-                    p.y -= room;
-                    p.cy += room;
-                }
-            }
-            None
-        }
         WM_WINDOWPOSCHANGED => {
             let p = &*(lp.0 as *const WINDOWPOS);
             if !IsIconic(h).as_bool() {
@@ -466,6 +466,7 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             }
             push(hid, Ev::Paint);
             pump();
+            reach_up(h);
             Some(LRESULT(0))
         }
         WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {

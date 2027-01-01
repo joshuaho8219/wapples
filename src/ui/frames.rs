@@ -260,6 +260,10 @@ struct Frame {
     art: Window,
     pad: Window,
     feet: [Window; 2],
+    /// Where the corner patches were last shown, and what was on them.
+    soles: [Option<((i32, i32), Vec<u8>)>; 2],
+    /// What lies behind a corner can change by itself.
+    restless: bool,
     feet_on: bool,
     /// The window's visible frame, as of the last time it was followed.
     at: IRect,
@@ -292,6 +296,8 @@ impl Frame {
             art: Window::layered("Title Bar")?,
             pad: Window::catcher("Title Bar Buttons")?,
             feet: [Window::layered("Corner")?, Window::layered("Corner")?],
+            soles: [None, None],
+            restless: false,
             feet_on: false,
             at: frame_rect(h),
             color: None,
@@ -384,20 +390,31 @@ impl Frame {
                 let under = p.filter(|p| top || ex_style(*p) & WS_EX_TOPMOST.0 == 0);
                 after = Some(under.unwrap_or(if top { HWND_TOPMOST } else { HWND_TOP }));
             }
-            for (w, x, y, size) in all {
-                let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_SHOWWINDOW | SWP_NOREDRAW;
-                if size.is_none() {
-                    flags |= SWP_NOSIZE;
+            let put = |first: Option<HWND>| -> windows::core::Result<()> {
+                let mut after = first;
+                for (w, x, y, size) in &all {
+                    let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_SHOWWINDOW | SWP_NOREDRAW;
+                    if size.is_none() {
+                        flags |= SWP_NOSIZE;
+                    }
+                    if first.is_none() {
+                        flags |= SWP_NOZORDER;
+                    }
+                    let (cx, cy) = size.unwrap_or((0, 0));
+                    SetWindowPos(*w, after, *x, *y, cx, cy, flags)?;
+                    after = after.map(|_| *w);
                 }
-                if stacked {
-                    flags |= SWP_NOZORDER;
-                }
-                let (cx, cy) = size.unwrap_or((0, 0));
-                if let Err(e) = SetWindowPos(w, after, x, y, cx, cy, flags) {
+                Ok(())
+            };
+            if let Err(e) = put(after) {
+                // Windows will not have ours put right under a window that belongs to an administrator. So
+                // they go in under their own, which then takes one step back: the same order in the end.
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_ASYNCWINDOWPOS;
+                let last = all.last().map(|w| w.0);
+                if put(Some(self.target)).and_then(|_| SetWindowPos(self.target, last, 0, 0, 0, 0, flags)).is_err() {
                     crate::log!("placing a title strip: {e}");
                     return;
                 }
-                after = after.map(|_| w);
             }
         }
         self.shown = true;
@@ -472,6 +489,7 @@ impl Frame {
 
     /// Round the lower corners further, continuing what is on screen just outside them.
     fn round_feet(&mut self, round: bool) -> bool {
+        self.restless = false;
         let r = self.at;
         let rad = (if round { CORNER } else { CORNER_SQUARE } * self.k).round() as i32;
         let screen = on_monitor(self.target).map(|m| m.rect).unwrap_or_default();
@@ -484,7 +502,14 @@ impl Frame {
             let Some(px) = grab(irect(x - rad, r.b - rad, x + rad, r.b + rad)) else { return false };
             let p = patch(&px, rad, i == 0, rim);
             let at = (if i == 0 { r.l } else { r.r - rad }, r.b - rad);
-            show_pixels(self.feet[i].hwnd, &p, at);
+            if self.soles[i].as_ref() != Some(&(at, p.data.clone())) {
+                show_pixels(self.feet[i].hwnd, &p, at);
+                self.soles[i] = Some((at, p.data));
+            }
+            // The desktop stays as it is, but another window may change at any time.
+            let out = POINT { x: if i == 0 { r.l - 3 } else { r.r + 2 }, y: r.b + 2 };
+            let behind = class_name(unsafe { GetAncestor(WindowFromPoint(out), GA_ROOT) });
+            self.restless |= !matches!(behind.as_str(), "WapplesDesktop" | "Progman" | "WorkerW");
         }
         true
     }
@@ -513,6 +538,8 @@ enum Later {
     Tile,
     /// The order of windows may have changed since it was last looked at.
     Order,
+    /// So may what is behind the corners.
+    Corners,
 }
 
 struct Press {
@@ -724,7 +751,7 @@ impl Deck {
         self.frames.retain(|f| listed(id(f.target)));
         self.plain.retain(|h, _| listed(*h));
         self.tries.retain(|h, _| listed(*h));
-        self.later.retain(|l| listed(l.1) || l.2 == Later::Order);
+        self.later.retain(|l| listed(l.1) || matches!(l.2, Later::Order | Later::Corners));
         if !want.on {
             self.hover = None;
             self.press = None;
@@ -912,6 +939,7 @@ impl Deck {
             }
             Later::Feet => self.feet(),
             Later::Order => self.refocus(),
+            Later::Corners => self.freshen(),
             Later::Tile => {
                 if let Some((t, Some(Button::Zoom), _)) = self.hover.filter(|v| v.0 == h) {
                     if let Some(i) = self.find(t) {
@@ -933,11 +961,13 @@ impl Deck {
             return;
         }
         let (form, k) = (Form::of(w), on_monitor(w).map_or(1.0, |m| m.scale));
+        let tried = self.tries.get(&h).copied().unwrap_or(0);
         let kind = match examine(w, &form, k) {
-            Ok(Some(Kind::Above(None))) | Err(Busy) if self.tries.get(&h).is_none_or(|n| *n < 4) => {
-                // A window still being set up looks just like one without buttons. Give it time.
-                *self.tries.entry(h).or_insert(0) += 1;
-                self.after(0.5, h, Later::Examine);
+            // A window still being set up looks just like one without buttons. Give it time. One that does
+            // not even answer may need a good deal more, on a slow computer.
+            r @ (Ok(Some(Kind::Above(None))) | Err(Busy)) if tried < if r.is_ok() { 4 } else { 24 } => {
+                self.tries.insert(h, tried + 1);
+                self.after(if tried < 6 { 0.5 } else { 3.0 }, h, Later::Examine);
                 return;
             }
             Ok(Some(kind)) => kind,
@@ -989,6 +1019,29 @@ impl Deck {
             f.feet_on = f.round_feet(round);
             f.place(round);
         }
+        self.look_again();
+    }
+
+    /// Nothing says so when what another window shows changes, and with it what belongs on a corner in
+    /// front of it. So look again now and then: more often while the computer is in use, and not at all
+    /// while there is only the desktop behind them.
+    fn look_again(&mut self) {
+        if self.frames.iter().any(|f| f.shown && f.feet_on && f.restless) {
+            let mut i = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+            let used = unsafe {
+                let _ = GetLastInputInfo(&mut i);
+                windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) < 3000
+            };
+            self.after(if used { 0.7 } else { 4.0 }, 0, Later::Corners);
+        }
+    }
+
+    fn freshen(&mut self) {
+        let (round, held) = (self.want.round, self.drag.as_ref().map_or(self.moving, |d| d.target));
+        for f in self.frames.iter_mut().filter(|f| f.shown && f.feet_on && f.restless && id(f.target) != held) {
+            f.round_feet(round);
+        }
+        self.look_again();
     }
 
     // ---- Drawing ----

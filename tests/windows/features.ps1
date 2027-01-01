@@ -273,7 +273,10 @@ Check "standard user: both edges reserved" ([U]::Work() -eq "0,58,$W,$($H - 81)"
 [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1; Click-Dot $nh 1; Start-Sleep 1
 Check "standard user: window buttons work" ([U]::IsIconic($nh))
 Click (Slot "Notepad") ($H - 40); Start-Sleep 1; Check "standard user: the dock brings the window back" (-not [U]::IsIconic($nh))
-Move-To 960 100; Start-Sleep 1; Shot "46-standard-user"
+Move-To 960 100; Start-Sleep 1; Shot "46-standard-user"; "icons on the desktop: $([U]::Surfaces('Icon'))"
+Check "standard user: the desktop has its icons" ([U]::Surfaces("Icon") -gt 0 -and -not [U]::IsWindowVisible([U]::DeskList()))
+Click (Slot "Finder") ($H - 40); Check "standard user: the Finder opens" (Until { [U]::Find("WapplesFinder") -ne [IntPtr]::Zero } 15)
+$fw = [U]::Find("WapplesFinder"); if ($fw -ne [IntPtr]::Zero) { Start-Sleep 1; Shot "46-standard-finder"; Close-It $fw }
 
 # ---- Explorer crashes. For a while there is no shell at all, and then a new one
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2

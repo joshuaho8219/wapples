@@ -49,6 +49,12 @@ Check "yellow minimises" ([U]::IsIconic($n1))
 Check "and takes the strip away" ([U]::Strip($n1) -eq [IntPtr]::Zero)
 [U]::ShowWindow($n1, 9) | Out-Null; [U]::SetForegroundWindow($n1) | Out-Null; Start-Sleep 1.5
 Check "which comes back with the window" ([U]::Strip($n1) -ne [IntPtr]::Zero)
+# What is behind a rounded corner shows there, and keeps up when that changes by itself
+function Wait-Here($ms) { foreach ($i in 1..($ms / 50)) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 } }
+$back = New-Object System.Windows.Forms.Form; $back.FormBorderStyle = "None"; $back.StartPosition = "Manual"; $back.ShowInTaskbar = $false; $back.BackColor = "White"
+$f = Rect $n1; $back.SetBounds($f[0] + 300, $f[3] - 150, 800, 300); $back.Show(); Wait-Here 300; [U]::SetForegroundWindow($n1) | Out-Null; Wait-Here 1500
+$light = Pixel ($f[2] - 2) ($f[3] - 2); $back.BackColor = "Black"; Wait-Here 5500; $dark = Pixel ($f[2] - 2) ($f[3] - 2); "behind the corner: $light, then $dark"; Shot "03b-corner"
+Check "corners show what is behind them" ([int]$light.Split(",")[0] -gt 200 -and [int]$dark.Split(",")[0] -lt 60); $back.Close(); Wait-Here 300
 $was = [U]::Frame($n1)
 Click-Dot $n1 2; Move-To 900 900; Start-Sleep 1.5
 "zoomed: $([U]::Frame($n1)) strip $([U]::Bounds('', [U]::Strip($n1)))"

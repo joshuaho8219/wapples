@@ -68,18 +68,6 @@ public static class U {
     }
     return IntPtr.Zero;
   }
-  // Ways to ask Explorer for the menu of the empty desktop, for finding out which of them it listens to.
-  public static void DeskMenu(int how, int x, int y) {
-    IntPtr list = DeskList(), view = GetAncestor(list, 1), pt = (IntPtr)((y << 16) | x);
-    SetForegroundWindow(GetAncestor(list, 2));
-    switch (how) {
-      case 0: PostMessage(view, 0x7B, view, pt); break;
-      case 1: PostMessage(view, 0x7B, list, pt); break;
-      case 2: PostMessage(list, 0x7B, list, pt); break;
-      case 3: PostMessage(view, 0x204, (IntPtr)2, pt); PostMessage(view, 0x205, IntPtr.Zero, pt); break;
-      case 4: PostMessage(list, 0x204, (IntPtr)2, pt); PostMessage(list, 0x205, IntPtr.Zero, pt); break;
-    }
-  }
   public static bool Taskbar() { IntPtr h = Tray(); return h != IntPtr.Zero && IsWindowVisible(h); }
   // How many of Wapples' own surfaces with this name are on screen.
   public static int Surfaces(string name) {
