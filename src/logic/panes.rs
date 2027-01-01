@@ -106,6 +106,7 @@ pub static ALL: &[Pane] = &[
             ("Dock", "icon size magnify hide taskbar launchpad"),
             ("Window frames", "title bars round buttons traffic lights names titles"),
             ("Desktop icons", "size"),
+            ("Make room for widgets", "rainmeter skins gadgets move icons aside"),
             ("Hot corners", "overview"),
             ("Finder", "file explorer folders quick look"),
             ("Snap", "multitasking virtual desktops tile"),

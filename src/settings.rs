@@ -256,11 +256,13 @@ pub struct Desktop {
     pub icons: bool,
     /// Size of a picture, in DIPs.
     pub size: f32,
+    /// Icons move out from under the widgets of other programs, such as Rainmeter's skins.
+    pub make_room: bool,
 }
 
 impl Default for Desktop {
     fn default() -> Self {
-        Desktop { icons: true, size: 64.0 }
+        Desktop { icons: true, size: 64.0, make_room: true }
     }
 }
 

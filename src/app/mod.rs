@@ -436,7 +436,7 @@ impl App {
             icon: cx.cfg.desktop.size,
             accent: cx.accent,
             no_bin: cx.cfg.dock.enabled && cx.cfg.dock.show_trash,
-            skins: cx.desk.skins.clone(),
+            skins: if cx.cfg.desktop.make_room { cx.desk.skins.clone() } else { vec![] },
             composed: cx.gpu.dcomp.is_some(),
         };
         if w.areas.is_empty() {

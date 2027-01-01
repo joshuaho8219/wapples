@@ -230,6 +230,11 @@ pub fn desktop(m: &Model) -> Vec<G> {
                         m.edit(|s| s.desktop.size = lerp(40.0, 112.0, v).round())
                     }),
                 ),
+                row(
+                    "Make room for widgets",
+                    "Icons move out from under Rainmeter skins and other widgets, and back once those are gone.",
+                    set(m, |s| &mut s.desktop.make_room),
+                ),
             ],
         ),
         group(
