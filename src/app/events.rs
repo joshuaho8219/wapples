@@ -344,6 +344,8 @@ impl App {
                 }
             }
             EVENT_OBJECT_LOCATIONCHANGE => {}
+            // This is how a wallpaper that moves gets behind the icons.
+            EVENT_OBJECT_PARENTCHANGE => self.cx.after(Tick::Widgets, 0.4),
             _ => {
                 if !self.cx.timers.pending(Tick::WindowsChanged) {
                     self.cx.after(Tick::WindowsChanged, 0.05);
@@ -381,12 +383,12 @@ impl App {
     pub(super) fn timer(&mut self, t: Tick) {
         let cx = &mut self.cx;
         match t {
-            Tick::WindowsChanged | Tick::Titles => self.refresh_windows(),
+            Tick::WindowsChanged | Tick::Titles | Tick::Widgets => self.refresh_windows(),
             Tick::Clock => {
                 let st = clock::local();
                 cx.after(Tick::Clock, clock::until_next(&st, cx.cfg.bar.seconds));
                 if st.wSecond == 0 {
-                    // Widgets and wallpapers come and go without a word.
+                    // Not everything says when it comes or goes.
                     cx.after(Tick::WindowsChanged, 0.0);
                 }
                 self.relayout_bars();
@@ -403,6 +405,8 @@ impl App {
                 if let Some(t) = &mut cx.tray {
                     t.prune();
                 }
+                // Programs with widgets have an icon here, and it is the only sign of theirs to go by.
+                cx.after(Tick::Widgets, 1.5);
                 self.relayout_bars();
             }
             Tick::TrayPictures => self.bars.iter_mut().for_each(|b| b.repaint_tray(cx)),

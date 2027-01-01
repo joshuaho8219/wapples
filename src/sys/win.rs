@@ -381,18 +381,23 @@ pub fn sdr_white(device: &str) -> f32 {
     super::pc::displays::white(device).unwrap_or(2.5)
 }
 
-/// Do something while a window of ours is missing from every picture of the screen, though not from
-/// the screen itself. Returns nothing where Windows cannot do that.
-pub fn without<T>(h: HWND, f: impl FnOnce() -> T) -> Option<T> {
+/// Do something while a window of ours, and others that belong to it, are missing from every picture of the
+/// screen, though not from the screen itself. Returns nothing where Windows cannot do that.
+pub fn without<T>(h: HWND, more: &[HWND], f: impl FnOnce() -> T) -> Option<T> {
     unsafe {
         // Older ones would show a black rectangle instead.
         if os_build() < 19041 || SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE).is_err() {
             return None;
         }
+        for m in more {
+            let _ = SetWindowDisplayAffinity(*m, WDA_EXCLUDEFROMCAPTURE);
+        }
         let _ = DwmFlush();
         let _ = DwmFlush();
         let v = f();
-        let _ = SetWindowDisplayAffinity(h, WDA_NONE);
+        for w in more.iter().chain([&h]) {
+            let _ = SetWindowDisplayAffinity(*w, WDA_NONE);
+        }
         Some(v)
     }
 }

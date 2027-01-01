@@ -67,7 +67,7 @@ Everything Windows does still works: the Windows key, Snap Layouts, Task View, n
 ## Staying light
 
 - Nothing is redrawn unless it changed. When nothing is moving, the program is asleep, apart from a glance every few seconds at what lies behind the rounded corners of overlapping windows.
-- Glass follows what is behind it only while something there can move: a window, a widget or a wallpaper program. Windows says when a part of the screen has changed, and only the places with glass are looked at, at half size. Over an ordinary wallpaper nothing runs at all. In the apps' own windows, the compositor does the work.
+- Glass follows what is behind it only while something there can move: a window, a widget or a wallpaper program. Windows says when a part of the screen has changed, and only the places with glass are looked at, at half size. Over an ordinary wallpaper nothing runs at all. In the apps' own windows, the Windows compositor does the work.
 - Live thumbnails are drawn by the Windows compositor, not by this program.
 - It steps aside completely when something is full screen.
 - Without a graphics card, as in most virtual machines, panels appear at once instead of animating.
@@ -89,7 +89,7 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 - Badges come from apps that put one on their Windows taskbar button. Store apps that badge through Windows' notification service do not show theirs.
 - Choosing a built-in wallpaper switches off Windows Spotlight, if that was picking yours. Quitting brings back its last picture; Spotlight itself has to be turned on again in Windows Settings.
 - Screenshots show the dock and open menus. Programs that record or share the whole screen through Windows' desktop duplication do not see them, because the glass looks at the screen the same way and would otherwise see itself. Most can be switched to the other way, which is called Windows Graphics Capture.
-- On battery saver, glass shows a still picture.
+- On battery saver, glass shows a still picture. So does the glass in the apps' own windows where there is no graphics card, or where Windows' transparency effects are switched off; it takes a new one whenever the window is used or moved.
 - The interface is English only and has no screen-reader support yet. While a screen reader is running, folders, files and settings open in Windows' own apps and the desktop keeps its own icons, which it can read.
 
 ## With Wallpaper Engine, Rainmeter and the like

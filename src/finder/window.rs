@@ -869,6 +869,9 @@ impl FileWindow {
                 self.labels.borrow_mut().clear();
                 self.clamp();
                 self.placed();
+                if let Some(v) = &mut self.veil {
+                    v.moved();
+                }
                 self.dirty = true;
             }
             Ev::Moved(..) => {

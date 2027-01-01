@@ -331,6 +331,7 @@ impl EventHooks {
             (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+            (EVENT_OBJECT_PARENTCHANGE, EVENT_OBJECT_PARENTCHANGE),
         ];
         EventHooks { fixed: fixed.iter().map(|&(a, b)| hook(a, b, 0, 0)).collect(), follow: None, files: None, shell: None }
     }

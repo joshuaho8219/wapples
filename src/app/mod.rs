@@ -723,7 +723,7 @@ impl App {
         self.sync_frames();
         if pushed {
             // They come one after the other, and Windows does not say when another one has.
-            self.cx.after(Tick::WindowsChanged, 1.5);
+            self.cx.after(Tick::Widgets, 1.5);
         }
         // "Show desktop icons" can be switched at any time, and Windows does not always say so.
         let icons = self.cx.cfg.desktop.icons && sys_desktop::icons_wanted();
@@ -871,7 +871,11 @@ impl App {
             trouble::turn(false);
             unsafe {
                 let mut msg = MSG::default();
-                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                // However much comes in, everything else has its turn as well.
+                for _ in 0..1000 {
+                    if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        break;
+                    }
                     if msg.message == WM_QUIT {
                         self.quit = true;
                     }

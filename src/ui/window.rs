@@ -595,7 +595,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_ERASEBKGND if !is(Kind::Sensor) => return LRESULT(1),
         WM_PAINT if !is(Kind::Sensor) => {
-            let _ = ValidateRect(Some(h), None);
+            // `ValidateRect` is not enough: it does nothing for a window that was hidden before its first
+            // turn came, and Windows would ask for that one to be painted again and again.
+            let mut p = PAINTSTRUCT::default();
+            BeginPaint(h, &mut p);
+            let _ = EndPaint(h, &p);
             push(hid, Ev::Paint);
             return LRESULT(0);
         }

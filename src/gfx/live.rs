@@ -133,7 +133,7 @@ impl Hub {
         let eye =
             Eye { device: device.into(), out: self.out.clone(), core: self.core, watched: vec![], blind: false, looks: 0, pictures: 0 };
         let theirs = inbox.clone();
-        std::thread::Builder::new().name("wapples-live".into()).stack_size(512 * 1024).spawn(move || eye.run(&theirs)).ok()?;
+        std::thread::Builder::new().name("wapples-live".into()).spawn(move || eye.run(&theirs)).ok()?;
         eyes.insert(device.into(), inbox.clone());
         Some(Feed { strip, inbox, id })
     }

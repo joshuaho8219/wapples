@@ -1004,6 +1004,9 @@ impl Pane {
                 self.lights = None;
                 self.placed();
                 self.app.moved(self.win.rect);
+                if let Some(v) = &mut self.veil {
+                    v.moved();
+                }
                 self.dirty = true;
             }
             Ev::Moved(..) => {

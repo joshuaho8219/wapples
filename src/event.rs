@@ -150,6 +150,8 @@ pub enum Tick {
     PreviewOpen,
     PreviewClose,
     WindowsChanged,
+    /// Something may have been put on the desktop, such as a widget or a wallpaper that moves.
+    Widgets,
     Overlap,
     TaskbarRecheck,
     Edges,

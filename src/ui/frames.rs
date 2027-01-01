@@ -950,6 +950,8 @@ impl Deck {
                 // Windows says so before it has finished bringing the window to the front.
                 self.after(0.03, 0, Later::Order);
                 self.after(0.20, 1, Later::Order);
+                // There may be another window behind some corners now.
+                self.after(0.30, 0, Later::Feet);
             }
             EVENT_SYSTEM_MOVESIZESTART => {
                 self.moving = h;

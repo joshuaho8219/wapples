@@ -7,11 +7,9 @@ $zen = "$temp\zen-data"; New-Item -ItemType Directory -Force $zen | Out-Null
 $apps = @(
   @{ n = "Steam"; url = "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe"; file = "steam.exe"; put = "/S"; exe = "$x86\Steam\steam.exe"; a = ""; own = "steamwebhelper"; early = $true },
   @{ n = "Brave"; url = "https://github.com/brave/brave-browser/releases/latest/download/BraveBrowserStandaloneSilentSetup.exe"; file = "brave.exe"; put = ""; exe = "$pf\BraveSoftware\Brave-Browser\Application\brave.exe"; a = "--user-data-dir=$temp\brave-data --no-first-run about:blank"; own = "brave" },
-  @{ n = "Zen"; url = "https://github.com/zen-browser/desktop/releases/latest/download/zen.installer.exe"; file = "zen.exe"; put = "/S"; exe = "$pf\Zen Browser\zen.exe"; a = "-no-remote -profile $zen about:blank"; own = "zen" },
-  @{ n = "Discord"; url = "https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64"; file = "discord.exe"; put = "-s"; exe = "$la\Discord\Update.exe"; a = "--processStart Discord.exe"; own = "Discord"; slow = $true },
-  @{ n = "GitHubDesktop"; url = "https://central.github.com/deployments/desktop/desktop/latest/win32"; file = "ghd.exe"; put = "-s"; exe = "$la\GitHubDesktop\GitHubDesktop.exe"; a = ""; own = "GitHubDesktop" },
   @{ n = "Vivaldi"; choco = "vivaldi"; exe = "$la\Vivaldi\Application\vivaldi.exe"; a = "--user-data-dir=$temp\viv-data --no-first-run about:blank"; own = "vivaldi" }
 )
+function Linked($n) { $sh = New-Object -ComObject WScript.Shell; foreach ($d in "$env:PUBLIC\Desktop", [Environment]::GetFolderPath("Desktop")) { foreach ($l in Get-ChildItem "$d\$n*.lnk" -ErrorAction SilentlyContinue) { return $sh.CreateShortcut($l.FullName).TargetPath } } }
 $t0 = Get-Date; function At { "$([int]((Get-Date) - $t0).TotalSeconds) s" }
 foreach ($a in $apps | Where-Object { $_.url }) { $a.get = Start-Process curl.exe -ArgumentList "-sL", "--max-time", "120", "-o", "$temp\$($a.file)", "`"$($a.url)`"" -PassThru -WindowStyle Hidden; $null = $a.get.Handle }
 # One after the other, because most installers wait for each other anyway
@@ -21,8 +19,8 @@ foreach ($a in $apps) {
     $null = $a.get.WaitForExit(120000); $i = if ($a.put) { Start-Process "$temp\$($a.file)" -ArgumentList $a.put -PassThru } else { Start-Process "$temp\$($a.file)" -PassThru }
     $null = $i.WaitForExit(100000)
   }
-  if ($a.n -eq "Vivaldi" -and -not (Test-Path $a.exe)) { $a.exe = "$pf\Vivaldi\Application\vivaldi.exe" }
-  $null = Until { Test-Path $a.exe } 10; "$($a.n) installed: $(Test-Path $a.exe), after $(At)"
+  if (-not (Until { Test-Path $a.exe } 4) -and ($to = Linked $a.n)) { $a.exe = $to }
+  "$($a.n) installed: $(Test-Path $a.exe), after $(At): $($a.exe)"
   if ($a.early -and (Test-Path $a.exe)) { Start-Process $a.exe }
 }
 foreach ($a in $apps | Where-Object { -not $_.early }) { Get-Process $a.own -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }

@@ -62,12 +62,22 @@ Wait-Form 20; Wall $red
 Start-Process $Exe -ArgumentList "--app", "settings", "general"; $null = Until { [U]::Find("WapplesApp.settings") -ne [IntPtr]::Zero } 12; Wait-Form 40
 $s = [U]::Find("WapplesApp.settings"); [U]::MoveWindow($s, 420, 240, 900, 640, $true) | Out-Null; Wait-Form 50
 $f = [int[]]([U]::Inside($s).Split(",")); $sx = $f[0] + 5; $sy = $f[1] + 200; $c1 = Pixel $sx $sy; Shot "07-settings-over-window"
-$tf.BackColor = [System.Drawing.Color]::FromArgb(40, 60, 220); Wait-Form 50; $c2 = Pixel $sx $sy
-$tf.Hide(); Wait-Form 50; $c3 = Pixel $sx $sy; "System Settings' glass over a green window: $c1, once that is blue: $c2, and over the red wallpaper: $c3"; Shot "08-settings-over-wallpaper"
-Check "System Settings shows the window behind it" (Is-Green $c1)
+# Without a graphics card the compositor cannot do it, and there is a new picture whenever something happens to the window
+function Nudge($dx) { [U]::MoveWindow($s, 420 + $dx, 240, 900, 640, $true) | Out-Null; Wait-Form 30 }
+$tf.BackColor = [System.Drawing.Color]::FromArgb(40, 60, 220); Wait-Form 20; Nudge 2; $c2 = Pixel $sx $sy
+$tf.Hide(); Wait-Form 20; Nudge 0; $c3 = Pixel $sx $sy; "System Settings' glass over a green window: $c1, once that is blue: $c2, and over the red wallpaper: $c3"; Shot "08-settings-over-wallpaper"
+Check "System Settings shows the window behind it" ([U]::IsWindowVisible($s) -and (Is-Green $c1))
 Check "and its changes" (Is-Blue $c2)
 Check "and the live wallpaper" (Is-Red $c3)
-$q = Get-Process wapples | Where-Object Id -ne $p.Id | Sort-Object StartTime | Select-Object -Last 1; $c0 = Spent $q; Start-Sleep 8; "System Settings at rest over something still: $(Since $q $c0) ms in 8 s; $(Memory $q)"
+$q = Get-Process wapples | Where-Object Id -ne $p.Id | Sort-Object StartTime | Select-Object -Last 1; $c0 = Spent $q; Start-Sleep 8; $t = Since $q $c0; "System Settings at rest: $t ms in 8 s; $(Memory $q)"
+Check "System Settings sleeps while nothing happens to it" ([U]::IsWindowVisible($s) -and $t -lt 20)
+Close-Settings
+# Have it try the compositor all the same, which shows nothing here
+$tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); $tf.Show(); Wait-Form 20
+$env:WAPPLES_TRY_COMPOSITOR = "1"; Start-Process $Exe -ArgumentList "--app", "settings", "general"; $env:WAPPLES_TRY_COMPOSITOR = $null
+$null = Until { [U]::Find("WapplesApp.settings") -ne [IntPtr]::Zero } 12; Wait-Form 50; $s = [U]::Find("WapplesApp.settings"); Nudge 0; $c1 = Pixel $sx $sy
+"with the compositor: $c1; $(Last-Log 'the compositor')"; Shot "08b-settings-compositor"
+Check "a window notices when the compositor shows nothing, and takes pictures" ((Is-Green $c1) -and (Last-Log "compositor does not show"))
 Close-Settings
 # A window under the dock that changes what it shows
 $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); $tf.SetBounds($dx - 380, 700, 760, 360); $tf.Show(); Wait-Form 40; $c1 = Pixel $dx $dy

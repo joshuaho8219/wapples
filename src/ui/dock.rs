@@ -213,7 +213,7 @@ impl Dock {
         b.follow(cx, w.hwnd, halvings(w.scale, cx.look(1.0).frost), None, cx.pace());
         if b.blind() && (moved || !b.seen) {
             // Without word of changes, taking a picture now and then is the only way to see any.
-            let d = Dib::new(r.w(), r.h()).ok().filter(|d| without(w.hwnd, || d.grab_screen(r).is_ok()) == Some(true));
+            let d = Dib::new(r.w(), r.h()).ok().filter(|d| without(w.hwnd, &[], || d.grab_screen(r).is_ok()) == Some(true));
             if let Some(d) = d {
                 b.take(&cx.gpu, r.w() as u32, r.h() as u32, d.pixels());
                 self.dirty = true;

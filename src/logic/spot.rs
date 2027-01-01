@@ -2,6 +2,7 @@
 //!
 //! Some programs draw their own title bar, buttons and all, and tell Windows nothing about it. But they
 //! all draw the same three signs, at even distances in the top right corner: a line, a box and a cross.
+//! Small windows, such as one to sign in with, often have only some of them.
 
 use super::pixels::Pixels;
 
@@ -168,7 +169,18 @@ pub fn buttons(px: &Pixels, k: f32) -> Option<(i32, i32)> {
                 None => (*b, s),
             }
         }
-        None => lined(cross, None).map(|l| (l, gap(&l, cross)))?,
+        None => match lined(cross, None) {
+            Some(l) => (l, gap(&l, cross)),
+            // A cross by itself closes the window only if it sits right in the corner. Anywhere else, it
+            // may be for a tab or a message.
+            None => {
+                let (x, y) = (m.w as f32 - cross.cx(), cross.cy());
+                if x.max(y) > 26.0 * k || (x - y).abs() > 9.0 * k {
+                    return None;
+                }
+                (*cross, x * 2.0)
+            }
+        },
     };
     let reach = (m.w as f32 - last.cx() + step * 0.5).ceil().min(m.w as f32) as i32;
     // As far down as it is above, unless something else comes before that.
@@ -302,6 +314,30 @@ mod tests {
         let p = draw(260, 48, [40, 40, 40], [240, 240, 240], &[(191, 20, LINE), (226, 15, CROSS)]);
         let (w, _) = buttons(&p, 1.0).unwrap();
         assert!((78..=84).contains(&w), "{w}");
+    }
+
+    #[test]
+    fn a_cross_by_itself_counts_only_in_the_corner() {
+        // From the window in which one signs in to Steam.
+        let cross = "
+            .#........#
+            ###......##
+            .###....###
+            ..###..###.
+            ...######..
+            ....####...
+            ....####...
+            ...######..
+            ..###..###.
+            .###....###
+            ###......##
+            .#........#";
+        let at = |x, y| buttons(&draw(220, 52, [42, 37, 36], [160, 152, 143], &[(x, y, cross)]), 1.0);
+        let (w, h) = at(197, 10).unwrap();
+        assert!((33..=36).contains(&w) && (29..=33).contains(&h), "{w} {h}");
+        // Further in, or further down, it belongs to something else.
+        assert_eq!(at(180, 10), None);
+        assert_eq!(at(197, 30), None);
     }
 
     #[test]
