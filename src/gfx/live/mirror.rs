@@ -713,15 +713,13 @@ impl Studio {
         }
     }
 
-    /// Have a view show the windows that lie there, and the ones that are yet to come. The desktop is not one
-    /// of them, for it has a part of its own.
+    /// Have a view show the windows that lie there. The desktop is not one of them, for it has a part of its own.
     fn sort(&self, v: &mut View) -> Result<()> {
         let (mut out, here) = elsewhere(&v.place);
         out.extend(&v.desks);
-        // Windows 10 shows the windows that there were when it was asked, and has to be asked again for any other.
-        let other = win::os_build() < 22000 && v.with != here;
+        // What it shows are the windows that there were when it was asked, so it has to be asked again for others.
         let same = v.without.as_ref() == Some(&out);
-        if same && !other {
+        if same && v.with == here {
             return Ok(());
         }
         v.with = here;
