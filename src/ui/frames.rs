@@ -260,6 +260,16 @@ fn examine(h: HWND, form: &Form, k: f32, way: Way) -> Result<Option<Kind>, Busy>
         return Ok((way.bars && form.zoomed && !form.cramped).then_some(Kind::Above(None)));
     }
     let f = frame_rect(h);
+    let kind = inspect(h, f, form, k, way)?;
+    // What was found out while it was on the move is about other places than it seems.
+    if frame_rect(h) == f {
+        Ok(kind)
+    } else {
+        Err(Busy)
+    }
+}
+
+fn inspect(h: HWND, f: IRect, form: &Form, k: f32, way: Way) -> Result<Option<Kind>, Busy> {
     let framed = form.style & (WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0 != 0;
     let odd = ex_style(h) & WS_EX_TOOLWINDOW.0 != 0 || class_name(h).starts_with("Wapples");
     if form.full || odd || !framed || !takes_orders(h) || (f.w() as f32) < 150.0 * k || (f.h() as f32) < 60.0 * k {
@@ -722,6 +732,30 @@ impl Frame {
         self.reseat(left);
     }
 
+    /// The round buttons were put at the left end of the row before it could be seen. Now that it can, apart
+    /// from what is under them, clear away what shows beside them, or have them go to the other side.
+    fn unveil(&mut self) {
+        let Kind::Within { own, left: Some(UNSEEN) } = self.kind else { return };
+        let (r, from, px) = (self.at, self.past(0), |v: f32| (v * self.k) as i32);
+        let (end, mid, step) = ((from + px(260.0)).min(r.w() - own.0), r.t + own.1 / 2, px(10.0).max(1));
+        // Only as far as nothing is in front of it.
+        let clear = (from..end).step_by(step as usize).take_while(|x| self.seen(r.l + x, mid)).last().map_or(from, |x| (x + step).min(end));
+        if clear - from < px(GAP) * 2 {
+            return;
+        }
+        let Some(row) = grab(irect(r.l + from, r.t, r.l + clear, r.t + own.1)) else { return };
+        let left = match begins(&row, px(GAP)) {
+            Some(more) => match idle_along(self.target, r.l + from, r.l + from + more, mid, self.k) {
+                Ok(idle) => idle.then_some(if more > 0 { from + more + px(SHY) } else { from }),
+                Err(Busy) => return,
+            },
+            // The rest of it may still show.
+            None if clear < end => return,
+            None => None,
+        };
+        self.reseat(left);
+    }
+
     /// Have the buttons in the window's own row somewhere else, or clear it further for them.
     fn reseat(&mut self, to: Option<i32>) {
         if let Kind::Within { left, .. } = &mut self.kind {
@@ -1004,6 +1038,8 @@ struct Deck {
     later: Vec<(f64, isize, Later)>,
     /// How many looks at the corners in a row have found nothing new.
     lull: i32,
+    /// How many seconds the last round of looking at the corners has taken so far.
+    spent: f64,
     sprites: HashMap<(u32, u32), Rc<Pixels>>,
     quit: bool,
 }
@@ -1060,6 +1096,7 @@ impl Deck {
             ghost: None,
             later: vec![],
             lull: 0,
+            spent: 0.0,
             sprites: HashMap::new(),
             quit: false,
         }
@@ -1111,9 +1148,15 @@ impl Deck {
             for h in moved {
                 self.follow(h);
             }
-            // One thing at a time, so that a window on the move never has to wait for long.
-            let next = (0..self.later.len()).min_by(|a, b| self.later[*a].0.total_cmp(&self.later[*b].0));
-            if let Some(i) = next.filter(|i| self.later[*i].0 <= now()) {
+            // One thing at a time, so that a window on the move never has to wait for long, and the corners last:
+            // every look at the screen takes a while, and there can be many of them.
+            let (now, last) = (now(), |l: &(f64, isize, Later)| matches!(l.2, Later::Foot | Later::Fresh));
+            let due = (0..self.later.len()).filter(|i| self.later[*i].0 <= now);
+            let next = due.min_by(|a, b| {
+                let (a, b) = (&self.later[*a], &self.later[*b]);
+                last(a).cmp(&last(b)).then(a.0.total_cmp(&b.0))
+            });
+            if let Some(i) = next {
                 let (_, h, what) = self.later.remove(i);
                 self.due(h, what);
             }
@@ -1173,7 +1216,8 @@ impl Deck {
                     let late = !self.asked.contains(h) && misfit(hw(*h), &form).is_some();
                     let same = self.plain.get(h).is_some_and(|f| *f == form) && !late;
                     if !same && !self.later.iter().any(|l| (l.1, l.2) == (*h, Later::Examine)) {
-                        self.after(0.0, *h, Later::Examine);
+                        // What was on it until now may still show for a moment.
+                        self.after(if old.bars != want.bars { 0.3 } else { 0.0 }, *h, Later::Examine);
                     }
                 }
             }
@@ -1374,10 +1418,9 @@ impl Deck {
             Later::Sample => {
                 if let Some(i) = self.find(h).filter(|i| self.frames[*i].shown) {
                     if self.frames[i].revealed() {
-                        // To see what is there, what has been put there has to go for a moment.
-                        self.frames[i].hide();
-                        self.after(0.03, h, Later::Examine);
-                        return;
+                        self.frames[i].unveil();
+                        self.frames[i].place(self.want.round);
+                        self.draw(i);
                     }
                     if self.frames[i].recheck() {
                         self.frames[i].place(self.want.round);
@@ -1403,7 +1446,11 @@ impl Deck {
                 self.watch_left(h);
             }
             Later::Feet => self.feet(),
-            Later::Foot | Later::Fresh => self.foot(h, what == Later::Fresh),
+            Later::Foot | Later::Fresh => {
+                let t = now();
+                self.foot(h, what == Later::Fresh);
+                self.spent += now() - t;
+            }
             Later::Order => self.refocus(),
             Later::Corners => self.freshen(),
             Later::Tile => {
@@ -1464,8 +1511,9 @@ impl Deck {
                 self.after(if tried < 6 { 0.5 } else { 3.0 }, h, Later::Examine);
                 return;
             }
-            // Once they are covered, they can no longer be seen.
-            Ok(Some(Kind::Above(None))) if self.covered(h, &form).is_some() => self.covered(h, &form).unwrap(),
+            // Once they are covered, they can no longer be seen. And nothing has changed about a window for being
+            // busy just now.
+            Ok(Some(Kind::Above(None))) | Err(Busy) if self.covered(h, &form).is_some() => self.covered(h, &form).unwrap(),
             Ok(Some(Kind::Above(None))) if !bars => {
                 // Without a bar there is nowhere to put any, so it keeps its own. They may be found later.
                 self.frames.retain(|f| id(f.target) != h);
@@ -1589,13 +1637,16 @@ impl Deck {
                 let _ = GetLastInputInfo(&mut i);
                 windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) < 3000
             };
-            let pace = if used { 0.7 } else { 4.0 };
-            self.after(if self.lull < 3 { pace } else { pace * 2.0 }, 0, Later::Corners);
+            let pace: f64 = if used { 0.7 } else { 4.0 };
+            // Where a round of them takes long, there are fewer.
+            let pace = if self.lull < 3 { pace } else { pace * 2.0 };
+            self.after(pace.max(self.spent * 5.0), 0, Later::Corners);
         }
     }
 
     fn freshen(&mut self) {
         self.lull += 1;
+        self.spent = 0.0;
         for h in self.frames.iter().filter(|f| f.shown && f.feet_on && f.restless).map(|f| id(f.target)).collect::<Vec<_>>() {
             self.after(0.0, h, Later::Fresh);
         }

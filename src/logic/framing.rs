@@ -381,6 +381,41 @@ pub fn cleared(px: &Pixels, bare: &[[u8; 3]], need: i32, gap: i32) -> Option<i32
     None
 }
 
+/// From where on there is nothing for `gap` pixels in a part of a title row, as far as can be told without
+/// knowing what it looks like where there is nothing. None if another part of the window begins before that.
+pub fn begins(px: &Pixels, gap: i32) -> Option<i32> {
+    let (w, h) = (px.w as i32, px.h as i32);
+    if h < 8 {
+        return None;
+    }
+    let at = |x: i32, y: i32, c: usize| px.at(x as u32, y as u32)[c] as i32;
+    let same = |a: i32, b: i32, y: i32| (0..3).all(|c| (at(a, y, c) - at(b, y, c)).abs() <= 9);
+    // What is in the middle has no other colour than what is above and below it, apart from a gradient.
+    let flat = |x: i32| {
+        (2..h - 1).all(|y| {
+            (0..3).all(|c| {
+                let (a, b) = (at(x, 3, c), at(x, h - 3, c));
+                (a.min(b) - 12..=a.max(b) + 12).contains(&at(x, y, c))
+            })
+        })
+    };
+    let mut from = 0;
+    for x in 0..w {
+        if !same(0, x, 3) || !same(0, x, h - 3) {
+            return None;
+        }
+        if !flat(x) {
+            from = x + 1;
+        } else if !(2..h - 1).all(|y| same(from, x, y)) {
+            from = x;
+        }
+        if x - from >= gap {
+            return Some(from);
+        }
+    }
+    None
+}
+
 fn put(p: &mut [u8], bgr: [f32; 3], a: f32) {
     for c in 0..3 {
         p[c] = ((bgr[c] * a + p[c] as f32 / 255.0 * (1.0 - a)) * 255.0 + 0.5) as u8;
@@ -655,6 +690,13 @@ mod tests {
         assert_eq!(see(&row(&[(40, 130)], 135)), None);
         assert_eq!(see(&row(&[], 100)), Some(0));
         assert_eq!(see(&row(&[(40, 299)], 300)), None, "a name that goes on and on");
+        // The same from somewhere in the middle, without knowing the colours.
+        let see = |p: &Pixels| begins(p, 12);
+        assert_eq!(see(&row(&[], 300)), Some(0));
+        assert_eq!(see(&row(&[(0, 20), (25, 62)], 300)), Some(62), "the rest of a name");
+        assert_eq!(see(&row(&[(5, 62)], 300)), Some(62), "the end of a word, and another one");
+        assert_eq!(see(&row(&[(0, 50)], 55)), None, "another part of the window begins too soon");
+        assert_eq!(see(&row(&[(0, 300)], 300)), None, "a name that goes on and on");
     }
 
     #[test]

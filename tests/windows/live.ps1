@@ -175,31 +175,32 @@ Check "the live wallpaper stays when Wapples goes" (Is-Red (Pixel 1000 700)); Sh
 Stop-Process $live -Force; Get-Process wapples -ErrorAction SilentlyContinue | Stop-Process -Force
 
 if (-not $Quick) {
-# ---- Explorer comes later than Wapples, as it can at sign-in. Until it does, Windows lets nobody capture a window
-$logon = "HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon"; Set-ItemProperty $logon AutoRestartShell 0
-Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3; $n0 = @(Get-Content $Log).Count
+# ---- Explorer comes later than Wapples, as it can at sign-in. Until it does, Windows lets nobody capture a window.
+# Whenever it goes, Windows starts it again, so for a while it is made to go each time
+$on = "$env:TEMP\explorer-may-come"; Remove-Item $on -ErrorAction SilentlyContinue; $n0 = @(Get-Content $Log).Count
+$down = Start-Process pwsh -ArgumentList "-NoProfile", "-Command", "while (-not (Test-Path '$on')) { Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 100 }" -PassThru -WindowStyle Hidden; Start-Sleep 4
 function News($what) { [bool](Get-Content $Log | Select-Object -Skip $n0 | Select-String $what -SimpleMatch) }
 $p = Start-Process $Exe -PassThru; $null = Until { [U]::Shown("Dock") } 20; Start-Sleep 5; Close-Settings
 $tf = New-Object System.Windows.Forms.Form; $tf.FormBorderStyle = "None"; $tf.StartPosition = "Manual"; $tf.ShowInTaskbar = $false; $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60)
 $d = Window-Mid "Dock"; $dx = [int](($d[0] + $d[2]) / 2); $dy = $d[1] + 92; $tf.Show(); $tf.SetBounds($dx - 380, 700, 760, 360)
 # Whether the dock shows a window under it in green and, once that is blue, in blue
 function Dock-Shows($when) {
-  $tf.SetBounds($dx - 380, 700, 760, 360); $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); $a = Until { Wait-Form 4; Is-Green (Pixel $dx $dy) } 8; $c1 = Pixel $dx $dy
+  # Windows may have moved it, and it may not know of that
+  [U]::MoveWindow($tf.Handle, $dx - 380, 700, 760, 360, $true) | Out-Null; $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); $a = Until { Wait-Form 4; Is-Green (Pixel $dx $dy) } 8; $c1 = Pixel $dx $dy
   $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 60, 220); $b = Until { Wait-Form 4; Is-Blue (Pixel $dx $dy) } 8; Write-Host "${when}: the dock over a green window: $c1, once that is blue: $(Pixel $dx $dy)"; $a -and $b
 }
 $ok = Dock-Shows "without Explorer"; Check "without Explorer there are no views from the compositor" (News "no more views from the compositor"); Check "but the dock shows what is under it" $ok
-# The first ones started like this tend to come up and leave again
-foreach ($n in 1..8) {
-  if ([U]::Tray() -eq [IntPtr]::Zero) { Start-Process explorer.exe }; $null = Until { [U]::Tray() -ne [IntPtr]::Zero } 12; $id = (Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Id
-  Start-Sleep 12; if ($id -and (Get-Process -Id $id -ErrorAction SilentlyContinue) -and [U]::Tray() -ne [IntPtr]::Zero) { "Explorer stays, the ${n}. time"; break }; "Explorer did not stay"
-}
+"on" | Set-Content $on; $null = $down.WaitForExit(5000); $t = [Diagnostics.Stopwatch]::StartNew(); $null = Until { [U]::Tray() -ne [IntPtr]::Zero } 20; "Explorer is there after $($t.ElapsedMilliseconds) ms"
+if ([U]::Tray() -eq [IntPtr]::Zero) { "nobody has started it again"; Start-Process explorer.exe }; Start-Sleep 10; "and stays: $([U]::Tray() -ne [IntPtr]::Zero)"
 # Windows has moved everything out from under the edges, which were free for a moment
 $d = Window-Mid "Dock"; $dx = [int](($d[0] + $d[2]) / 2); $dy = $d[1] + 92; $x = Slot "Finder"; $c = $null
 function Views { "$(Get-Content $Log | Select-Object -Skip $n0 | Select-String "views from the compositor:", "with views again" | Select-Object -Last 1)" }
 Check "once Explorer is there, so are the views" (Until { (Views) -match "views again" } 60); Views
+[U]::MoveWindow($tf.Handle, 300, 100, 400, 300, $true) | Out-Null; $null = Until { Wait-Form 4; -not (Is-Blue (Pixel $dx $dy)) } 6; "with nothing under the dock: $(Pixel $dx $dy)"; Shot "17b-nothing-under"
 Check "the dock goes on showing what is under it" (Dock-Shows "with Explorer")
 Check "and a recorder sees the dock again" (Until { $seen = Record "17-recording-back"; $script:c = $seen.GetPixel($x, $H - 40); $seen.Dispose(); $c.B -gt 150 -and $c.G -gt 90 } 20); "recorded over the Finder's icon: $($c.R),$($c.G),$($c.B)"; Shot "18-screen-back"
-$tf.Close(); & $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; Check "exits when asked once more" $p.HasExited; Set-ItemProperty $logon AutoRestartShell 1
+$tf.Close(); & $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; Check "exits when asked once more" $p.HasExited; Remove-Item $on -ErrorAction SilentlyContinue
+Get-WinEvent -FilterHashtable @{ LogName = "Application"; Level = 2; StartTime = (Get-Date).AddMinutes(-4) } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match "explorer|wapples" } | Select-Object -First 6 | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $(($_.Message -replace '\s+', ' ').Substring(0, [Math]::Min(330, ($_.Message -replace '\s+', ' ').Length)))" }
 }
 Get-Content $Log | Select-String "live glass:", "view from the compositor", "no more views", "cannot be watched" | Select-Object -Last 12 | ForEach-Object { "$_" }
 Finish

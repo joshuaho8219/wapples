@@ -202,7 +202,8 @@ foreach ($n in "Chrome", "Edge", "Firefox", "Chatter") {
   Check "with bars, ${n}: its tabs are free, its own buttons hidden, and there is no title" ([U]::At($f[0] + 200, $f[1] + 20) -eq $hw -and [U]::At($f[2] - 20, $f[1] + 12) -ne $hw -and $c -le 2 -and $t -le 2)
 }
 if ($wins.Contains("Chrome")) { $c = $wins["Chrome"]; [U]::SetForegroundWindow($c) | Out-Null; Start-Sleep 0.6; Click-Dot $c 2; Move-To 960 1060; Start-Sleep 2; "chrome zoomed below its bar: $([U]::Frame($c))"; Shot "16-bar-zoomed"; Check "with bars, a zoomed browser leaves it room" ((Rect $c)[1] -eq 58 -and [U]::Strip($c) -ne [IntPtr]::Zero); Click-Dot $c 2; Start-Sleep 1.5 }
-& $Exe --files $env:USERPROFILE | Out-Null; $null = Until { [U]::Find("WapplesFinder") -ne [IntPtr]::Zero } 15; Start-Sleep 1.5; $x = [U]::Find("WapplesFinder")
+# This may become the Finder itself, so there is no waiting for it to end
+Start-Process $Exe -ArgumentList "--files", "`"$env:USERPROFILE`""; $null = Until { [U]::Find("WapplesFinder") -ne [IntPtr]::Zero } 15; Start-Sleep 1.5; $x = [U]::Find("WapplesFinder")
 if ($x -ne [IntPtr]::Zero) { [U]::ShowWindow($x, 3) | Out-Null; Start-Sleep 2; $s = [U]::At(300, 44); "the Finder zoomed: above it '$([U]::Text($s))' $([U]::Bounds('', $s))"; Shot "17-bar-finder"; Check "with bars, the Finder's buttons are on one too when it fills the screen" ([U]::Text($s) -eq "Title Bar Buttons" -and [U]::Bounds("", $s) -eq "0,30,$W,58"); Close-It $x }
 
 & $Exe --quit | Out-Null; Start-Sleep 3

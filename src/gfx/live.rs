@@ -371,6 +371,10 @@ impl Spot {
         }
         self.dull = 0;
         let news = self.primed || self.place.have.is_none_or(|h| mean(&px).iter().zip(h).any(|(a, b)| a.abs_diff(b) > 5));
+        if !self.primed && crate::log::verbose() {
+            let (r, m) = (self.place.region, mean(&px));
+            crate::log!("glass at {},{},{},{} begins with {},{},{}", r.l, r.t, r.r, r.b, m[2], m[1], m[0]);
+        }
         if news {
             let mut p = lock(&self.strip.picture);
             (p.w, p.h) = (pw, ph);

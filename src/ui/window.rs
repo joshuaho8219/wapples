@@ -493,7 +493,8 @@ fn counts_edges(gpu: &Gpu) -> bool {
     *KNOWN.get_or_init(|| {
         use crate::sys::reg;
         let part = reg::read_dword(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR").unwrap_or(0);
-        let (file, here) = (crate::settings::cache_dir().join("edges.txt"), format!("{}.{part}: ", os_build()));
+        let here = format!("{} on {}.{part}: ", env!("CARGO_PKG_VERSION"), os_build());
+        let file = crate::settings::cache_dir().join("edges.txt");
         let said = std::fs::read_to_string(&file).unwrap_or_default();
         match said.strip_prefix(&here) {
             Some(s) => s.trim() == "outside",
@@ -514,7 +515,8 @@ fn counts_edges(gpu: &Gpu) -> bool {
 fn try_edges(gpu: &Gpu) -> Option<bool> {
     unsafe {
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
-        let (how, style) = (Some(Kind::Frame as u8 as usize as *const _), WS_POPUP | WS_THICKFRAME);
+        // It only happens to windows that could have a title bar.
+        let (how, style) = (Some(Kind::Frame as u8 as usize as *const _), WS_OVERLAPPEDWINDOW);
         let h = CreateWindowExW(ex, CLASS, w!("Edges"), style, 0, 0, 60, 30, None, None, Some(instance()), how).ok()?;
         let none = DWMNCRP_DISABLED.0;
         let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &none as *const _ as _, 4);

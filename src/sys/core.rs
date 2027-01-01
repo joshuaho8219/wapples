@@ -312,8 +312,9 @@ pub struct EventHooks {
 }
 
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
-    // Focus is reported for items inside a window; everything else for the window itself.
-    let inner = event == EVENT_OBJECT_FOCUS;
+    // Focus is reported for items inside a window, and a new order of windows for what they lie on. Everything
+    // else is for the window itself.
+    let inner = matches!(event, EVENT_OBJECT_FOCUS | EVENT_OBJECT_REORDER);
     if (inner || obj == OBJID_WINDOW.0 && child == 0) && !h.is_invalid() {
         push(CORE.load(std::sync::atomic::Ordering::Relaxed), Ev::WinEvent { event, hwnd: id(h) });
     }
