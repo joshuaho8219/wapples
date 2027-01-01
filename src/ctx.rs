@@ -66,6 +66,8 @@ pub enum Cmd {
     Control(IRect),
     Calendar(IRect),
     Settings(&'static str),
+    /// One of our own apps.
+    App(&'static str),
     About,
     Previews(String, IRect),
     ClosePreviews,

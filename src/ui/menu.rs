@@ -96,6 +96,12 @@ const PAD: f32 = 6.0;
 const EDGE: f32 = 34.0;
 const TEXT: Style = Style::new(13.0).medium();
 
+/// The one in effect, in a plain list of choices. The arrow keys start from there.
+fn chosen(items: &[Item]) -> Option<usize> {
+    let mut on = items.iter().enumerate().filter(|i| i.1.checked).map(|i| i.0);
+    on.next().filter(|_| on.next().is_none() && items.iter().all(Item::selectable))
+}
+
 struct Level {
     win: Window,
     plate: Option<Plate>,
@@ -245,7 +251,7 @@ impl Menu {
         let Some(li) = self.levels.len().checked_sub(1) else { return };
         let step = |l: &mut Level, d: i32| {
             let n = l.items.len() as i32;
-            let mut i = l.hover.map_or(if d > 0 { -1 } else { n }, |i| i as i32);
+            let mut i = l.hover.or_else(|| chosen(&l.items)).map_or(if d > 0 { -1 } else { n }, |i| i as i32);
             for _ in 0..n {
                 i = (i + d).rem_euclid(n);
                 if l.items[i as usize].selectable() {

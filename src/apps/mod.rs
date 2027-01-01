@@ -71,7 +71,7 @@ pub fn open(t: &str) -> bool {
         }
         on
     };
-    if t.starts_with("ms-settings:") {
+    if t.starts_with("ms-settings:") || t.starts_with("ms-availablenetworks:") {
         return panes::by_link(t).is_some() && give("settings");
     }
     if t.eq_ignore_ascii_case("taskmgr.exe") {
@@ -433,7 +433,7 @@ impl Host {
         // Something that rings has a small window of its own.
         let alone = |s: &str| ["ring:", "cover:", "wait:", "thumb:"].iter().any(|p| s.starts_with(p));
         let same = self.wins.iter().position(|w| match w.app.about() {
-            Some(a) if self.o.many || alone(a) => !what.is_empty() && a == what,
+            Some(a) if self.o.many || alone(a) => !what.is_empty() && a.eq_ignore_ascii_case(what),
             _ => !self.o.many && !alone(what),
         });
         if let Some(i) = same {

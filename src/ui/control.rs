@@ -280,6 +280,7 @@ impl Control {
                 cx.cmd(match w {
                     What::Night => Cmd::Open("ms-settings:nightlight".into()),
                     What::Focus => Cmd::Open("ms-settings:quiethours".into()),
+                    What::Capture if crate::apps::stands_in(&cx.cfg, "screenshot") => Cmd::App("screenshot"),
                     What::Capture => Cmd::Keys(vec![VK_LWIN, VK_LSHIFT, VK_S]),
                     What::Project => Cmd::Keys(vec![VK_LWIN, VK_P]),
                     What::Energy => Cmd::Open("ms-settings:powersleep".into()),

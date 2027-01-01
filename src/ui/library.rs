@@ -316,7 +316,7 @@ impl Library {
                 Some(ic) => draw_icon(&c, ic, ir, 1.0),
                 None => c.fill_round(ir, ICON * 0.27, ink.alpha(0.08)),
             }
-            c.text(&self.apps[i].1, rect(r.x + 7.0, r.y + 78.0, r.w - 14.0, 20.0), NAME, ink.alpha(0.92));
+            c.text(&self.apps[i].1, rect(r.x + 2.0, r.y + 78.0, r.w - 4.0, 20.0), NAME, ink.alpha(0.92));
         }
         c.pop_clip();
         if self.max_scroll() > 0.0 {

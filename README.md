@@ -1,6 +1,6 @@
 # Wapples
 
-A liquid-glass, Mac-style desktop for Windows 10 and 11: a dock, a menu bar with each app's own menus, round window buttons on the left, a Finder for your files, and desktop icons to match.
+A liquid-glass, Mac-style desktop for Windows 10 and 11: a dock, a menu bar with each app's own menus, round window buttons on the left, a Finder for your files, and Mac-style versions of the apps that come with Windows, System Settings included.
 
 It is one small program. It does not replace Explorer, inject code into other apps, or change system files. Quit it and Windows is back exactly as it was.
 
@@ -37,7 +37,25 @@ wapples --restore
 | **Control Center** (`Ctrl+Alt+C`) | Wi-Fi, Bluetooth, dark mode, brightness, volume, now playing. |
 | **Quick Look** (`Space`) | Preview the selected file in the Finder, on the desktop or in File Explorer; arrow keys move to the next one. |
 | **Next window** (`` Alt+` ``) | Step through the windows of the current app. |
-| **Hot corners, wallpapers, themes** | In Settings, along with one **Clarity** slider that takes every glass surface from clear to tinted. |
+| **Hot corners, wallpapers, themes** | In System Settings, along with one **Clarity** slider that takes every glass surface from clear to tinted. |
+
+### In place of Windows' own apps
+
+These open wherever the originals would: from the dock, Launchpad and Search, for files in the Finder and on the desktop, and with `Win+I`, `Ctrl+Shift+Esc` and `Win+Shift+S`.
+
+| | Instead of | |
+|---|---|---|
+| **System Settings** | Settings | More than 30 pages that change Windows itself: Wi-Fi, Bluetooth, battery, displays, sound, notifications, lock screen, keyboard, mouse, trackpad, accessibility, storage, login items, installed apps, date, time and region. All of Wapples' own settings are here too. Whatever has no page of its own leads to the right one in Windows. |
+| **TextEdit** | Notepad | Find and replace, line endings and encodings, type size and face. Unsaved text survives a crash. |
+| **Preview** | Photos | Pictures and PDF files. Draw, crop, turn, resize and export; copy the words out of a picture. |
+| **QuickTime Player** | Media Player | Films and music, with subtitles, speed and full screen. |
+| **Screenshot** | Snipping Tool | The screen, a window or a part of it, with a timer and a thumbnail that leads to the picture. |
+| **Activity Monitor** | Task Manager | What is running and how busy it is, with graphs, and a way to end it. |
+| **Clock** | Clock | World clock, alarms, stopwatch and timers. Alarms ring while Wapples runs, whether the window is open or not. |
+| **Calculator** | Calculator | Basic and scientific, with a tape of past results. |
+| **Stickies** | Sticky Notes | Colored notes that save themselves. |
+
+The originals are still there: right-click one of these in the dock to open the app it stands in for, or switch any of them off under **System Settings → General → Wapples**. Windows Terminal is offered colors to match, for as long as Wapples runs.
 
 Everything Windows does still works: the Windows key, Snap Layouts, Task View, notifications, `Alt+Tab`, and right-click menus. **Show Windows Taskbar** in the orange menu brings the taskbar back without quitting. File Explorer is still there too: choose **Open in File Explorer** in the Finder, or turn the Finder, the window frames or the desktop icons off one by one in Settings.
 
@@ -53,7 +71,10 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 
 ## Limits
 
-- Only the frame around an app changes. What is inside it, such as buttons, scroll bars and dialogs, keeps its own look, because changing that would mean putting code into other programs.
+- Apart from the nine above and File Explorer, only the frame around an app changes. What is inside, such as in Paint, Edge, the Store or Outlook, keeps its own look, because changing that would mean putting code into other programs.
+- The Mac-style apps do what most people need, not everything the originals do. There is no screen recording, no photo library and no tabs in TextEdit, for example. Notes from Sticky Notes and alarms from Windows' Clock are not brought over.
+- Some settings can only be changed by Windows itself, such as updates, accounts, privacy and night light. System Settings shows what it can, and opens the right page in Windows for the rest.
+- Files and links opened by other programs still go to whatever Windows has chosen for them.
 - An app with tabs or menus in its title bar, such as a browser, gets its frame as an extra strip on top. All maximized windows leave room for one, 28 pixels at normal scale.
 - Apps that draw their own window buttons without telling Windows keep those as well. Apps running as administrator keep their own frame, unless Wapples is running as administrator too.
 - Folders opened by other programs, such as with **Show in folder** in a browser, still open in File Explorer.
@@ -63,11 +84,11 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 - Badges come from apps that put one on their Windows taskbar button. Store apps that badge through Windows' notification service do not show theirs.
 - Choosing a built-in wallpaper switches off Windows Spotlight, if that was picking yours. Quitting brings back its last picture; Spotlight itself has to be turned on again in Windows Settings.
 - While a window is under the dock, the dock is left out of screenshots and recordings, because the glass would otherwise capture itself. Turn off **Refract moving windows** in Settings to avoid that.
-- The interface is English only and has no screen-reader support yet. While a screen reader is running, folders open in File Explorer and the desktop keeps its own icons, which it can read.
+- The interface is English only and has no screen-reader support yet. While a screen reader is running, folders, files and settings open in Windows' own apps and the desktop keeps its own icons, which it can read.
 
 ## Privacy
 
-No accounts, no telemetry, no network requests. Web search opens your browser only when you pick that result. Settings live in `%APPDATA%\Wapples`; the log and rendered wallpapers in `%LOCALAPPDATA%\Wapples`.
+No accounts, no telemetry, no network requests. Web search opens your browser only when you pick that result. Words in pictures are read by Windows on this PC. For its three shortcuts, Wapples sees key presses before other programs do; it looks for those three combinations and nothing else, and you can switch that off. Settings live in `%APPDATA%\Wapples`; the log and rendered wallpapers in `%LOCALAPPDATA%\Wapples`.
 
 ## Build
 
@@ -79,10 +100,10 @@ cargo build --release
 
 From Linux, install `mingw-w64` and add `--target x86_64-pc-windows-gnu`.
 
-`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, `frames.ps1`, `finder.ps1` and `icons.ps1` cover window frames, files and the desktop, and `features.ps1` checks that Windows' own features keep working beside it. They are meant for a throwaway machine, because they change files, display, language and theme settings and restart Explorer. GitHub Actions runs them on every push; the *more machines* workflow adds several displays and the older Windows shell.
+`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, `apps.ps1` uses each of the apps and checks that what System Settings says and changes is so, `frames.ps1`, `finder.ps1` and `icons.ps1` cover window frames, files and the desktop, and `features.ps1` checks that Windows' own features keep working beside it. They are meant for a throwaway machine, because they change files, display, language and theme settings and restart Explorer. GitHub Actions runs them on every push; the *more machines* workflow adds several displays and the older Windows shell.
 
 ## Credits
 
 The interface typeface is [Inter](https://github.com/rsms/inter) by The Inter Project Authors, under the SIL Open Font License 1.1 ([license](assets/fonts/OFL.txt)).
 
-Wapples is an independent project, not made by or connected with Apple or Microsoft. Finder and Launchpad are Apple's names for its own programs.
+Wapples is an independent project, not made by or connected with Apple or Microsoft. Finder, Launchpad, TextEdit, Preview, QuickTime Player, Activity Monitor, Stickies and System Settings are Apple's names for its own programs.

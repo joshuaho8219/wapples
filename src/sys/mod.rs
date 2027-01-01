@@ -36,6 +36,7 @@ pub mod status;
 pub mod taskband;
 pub mod taskbar;
 pub mod tasks;
+pub mod terminal;
 pub mod tray;
 pub mod wall;
 pub mod win;
@@ -47,4 +48,5 @@ pub mod work;
 pub fn put_back() {
     win_e::release();
     desktop::show_icons();
+    terminal::set(false);
 }

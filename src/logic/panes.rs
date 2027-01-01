@@ -11,38 +11,45 @@ pub struct Pane {
     /// Which block of the sidebar it is in. Pages of none are reached from another.
     pub block: Option<u8>,
     pub up: &'static str,
-    /// The pages of Windows' it stands for. The first one has everything that is not here.
+    /// The page in Windows with everything about it.
+    pub more: &'static str,
+    /// The pages of Windows' it can stand for, because what they are for can be done on it. Any others
+    /// would only be one step further away.
     pub links: &'static [&'static str],
     /// What is on it, and other words for that.
     pub find: &'static [(&'static str, &'static str)],
 }
 
 const fn p(id: &'static str, name: &'static str, sym: Sym, color: u32, block: u8) -> Pane {
-    Pane { id, name, sym, color, block: Some(block), up: "", links: &[], find: &[] }
+    Pane { id, name, sym, color, block: Some(block), up: "", more: "", links: &[], find: &[] }
 }
 
 const fn sub(up: &'static str, id: &'static str, name: &'static str, sym: Sym, color: u32) -> Pane {
-    Pane { id, name, sym, color, block: None, up, links: &[], find: &[] }
+    Pane { id, name, sym, color, block: None, up, more: "", links: &[], find: &[] }
 }
 
 pub static ALL: &[Pane] = &[
     Pane {
-        links: &["network-wifi", "network-wifisettings", "availablenetworks", "wifi-provisioning"],
+        more: "network-wifi",
+        links: &["network-wifi", "network-wifisettings"],
         find: &[("Wi-Fi", "wireless network internet wlan password"), ("Known networks", "forget saved join automatically")],
         ..p("wifi", "Wi-Fi", Sym::Wifi, 0x3b82f6, 0)
     },
     Pane {
+        more: "bluetooth",
         links: &["bluetooth", "connecteddevices", "devices"],
         find: &[("Bluetooth", "headphones earbuds pair wireless devices")],
         ..p("bluetooth", "Bluetooth", Sym::Bluetooth, 0x3b82f6, 0)
     },
     Pane {
-        links: &["network", "network-status", "network-ethernet", "network-advancedsettings", "network-dialup"],
+        more: "network",
+        links: &["network", "network-status", "network-ethernet"],
         find: &[("Network", "internet ethernet lan ip address dns router"), ("VPN", "private network"), ("Proxy", "server")],
         ..p("network", "Network", Sym::Globe, 0x3b82f6, 0)
     },
     Pane {
-        links: &["powersleep", "batterysaver", "batterysaver-settings", "batterysaver-usagedetails"],
+        more: "powersleep",
+        links: &["powersleep", "batterysaver", "batterysaver-settings"],
         find: &[
             ("Battery", "power charge health energy saver percent"),
             ("Energy mode", "performance efficiency power plan"),
@@ -53,23 +60,14 @@ pub static ALL: &[Pane] = &[
     },
     Pane { find: &[("General", "")], ..p("general", "General", Sym::Gear, 0x8a93a3, 1) },
     Pane {
+        more: "easeofaccess",
         links: &[
-            "easeofaccess-display",
             "easeofaccess",
             "easeofaccess-visualeffects",
             "easeofaccess-narrator",
             "easeofaccess-magnifier",
-            "easeofaccess-highcontrast",
             "easeofaccess-keyboard",
             "easeofaccess-mouse",
-            "easeofaccess-audio",
-            "easeofaccess-closedcaptioning",
-            "easeofaccess-colorfilter",
-            "easeofaccess-cursorandpointersize",
-            "easeofaccess-mousepointer",
-            "easeofaccess-cursor",
-            "easeofaccess-speechrecognition",
-            "easeofaccess-eyecontrol",
         ],
         find: &[
             ("Accessibility", "ease of access"),
@@ -86,7 +84,8 @@ pub static ALL: &[Pane] = &[
         ..p("access", "Accessibility", Sym::Access, 0x3b82f6, 1)
     },
     Pane {
-        links: &["colors", "personalization", "personalization-colors", "themes", "fonts"],
+        more: "personalization",
+        links: &["colors", "personalization-colors", "personalization"],
         find: &[
             ("Appearance", "theme look"),
             ("Dark mode", "light night theme"),
@@ -97,12 +96,12 @@ pub static ALL: &[Pane] = &[
         ..p("appearance", "Appearance", Sym::Contrast, 0x23252b, 1)
     },
     Pane {
-        links: &["taskbar"],
+        more: "taskbar",
         find: &[("Menu bar", "clock date seconds battery percentage tray icons")],
         ..p("menubar", "Menu Bar", Sym::TopBar, 0x5a6272, 1)
     },
     Pane {
-        links: &["multitasking", "personalization-start", "personalization-start-places"],
+        more: "multitasking",
         find: &[
             ("Dock", "icon size magnify hide taskbar launchpad"),
             ("Window frames", "title bars round buttons traffic lights"),
@@ -114,7 +113,8 @@ pub static ALL: &[Pane] = &[
         ..p("desktop", "Desktop & Dock", Sym::DockBar, 0x23252b, 1)
     },
     Pane {
-        links: &["display", "display-advanced", "display-advancedgraphics", "screenrotation", "nightlight", "project"],
+        more: "display",
+        links: &["display", "screenrotation"],
         find: &[
             ("Displays", "monitor screen resolution"),
             ("Resolution", "sharp pixels"),
@@ -129,22 +129,26 @@ pub static ALL: &[Pane] = &[
     },
     Pane { find: &[("Screen saver", "idle")], ..p("saver", "Screen Saver", Sym::Saver, 0x35b3c9, 1) },
     Pane {
-        links: &["search-permissions", "cortana-windowssearch", "search"],
+        more: "search-permissions",
+        links: &["search"],
         find: &[("Search", "spotlight find files web engine")],
         ..p("search", "Search", Sym::Search, 0x8a93a3, 1)
     },
     Pane {
+        more: "personalization-background",
         links: &["personalization-background"],
         find: &[("Wallpaper", "background desktop picture")],
         ..p("wallpaper", "Wallpaper", Sym::Picture, 0x35b3c9, 1)
     },
     Pane {
-        links: &["notifications", "quiethours", "quietmomentshome"],
+        more: "notifications",
+        links: &["notifications"],
         find: &[("Notifications", "alerts banners toast"), ("Do not disturb", "focus quiet hours")],
         ..p("notices", "Notifications", Sym::Bell, 0xf04438, 2)
     },
     Pane {
-        links: &["sound", "apps-volume", "sound-devices", "sound-defaultoutputproperties", "sound-defaultinputproperties"],
+        more: "sound",
+        links: &["sound", "apps-volume", "sound-devices"],
         find: &[
             ("Sound", "audio volume"),
             ("Output", "speakers headphones balance"),
@@ -155,24 +159,14 @@ pub static ALL: &[Pane] = &[
         ..p("sound", "Sound", Sym::Volume2, 0xf0457a, 2)
     },
     Pane {
+        more: "lockscreen",
         links: &["lockscreen"],
         find: &[("Lock screen", "picture password"), ("Ask for the password", "require sign in")],
         ..p("lock", "Lock Screen", Sym::Lock, 0x23252b, 3)
     },
     Pane {
-        links: &[
-            "privacy",
-            "windowsdefender",
-            "privacy-location",
-            "privacy-webcam",
-            "privacy-microphone",
-            "privacy-contacts",
-            "privacy-calendar",
-            "privacy-documents",
-            "privacy-pictures",
-            "privacy-broadfilesystemaccess",
-            "privacy-graphicscaptureprogrammatic",
-        ],
+        more: "privacy",
+        links: &["privacy", "windowsdefender"],
         find: &[
             ("Privacy", "permissions"),
             ("Location", "gps"),
@@ -184,61 +178,72 @@ pub static ALL: &[Pane] = &[
         ..p("privacy", "Privacy & Security", Sym::Hand, 0x3b82f6, 3)
     },
     Pane {
-        links: &["otherusers", "yourinfo", "signinoptions", "emailandaccounts"],
+        more: "otherusers",
         find: &[("Users", "account people"), ("Your account", "picture name profile"), ("Password", "pin fingerprint face hello sign in")],
         ..p("users", "Users", Sym::Users, 0x3b82f6, 3)
     },
     Pane {
-        links: &["typing", "keyboard", "devices-typing", "typing-hwkbtextsuggestions"],
+        more: "typing",
+        links: &["typing", "keyboard"],
         find: &[("Keyboard", "key repeat delay typing caret blink"), ("Shortcuts", "hotkeys keys"), ("Keyboard layouts", "language input")],
         ..p("keyboard", "Keyboard", Sym::Keyboard, 0x8a93a3, 4)
     },
     Pane {
+        more: "mousetouchpad",
         links: &["mousetouchpad"],
         find: &[("Mouse", "pointer tracking speed double click scroll wheel left handed acceleration")],
         ..p("mouse", "Mouse", Sym::Mouse, 0x8a93a3, 4)
     },
     Pane {
+        more: "devices-touchpad",
         links: &["devices-touchpad"],
         find: &[("Trackpad", "touchpad gestures tap click natural scrolling")],
         ..p("trackpad", "Trackpad", Sym::Trackpad, 0x8a93a3, 4)
     },
     Pane {
+        more: "printers",
         links: &["printers"],
         find: &[("Printers", "scanner print queue default")],
         ..p("printers", "Printers", Sym::Printer, 0x8a93a3, 4)
     },
     Pane {
+        more: "about",
         links: &["about", "deviceinformation"],
         find: &[("About this PC", "name model processor memory ram windows version specifications")],
         ..sub("general", "about", "About", Sym::Info, 0x8a93a3)
     },
     Pane {
-        links: &["windowsupdate", "windowsupdate-action", "windowsupdate-history", "windowsupdate-options"],
+        more: "windowsupdate",
+        links: &["windowsupdate", "windowsupdate-history"],
         find: &[("Software update", "windows update upgrade")],
         ..sub("general", "update", "Software Update", Sym::Update, 0x8a93a3)
     },
     Pane {
-        links: &["storagesense", "storagepolicies", "storagerecommendations", "disksandvolumes", "savelocations"],
+        more: "storagesense",
+        links: &["storagesense", "storagerecommendations"],
         find: &[("Storage", "disk space full clean up")],
         ..sub("general", "storage", "Storage", Sym::Drive, 0x8a93a3)
     },
     Pane {
+        more: "startupapps",
         links: &["startupapps"],
         find: &[("Login items", "startup open at login boot launch")],
         ..sub("general", "login", "Login Items", Sym::List, 0x8a93a3)
     },
     Pane {
-        links: &["appsfeatures", "appsfeatures-app"],
+        more: "appsfeatures",
+        links: &["appsfeatures"],
         find: &[("Installed apps", "uninstall remove programs delete")],
         ..sub("general", "programs", "Applications", Sym::Apps, 0x3b82f6)
     },
     Pane {
+        more: "dateandtime",
         links: &["dateandtime"],
         find: &[("Date and time", "clock"), ("Time zone", "timezone"), ("24-hour time", "clock am pm")],
         ..sub("general", "time", "Date & Time", Sym::Clock, 0x3b82f6)
     },
     Pane {
+        more: "regionlanguage",
         links: &["regionlanguage", "regionformatting", "language"],
         find: &[("Language", "locale"), ("Region", "country first day of week metric units")],
         ..sub("general", "region", "Language & Region", Sym::Globe, 0x3b82f6)
@@ -261,6 +266,9 @@ pub fn by_id(id: &str) -> Option<&'static Pane> {
 
 /// The page for one of Windows' own, such as "ms-settings:display".
 pub fn by_link(link: &str) -> Option<&'static Pane> {
+    if link == "ms-availablenetworks:" {
+        return by_id("wifi");
+    }
     let page = link.strip_prefix("ms-settings:")?.split(['?', '&']).next()?.to_lowercase();
     if page.is_empty() || page == "home" {
         return by_id("general");
@@ -269,9 +277,8 @@ pub fn by_link(link: &str) -> Option<&'static Pane> {
 }
 
 impl Pane {
-    /// The page in Windows with everything about it.
     pub fn more(&self) -> Option<String> {
-        self.links.first().map(|l| format!("ms-settings:{l}"))
+        (!self.more.is_empty()).then(|| format!("ms-settings:{}", self.more))
     }
 }
 
@@ -310,7 +317,9 @@ mod tests {
         assert_eq!(id("ms-settings:display"), Some("displays"));
         assert_eq!(id("ms-settings:"), Some("general"));
         assert_eq!(id("ms-settings:Network-WiFi"), Some("wifi"));
-        assert_eq!(id("ms-settings:quiethours?x=1"), Some("notices"));
+        assert_eq!(id("ms-settings:notifications?x=1"), Some("notices"));
+        assert_eq!(id("ms-availablenetworks:"), Some("wifi"));
+        assert_eq!(id("ms-settings:nightlight"), None, "only Windows can change that");
         assert_eq!(id("ms-settings:gaming-gamebar"), None, "stays with Windows");
         assert_eq!(id("https://example.com"), None);
         let mut all: Vec<&str> = ALL.iter().flat_map(|p| p.links.iter().copied()).collect();

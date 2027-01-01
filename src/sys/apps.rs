@@ -86,8 +86,11 @@ impl Apps {
     /// The app of Windows' that one of ours replaces, as long as it is there.
     pub fn original(&mut self, key: &str) -> Option<String> {
         let o = ours::by_key(key)?;
-        let i = self.keys.iter().position(|k| ours::instead_of(k) == Some(o))?;
-        Some(self.register_installed(i))
+        if let Some(i) = self.keys.iter().position(|k| ours::instead_of(k) == Some(o)) {
+            return Some(self.register_installed(i));
+        }
+        // Or it was in the dock before.
+        self.map.keys().find(|k| ours::instead_of(k) == Some(o)).cloned()
     }
 
     pub fn set_installed(&mut self, mut v: Vec<InstalledApp>) {

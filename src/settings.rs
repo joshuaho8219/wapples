@@ -347,6 +347,8 @@ pub struct Settings {
     pub originals: Vec<String>,
     /// Win+I, Ctrl+Shift+Esc and Win+Shift+S lead to ours too.
     pub keys: bool,
+    /// Offer Windows Terminal colors to match.
+    pub terminal: bool,
     /// Open folders in the Finder rather than in File Explorer.
     pub finder: bool,
     pub search_files: bool,
@@ -375,6 +377,7 @@ impl Default for Settings {
             desktop: Desktop::default(),
             originals: vec![],
             keys: true,
+            terminal: true,
             finder: true,
             search_files: true,
             web_engine: WebEngine::default(),

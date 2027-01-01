@@ -344,6 +344,16 @@ impl Window {
         Ok(())
     }
 
+    /// Put what can be seen of the window here. The edges to take hold of lie around that.
+    pub fn place(&self, r: IRect) {
+        let (out, seen) = (window_rect(self.hwnd), client_rect(self.hwnd));
+        let (x, y) = (r.l - (seen.l - out.l), r.t - (seen.t - out.t));
+        let (w, h) = (r.w() + out.w() - seen.w(), r.h() + out.h() - seen.h());
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
     /// Catch up with a size that Windows gave the window.
     pub fn fit(&mut self, gpu: &Gpu, scale: f32) -> Result<()> {
         let r = client_rect(self.hwnd);
@@ -478,9 +488,9 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
         WM_GETMINMAXINFO => {
             let (w, k) = (SMALLEST.get(), GetDpiForWindow(h) as f32 / 96.0);
             let m = &mut *(lp.0 as *mut MINMAXINFO);
-            m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32, y: (w.1 as f32 * k) as i32 };
-            let most = LARGEST.get();
             // The edges around it count as well.
+            m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32 + 2 * border(h), y: (w.1 as f32 * k) as i32 + border(h) };
+            let most = LARGEST.get();
             if most.0 > 0 {
                 m.ptMaxTrackSize.x = (most.0 as f32 * k) as i32 + 2 * border(h);
             }

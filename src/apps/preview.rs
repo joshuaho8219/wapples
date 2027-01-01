@@ -1113,7 +1113,12 @@ impl App for Preview {
             return;
         }
         let bar = self.markup(ui);
-        let strip = if self.sides && ui.w > 420.0 && !matches!(self.shown, Shown::Nothing) { SIDE } else { 0.0 };
+        let none = match self.shown {
+            Shown::Nothing => true,
+            Shown::Broken(_) => ending(&self.path) == "pdf",
+            _ => false,
+        };
+        let strip = if self.sides && ui.w > 420.0 && !none { SIDE } else { 0.0 };
         self.view = rect(strip, TOP + bar, ui.w - strip, ui.h - TOP - bar);
         let th = ui.th;
         ui.c.fill(self.view, if th.dark { hex(0x17181b) } else { hex(0xf0f1f4) });
@@ -1133,7 +1138,11 @@ impl App for Preview {
                     self.command(ui.cx, ui.st, cmd::OPEN);
                 }
             }
-            Shown::Broken(s) => ui.text(s, self.view.inset(40.0, 0.0), Style::new(13.0).center().wrapped(), th.dim()),
+            Shown::Broken(s) => {
+                let (st, v) = (Style::new(13.0).center().wrapped(), self.view.inset(40.0, 0.0));
+                let tall = ui.c.measure(s, st, v.w).1;
+                ui.text(s, rect(v.x, v.cy() - tall * 0.5, v.w, tall + 4.0), st, th.dim());
+            }
             Shown::Loading => {}
         }
         if strip > 0.0 {

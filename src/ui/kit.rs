@@ -883,7 +883,8 @@ impl Pane {
         };
         let title = app.title();
         // Displays may have gone since.
-        let was = app.placed().filter(|r| cx.monitors.iter().any(|m| m.work.contains(r.l + r.w() / 2, r.t + px(8.0))));
+        let there = |r: &IRect| cx.monitors.iter().any(|m| m.work.contains(r.l + r.w() / 2, r.t + px(8.0)));
+        let was = app.placed().filter(|r| spec.look == Look::Cover || there(r));
         let at = was.unwrap_or(irect(x, y, x + w, y + h));
         let win = Window::new(&cx.gpu, kind, &title, at, k).map_err(|e| crate::log!("{who} window: {e}")).ok()?;
         crate::sys::drop::accept(win.hwnd);
@@ -910,6 +911,9 @@ impl Pane {
             told: String::new(),
             radius: RADIUS,
         };
+        if spec.look != Look::Cover && !p.app.quiet() {
+            p.win.place(at);
+        }
         let _ = p.win.fit(&cx.gpu, k);
         p.draw(cx);
         p.sync_menu();
@@ -933,11 +937,8 @@ impl Pane {
 
     /// Change a window that cannot be sized by hand.
     pub fn resize(&mut self, w: f32, h: f32) {
-        let k = self.win.scale;
-        let (w, h) = ((w * k).round() as i32, (h * k).round() as i32);
-        unsafe {
-            let _ = SetWindowPos(self.win.hwnd, None, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
+        let (k, r) = (self.win.scale, client_rect(self.win.hwnd));
+        self.win.place(irect(r.l, r.t, r.l + (w * k).round() as i32, r.t + (h * k).round() as i32));
     }
 
     /// Fill the whole screen, or go back to how it was.

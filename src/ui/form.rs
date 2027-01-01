@@ -252,7 +252,7 @@ fn draw_row<M>(ui: &mut Ui, m: &mut M, r: Rect, row: Row<M>, id: Id, first: bool
         }
         Ctl::Popup(names, cur, act) => {
             let q = rect(right - cw, r.cy() - 13.5, cw, 27.0);
-            if let Some(i) = ui.popup(id, q, &name, &names, cur) {
+            if let Some(i) = ui.popup(id, q, &name, &names, cur).filter(|i| *i != cur) {
                 act(m, ui.cx, i);
                 ui.again();
             }

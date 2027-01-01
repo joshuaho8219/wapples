@@ -32,7 +32,7 @@ pub enum Said {
 }
 
 #[implement(IMFMediaEngineNotify)]
-struct Ear(Sender<Said>, isize);
+struct Ear(Sender<Said>, isize, f64);
 
 impl IMFMediaEngineNotify_Impl for Ear_Impl {
     fn EventNotify(&self, event: u32, a: usize, _: u32) -> Result<()> {
@@ -47,6 +47,9 @@ impl IMFMediaEngineNotify_Impl for Ear_Impl {
             | MF_MEDIA_ENGINE_EVENT_DURATIONCHANGE => Said::Changed,
             _ => return Ok(()),
         };
+        if crate::log::verbose() {
+            crate::log!("film: {s:?} ({event}) after {:.0} ms", (super::win::now() - self.2) * 1000.0);
+        }
         let _ = self.0.send(s);
         wake(self.1);
         Ok(())
@@ -75,7 +78,7 @@ impl Film {
             let mut a = None;
             MFCreateAttributes(&mut a, 3).ok()?;
             let a = a.ok_or_else(|| Error::from(E_FAIL))?;
-            let ear: IMFMediaEngineNotify = Ear(tx, window).into();
+            let ear: IMFMediaEngineNotify = Ear(tx, window, super::win::now()).into();
             a.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &ear)?;
             if let Some(m) = &card {
                 a.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, m)?;

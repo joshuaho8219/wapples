@@ -166,6 +166,7 @@ impl App {
             wanted: 0,
         };
         app.choose_apps();
+        terminal::set(app.cx.cfg.terminal);
         app.cx.read_theme();
         app.take_over();
         app.claim_win_e();
@@ -287,6 +288,7 @@ impl App {
     fn shutdown(&mut self) {
         core::close_finder();
         core::close_apps();
+        terminal::set(false);
         win_e::release();
         if let Some(mut d) = self.desktop.take() {
             self.leaving = d.stop();
@@ -669,6 +671,9 @@ impl App {
         }
         if new.originals != old.originals || new.keys != old.keys {
             self.choose_apps();
+        }
+        if new.terminal != old.terminal {
+            terminal::set(new.terminal);
         }
         if (&new.desktop, &new.dock, &new.bar, &new.windows, &new.accent) != (&old.desktop, &old.dock, &old.bar, &old.windows, &old.accent)
         {

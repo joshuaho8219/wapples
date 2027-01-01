@@ -156,6 +156,10 @@ fn left_behind() -> Vec<PathBuf> {
     LEFT.with(|l| std::mem::take(l.borrow_mut().get_or_insert_with(list)))
 }
 
+fn read_draft(p: &Path) -> Option<Draft> {
+    std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok())
+}
+
 impl TextEdit {
     pub fn new(cx: &mut Ctx, what: &str) -> TextEdit {
         thread_local!(static COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
@@ -185,8 +189,10 @@ impl TextEdit {
         // Whatever was not saved the last time comes back, each in a window of its own.
         let mut left = left_behind();
         let mut what = what.to_string();
-        if what.is_empty() && !left.is_empty() {
-            what = format!("draft:{}", left.remove(0).display());
+        // That may well be the file that was asked for.
+        let of = |l: &PathBuf| read_draft(l).is_some_and(|d| d.path.eq_ignore_ascii_case(&what));
+        if let Some(i) = if what.is_empty() { (!left.is_empty()).then_some(0) } else { left.iter().position(of) } {
+            what = format!("draft:{}", left.remove(i).display());
         }
         for l in left {
             cx.cmd(Cmd::Another(format!("draft:{}", l.display())));
@@ -205,7 +211,7 @@ impl TextEdit {
     }
 
     fn take_up(&mut self, p: &Path) {
-        let Some(d) = std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<Draft>(&s).ok()) else { return };
+        let Some(d) = read_draft(p) else { return };
         self.ed.set(&d.text);
         self.ed.doc.mark_changed();
         self.enc = Encoding::ALL.get(d.encoding).map_or(Encoding::Utf8, |e| e.0);

@@ -448,7 +448,7 @@ impl App for SystemSettings {
 
     fn asked(&mut self, _: &mut Ctx, _: &mut State, what: &str) {
         if !what.is_empty() {
-            self.visit(place(what));
+            self.m.goto = Some(place(what));
         }
     }
 

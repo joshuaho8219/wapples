@@ -297,9 +297,12 @@ impl Player {
             self.set_volume();
         }
         let v = if self.prefs.muted { 0.0 } else { self.prefs.volume };
-        if let Some(v) = track(ui, tag("volume"), rect(b.x + 44.0, y + 7.0, 78.0, 24.0), "Volume", v) {
-            (self.prefs.volume, self.prefs.muted) = (v, false);
-            self.set_volume();
+        let most = c - 68.0 - if many && b.w > 400.0 { 36.0 } else { 0.0 } - (b.x + 44.0);
+        if most > 44.0 {
+            if let Some(v) = track(ui, tag("volume"), rect(b.x + 44.0, y + 7.0, most.min(78.0), 24.0), "Volume", v) {
+                (self.prefs.volume, self.prefs.muted) = (v, false);
+                self.set_volume();
+            }
         }
         // Where it is.
         if let Some(f) = &self.film {

@@ -581,7 +581,14 @@ pub fn wapples(m: &Model) -> Vec<G> {
             .note("Windows’ own are still there. Right-click one of these in the dock to open the original."),
         group(
             "",
-            vec![row("Windows’ shortcuts lead to them", "Win + I, Ctrl + Shift + Esc and Win + Shift + S.", set(m, |s| &mut s.keys))],
+            vec![
+                row("Windows’ shortcuts lead to them", "Win + I, Ctrl + Shift + Esc and Win + Shift + S.", set(m, |s| &mut s.keys)),
+                row(
+                    "Colors for Terminal",
+                    "From the next time it starts. What you chose there yourself stays.",
+                    set(m, |s| &mut s.terminal),
+                ),
+            ],
         ),
     ];
     if running {
