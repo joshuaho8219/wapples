@@ -6,7 +6,7 @@ use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::sys::win::Monitor;
-use crate::ui::window::{grab, Kind as WinKind, Window};
+use crate::ui::window::{grab, Kind as WinKind, Pointer, Window};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Clone, Debug)]
@@ -127,6 +127,9 @@ pub struct Menu {
     /// Item whose submenu opens when the hover timer fires.
     pending: Option<(usize, usize)>,
     opened_at: f64,
+    pointer: Pointer,
+    /// The line that is lit was reached with the keyboard.
+    by_key: bool,
 }
 
 impl Menu {
@@ -145,6 +148,7 @@ impl Menu {
         }
         self.owner = rq.owner;
         self.opened_at = cx.now;
+        (self.pointer, self.by_key) = (Pointer::default(), false);
         let m = cx.monitor_at(rq.anchor.l.max(rq.anchor.r - 1).min(rq.anchor.l + rq.anchor.w() / 2), rq.anchor.t.max(rq.anchor.b - 1));
         if let Some(l) = Level::new(cx, rq.items, rq.anchor, rq.place, &m) {
             self.levels.push(l);
@@ -209,6 +213,10 @@ impl Menu {
         match *ev {
             Ev::Move(x, y) => {
                 let l = &mut self.levels[li];
+                if !self.pointer.moved(&l.win, x, y) {
+                    return;
+                }
+                self.by_key = false;
                 let (dx, dy) = l.win.dip(x, y);
                 let hit = l.hit(dx, dy);
                 if hit != l.hover {
@@ -221,7 +229,7 @@ impl Menu {
                     }
                 }
             }
-            Ev::Leave => {
+            Ev::Leave if !self.by_key => {
                 let l = &mut self.levels[li];
                 // Keep the parent row lit while the pointer is in its submenu.
                 l.hover = l.child;
@@ -249,6 +257,7 @@ impl Menu {
 
     pub fn key(&mut self, cx: &mut Ctx, vk: u32) {
         let Some(li) = self.levels.len().checked_sub(1) else { return };
+        self.by_key = true;
         let step = |l: &mut Level, d: i32| {
             let n = l.items.len() as i32;
             let mut i = l.hover.or_else(|| chosen(&l.items)).map_or(if d > 0 { -1 } else { n }, |i| i as i32);

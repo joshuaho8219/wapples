@@ -11,7 +11,7 @@ use crate::sys::services::FileHit;
 use crate::sys::work::Job;
 use crate::ui::field::Field;
 use crate::ui::menu::on_accent;
-use crate::ui::window::{Kind, Window};
+use crate::ui::window::{Kind, Pointer, Window};
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -58,6 +58,7 @@ pub struct Search {
     /// A result that ends the session and is waiting for a second Enter.
     armed: Option<usize>,
     hover_side: Option<usize>,
+    pointer: Pointer,
     open: Spring,
     height: Spring,
     side: Spring,
@@ -134,6 +135,7 @@ impl Search {
             pick: 0,
             armed: None,
             hover_side: None,
+            pointer: Pointer::default(),
             open,
             height: Spring::new(BAR, 0.26, 0.90).eps(0.1),
             side,
@@ -358,7 +360,8 @@ impl Search {
                     }
                 }
             },
-            Ev::Move(x, y) => {
+            // What was typed brings up results under a pointer that only rests there.
+            Ev::Move(x, y) if self.pointer.moved(&self.win, x, y) => {
                 let (x, y) = self.win.dip(x, y);
                 if let Some(i) = (0..self.hits.len()).find(|i| Self::row(*i).contains(x, y)) {
                     if self.pick != i {

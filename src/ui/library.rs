@@ -9,7 +9,7 @@ use crate::logic::fuzzy;
 use crate::sys::work::Job;
 use crate::ui::field::Field;
 use crate::ui::menu::{Item, MenuRequest, Place};
-use crate::ui::window::{Kind, Window};
+use crate::ui::window::{Kind, Pointer, Window};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 const EDGE: f32 = 44.0;
@@ -34,6 +34,7 @@ pub struct Library {
     scroll: Spring,
     open: Spring,
     drag_bar: Option<f32>,
+    pointer: Pointer,
     dirty: bool,
     pub closing: bool,
     px: u32,
@@ -67,6 +68,7 @@ impl Library {
             scroll: Spring::new(0.0, 0.22, 1.0).eps(0.2),
             open,
             drag_bar: None,
+            pointer: Pointer::default(),
             dirty: true,
             closing: false,
             px: (ICON * k).round() as u32,
@@ -193,7 +195,7 @@ impl Library {
                 self.scroll.go((self.scroll.target - d * CELL_H * 0.9).clamp(0.0, self.max_scroll()), cx.calm);
                 self.dirty = true;
             }
-            Ev::Move(x, y) => {
+            Ev::Move(x, y) if self.pointer.moved(&self.win, x, y) => {
                 let (x, y) = self.win.dip(x, y);
                 if let Some(off) = self.drag_bar {
                     let g = self.grid();

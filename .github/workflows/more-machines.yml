@@ -40,6 +40,7 @@ jobs:
           name: wapples
           path: target/x86_64-pc-windows-gnu/release/wapples.exe
   displays:
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: windows-latest
     timeout-minutes: 20
@@ -81,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [apps]
+        test: [desktop, features, apps]
     name: older-${{ matrix.test }}
     runs-on: windows-2022
     timeout-minutes: 15

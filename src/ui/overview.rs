@@ -10,7 +10,7 @@ use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::grid;
 use crate::sys::win::{frame_rect, hw, id, window_rect, Monitor};
-use crate::ui::window::{Kind, Window};
+use crate::ui::window::{Kind, Pointer, Window};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -43,6 +43,7 @@ pub struct Overview {
     sheets: Vec<Sheet>,
     open: Spring,
     pick: Option<isize>,
+    pointer: Pointer,
     pub closing: bool,
     done: bool,
 }
@@ -57,7 +58,7 @@ impl Overview {
         crate::sys::win::activate(first.back.hwnd);
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.38, 0.92);
         open.to(1.0);
-        Some(Overview { sheets, open, pick: None, closing: false, done: false })
+        Some(Overview { sheets, open, pick: None, pointer: Pointer::default(), closing: false, done: false })
     }
 
     pub fn owns(&self, h: isize) -> bool {
@@ -95,7 +96,7 @@ impl Overview {
             s.cards.iter().find(|c| rect(c.to.x, c.to.y, c.to.w, c.to.h + LABEL).contains(x, y)).map(|c| c.hwnd)
         };
         match *ev {
-            Ev::Move(x, y) => {
+            Ev::Move(x, y) if self.pointer.moved(&s.back, x, y) => {
                 let p = hit(x, y);
                 if p != self.pick {
                     self.pick = p;

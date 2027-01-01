@@ -531,7 +531,7 @@ impl Dock {
         let live: Vec<String> = self.entries.iter().filter(|e| !e.leaving).map(|e| e.key.clone()).collect();
         self.entries.retain(|e| !(e.leaving && live.contains(&e.key)));
         self.fit(cx);
-        self.dirty = true;
+        (self.dirty, self.moving) = (true, true);
         self.publish_min_rects(cx);
     }
 
@@ -998,7 +998,7 @@ impl Dock {
         self.entries.retain(|e| !(e.leaving && e.grow.value <= 0.02));
         if before != self.entries.len() {
             self.fit(cx);
-            self.dirty = true;
+            (self.dirty, self.moving) = (true, true);
         }
         if self.mag.value <= 0.001 && self.mag.target == 0.0 {
             self.cursor = None;

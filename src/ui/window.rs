@@ -48,6 +48,24 @@ pub struct Window {
     visible: bool,
 }
 
+/// Tells real movements of the pointer from Windows saying once more where it is, which it does
+/// whenever something around it changes. Only the former may undo a choice made with the keyboard.
+pub struct Pointer((i32, i32));
+
+impl Default for Pointer {
+    fn default() -> Self {
+        Pointer(cursor())
+    }
+}
+
+impl Pointer {
+    /// Whether this place in a window is another than where it was before.
+    pub fn moved(&mut self, w: &Window, x: i32, y: i32) -> bool {
+        let p = (w.rect.l + x, w.rect.t + y);
+        std::mem::replace(&mut self.0, p) != p
+    }
+}
+
 const CLASS: PCWSTR = w!("WapplesSurface");
 /// Windows of the Finder, which belong to another process and count as an app of their own.
 pub const FINDER: PCWSTR = w!("WapplesFinder");
