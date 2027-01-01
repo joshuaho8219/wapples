@@ -89,7 +89,7 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 - Badges come from apps that put one on their Windows taskbar button. Store apps that badge through Windows' notification service do not show theirs.
 - Choosing a built-in wallpaper switches off Windows Spotlight, if that was picking yours. Quitting brings back its last picture; Spotlight itself has to be turned on again in Windows Settings.
 - Screenshots and recordings show the dock and open menus, whichever way they are made, because the glass asks Windows' compositor for what is behind it instead of looking at the screen. Wapples tries that once after every update of Windows. Should it ever not work, the glass looks at the screen through desktop duplication, and programs that record in the same way miss it. Switching off Live glass in System Settings brings it back for them, and the log says which way is in use.
-- Some laptops with two graphics chips do not let programs watch the screen. There, glass is renewed whenever a window moves, and does not follow a moving wallpaper.
+- Where the glass has to look at the screen itself, some laptops with two graphics chips do not let it. Then it is renewed whenever a window moves, and does not follow a moving wallpaper.
 - On battery saver, glass shows a still picture. So does the glass in the apps' own windows where there is no graphics card, or where Windows' transparency effects are switched off; it takes a new one whenever the window is used or moved.
 - The interface is English only and has no screen-reader support yet. While a screen reader is running, folders, files and settings open in Windows' own apps and the desktop keeps its own icons, which it can read.
 

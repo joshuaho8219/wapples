@@ -256,13 +256,14 @@ const STEADY: Duration = Duration::from_millis(32);
 /// After this many looks in a row that showed nothing new, the next one can wait.
 const DULL: u32 = 10;
 
-/// For how long, in milliseconds.
+/// For how long, in milliseconds. Whatever has been still for seconds may be a moment late when it moves.
 fn yawn(dull: u32) -> u64 {
     match dull {
         0..=DULL => 0,
         11..=40 => 50,
-        41..=100 => 100,
-        _ => 200,
+        41..=60 => 100,
+        61..=80 => 200,
+        _ => 1000,
     }
 }
 
@@ -293,11 +294,8 @@ impl Spot {
     fn due(&self, held: bool) -> Option<Instant> {
         let long = self.run.is_some_and(|r| r.elapsed() > LONG) && !held;
         let next = self.last.map(|l| l + if long { self.place.every.max(STEADY) } else { self.place.every });
-        next.max(self.looked.filter(|_| self.bored(held)).map(|l| l + Duration::from_millis(yawn(self.dull))))
-    }
-
-    fn bored(&self, held: bool) -> bool {
-        self.dull > DULL && !held
+        let bored = self.dull > DULL && !held;
+        next.max(self.looked.filter(|_| bored).map(|l| l + self.place.every.max(Duration::from_millis(yawn(self.dull)))))
     }
 
     /// Take a picture as it has come, and hand it over if it shows something new.
@@ -461,7 +459,7 @@ mod tests {
         for _ in 0..100 {
             s.offer(4, 1, vec![1; 16], now);
         }
-        assert_eq!(s.due(false), Some(now + Duration::from_millis(200)));
+        assert_eq!(s.due(false), Some(now + Duration::from_secs(1)));
         s.offer(4, 1, vec![2; 16], now);
         assert_eq!(s.due(false), Some(now + EVERY));
     }

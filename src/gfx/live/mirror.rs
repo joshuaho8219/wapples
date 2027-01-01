@@ -87,7 +87,10 @@ fn proven() -> bool {
         let part = reg::read_dword(reg::Root::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR").unwrap_or(0);
         // Colours may come out differently where the display has more range than ordinary pictures.
         let range = if bright() { " with HDR" } else { "" };
-        let here = format!("{} on {}.{part}{range}: ", env!("CARGO_PKG_VERSION"), win::os_build());
+        // So may places, where a display lies to the left of the main one or above it.
+        let origin = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)) };
+        let from = if origin == (0, 0) { String::new() } else { format!(" from {},{}", origin.0, origin.1) };
+        let here = format!("{} on {}.{part}{range}{from}: ", env!("CARGO_PKG_VERSION"), win::os_build());
         let file = crate::settings::cache_dir().join("mirror.txt");
         let known = std::fs::read_to_string(&file).ok().and_then(|s| Some(s.strip_prefix(&here)?.trim() == "works"));
         let good = known.unwrap_or_else(|| {
@@ -149,7 +152,7 @@ pub fn check() -> bool {
             paper.fill(u32::from_be_bytes([0, want[2], want[1], want[0]]));
             let (t, mut seen) = (Instant::now(), vec![]);
             loop {
-                if view.fresh(&studio) {
+                if view.collect(&studio, Instant::now()).is_some() {
                     let px = view.read(&studio)?;
                     let p = &px[px.len() / 2 + view.still.w as usize * 2..][..4];
                     if p[..3].iter().zip(want).all(|(a, b)| a.abs_diff(b) < 12) {
@@ -183,7 +186,7 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 /// Watch places on any display until nobody has asked for that in a while.
 pub fn run(inbox: &Arc<Inbox>, mouth: Mouth) {
-    let mut it = Mirror { mouth, watched: vec![], fails: 0, pictures: 0, looks: 0, round: Instant::now() };
+    let mut it = Mirror { mouth, watched: vec![], fails: 0, pictures: 0, looks: 0, asked: 0, round: Instant::now() };
     let ended = match Calls::find().filter(|_| proven()) {
         Some(c) => it.run(inbox, c),
         None => Err(E_NOTIMPL.into()),
@@ -202,7 +205,7 @@ pub fn run(inbox: &Arc<Inbox>, mouth: Mouth) {
     }
     it.watched.clear();
     if crate::log::verbose() {
-        crate::log!("live glass: {} looks at the compositor's views, {} pictures", it.looks, it.pictures);
+        crate::log!("live glass: {} looks at the compositor's views, {} pictures, {} asked for", it.looks, it.pictures, it.asked);
     }
 }
 
@@ -213,6 +216,7 @@ struct Mirror {
     fails: u32,
     looks: u32,
     pictures: u32,
+    asked: u32,
     round: Instant,
 }
 
@@ -280,54 +284,49 @@ impl Mirror {
         for w in self.watched.iter_mut().filter(|w| w.view.is_none()) {
             w.view = Some(s.view(&w.spot.place, inbox)?);
         }
+        // Until a place may be looked at again, nobody needs to hear of its pictures. Older versions of Windows
+        // send them all the time, whether anything has changed or not.
         let held = button_down();
         let now = Instant::now();
-        // Older versions of Windows send pictures all the time, and then it is better not to hear of every one.
-        for w in &self.watched {
-            w.view.iter().for_each(|v| v.asleep.store(w.spot.bored(held), Release));
-        }
-        let soon = self.watched.iter().filter(|w| w.spot.pending || w.spot.bored(held)).filter_map(|w| w.spot.due(held)).min();
         let round = self.round + if held { DRAG } else { ROUND };
-        let wait = soon.map_or(round, |t| t.min(round)).saturating_duration_since(now);
-        if !self.watched.iter().any(|w| w.spot.pending && w.spot.due(held).is_none()) {
-            rest(&inbox.bell, wait);
+        let mut next = round;
+        for (w, v) in self.watched.iter().filter_map(|w| Some((w, w.view.as_ref()?))) {
+            let due = w.spot.due(held).filter(|t| *t > now);
+            v.asleep.store(due.is_some(), Release);
+            next = due.or(v.owed).map_or(next, |t| t.min(next));
         }
+        rest(&inbox.bell, next.saturating_duration_since(now));
         let now = Instant::now();
         let mut news = false;
         for w in &mut self.watched {
             let Some(v) = &mut w.view else { continue };
-            let due = w.spot.due(held).is_none_or(|t| t <= now);
-            let asleep = v.asleep.load(Acquire);
-            if asleep && !due {
+            if w.spot.due(held).is_some_and(|t| t > now) {
                 continue;
             }
             v.asleep.store(false, Release);
-            if v.fresh(s) {
-                self.looks += 1;
-                w.spot.pending = true;
-            } else if asleep {
-                // It has come to an end, perhaps with pictures that were not sent because nobody collected the
-                // ones before. Asking for the same windows again brings a new one.
-                w.spot.dull = 0;
-                v.without = None;
+            let come = v.collect(s, now);
+            let late = come.is_none() && v.owed.is_some_and(|t| t <= now);
+            if late {
+                // Nothing newer came by itself. Asking for the same windows again brings a picture.
+                (v.owed, v.without) = (None, None);
                 s.sort(v)?;
+                self.asked += 1;
             }
-            if !v.seen && now.duration_since(v.since) > PATIENCE {
+            if come == Some(Age::New) || late && v.unread {
+                v.unread = false;
+                self.looks += 1;
+                let px = v.read(s)?;
+                if w.spot.offer(v.still.w, v.still.h, px, now) {
+                    self.pictures += 1;
+                    self.fails = 0;
+                    news = true;
+                }
+            } else if !v.seen && now.duration_since(v.since) > PATIENCE {
                 // While the display sleeps there is nothing to be had.
                 if somebody_there() {
                     return Err(Error::new(E_FAIL, "nothing came"));
                 }
                 v.since = now;
-            }
-            if !w.spot.pending || !due {
-                continue;
-            }
-            w.spot.pending = false;
-            let px = v.read(s)?;
-            if w.spot.offer(v.still.w, v.still.h, px, now) {
-                self.pictures += 1;
-                self.fails = 0;
-                news = true;
             }
         }
         if news {
@@ -366,6 +365,9 @@ fn rest(bell: &Bell, time: Duration) {
 }
 
 // ---- Views ----------------------------------------------------------------------------------------
+
+/// How many pictures Windows may have under way.
+const BUFFERS: i32 = 2;
 
 /// Where nobody will ever look.
 const FAR: i32 = -12_000;
@@ -501,8 +503,20 @@ struct View {
     desks: Vec<isize>,
     since: Instant,
     seen: bool,
-    /// Nobody needs to hear of every new picture.
+    /// Nobody needs to hear of new pictures at the moment.
     asleep: Arc<AtomicBool>,
+    /// When to ask for a picture, if none has come until then.
+    owed: Option<Instant>,
+    /// When pictures were last collected, and whether the newest of them had been waiting for too long.
+    collected: Instant,
+    unread: bool,
+}
+
+#[derive(PartialEq)]
+enum Age {
+    New,
+    /// It has been waiting for a while, so there may be a newer one.
+    Old,
 }
 
 impl Studio {
@@ -582,7 +596,7 @@ impl Studio {
 
             let item: GraphicsCaptureItem = self.items.CreateForWindow(pane.0)?;
             let size = SizeInt32 { Width: w, Height: h };
-            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
+            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.device, DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, size)?;
             let session = pool.CreateCaptureSession(&item)?;
             let _ = session.SetIsCursorCaptureEnabled(false);
             let _ = session.SetIsBorderRequired(false);
@@ -611,6 +625,9 @@ impl Studio {
                 since: Instant::now(),
                 seen: false,
                 asleep,
+                owed: None,
+                collected: Instant::now(),
+                unread: false,
             };
             self.sort(&mut v)?;
             Ok(v)
@@ -645,21 +662,27 @@ fn within(r: &RECT, h: HWND) -> RECT {
 }
 
 impl View {
-    /// Keep the newest picture, if there is one since the last time. Windows stops sending any once a few
-    /// have not been collected.
-    fn fresh(&mut self, s: &Studio) -> bool {
-        let mut last = None;
+    /// Keep the newest picture, if any have come since the last time.
+    fn collect(&mut self, s: &Studio, now: Instant) -> Option<Age> {
+        let before = std::mem::replace(&mut self.collected, now);
+        let (mut last, mut n) = (None, 0);
         while let Ok(f) = self.pool.TryGetNextFrame() {
+            n += 1;
             if let Some(old) = last.replace(f) {
                 let _ = old.Close();
             }
         }
-        let Some(f) = last else { return false };
+        let f = last?;
         let tex = || -> Result<ID3D11Texture2D> { unsafe { f.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface() } };
         let good = tex().map(|t| self.still.keep(&s.ctx, &t, &self.whole)).is_ok();
         let _ = f.Close();
         self.seen |= good;
-        good
+        // With all of them waiting here, there was none to put a newer picture in. That one comes now, if more
+        // are coming anyway, or else it has to be asked for.
+        let full = n >= BUFFERS;
+        self.owed = full.then(|| now + Duration::from_millis(100));
+        self.unread = full && now.duration_since(before) > Duration::from_millis(60);
+        good.then_some(if self.unread { Age::Old } else { Age::New })
     }
 
     fn read(&self, s: &Studio) -> Result<Vec<u8>> {
