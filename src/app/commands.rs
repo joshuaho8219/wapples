@@ -172,8 +172,11 @@ impl App {
                     shell::open(&target, Some(&args), None);
                 }
             }
-            Cmd::Jump(_, e) if e.file && self.open_folder(&e.target) => {}
             Cmd::Jump(key, e) => {
+                if e.file && self.open_folder(&e.target) {
+                    return;
+                }
+                let cx = &mut self.cx;
                 // Recent files open with the app they are listed under, if it is a plain program.
                 let plain = cx.apps.get(&key).is_some_and(|a| !a.path.is_empty() && !a.aumid.contains('!'));
                 if e.file && plain {
