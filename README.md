@@ -41,6 +41,8 @@ wapples --restore
 
 ### In place of Windows' own apps
 
+![System Settings, Preview, Activity Monitor, TextEdit, Voice Memos, Photo Booth, Clock, Calculator, Stickies and the player](docs/apps.jpg)
+
 These open wherever the originals would: from the dock, Launchpad and Search, for files in the Finder and on the desktop, and with `Win+I`, `Ctrl+Shift+Esc` and `Win+Shift+S`.
 
 | | Instead of | |
@@ -74,7 +76,7 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 ## Limits
 
 - Apart from the eleven above and File Explorer, only the frame around an app changes. What is inside, such as in Paint, Edge, the Store or Outlook, keeps its own look, because changing that would mean putting code into other programs.
-- The Mac-style apps do what most people need, not everything the originals do. There is no screen recording, no photo library and no tabs in TextEdit, for example. Notes from Sticky Notes and alarms from Windows' Clock are not brought over.
+- The Mac-style apps do what most people need, not everything the originals do. Recording the screen is left to the Snipping Tool, for example, and there is no photo library and no tabs in TextEdit. Notes from Sticky Notes and alarms from Windows' Clock are not brought over.
 - Some settings can only be changed by Windows itself, such as updates, accounts, privacy and night light. System Settings shows what it can, and opens the right page in Windows for the rest.
 - Files and links opened by other programs still go to whatever Windows has chosen for them.
 - An app with tabs or menus in its title bar, such as a browser, gets its frame as an extra strip on top. All maximized windows leave room for one, 28 pixels at normal scale.
