@@ -511,8 +511,7 @@ impl FileWindow {
         let mut f = Field::new(cx.now);
         f.set(&e.name);
         // Typing replaces the name but leaves the extension.
-        let ext = if e.is_place() { 0 } else { extension(&e.name).len() };
-        f.select(0, e.name.len() - ext);
+        f.select(0, if e.is_place() { e.name.len() } else { split_name(&e.name).0.len() });
         self.rename = Some((self.at, i, f));
         self.reveal(cx, i);
         cx.after(Tick::CaretBlink, 0.53);
@@ -528,7 +527,7 @@ impl FileWindow {
             return;
         }
         // The extension may not be on show, but it is still part of the name.
-        let ext = if e.is_place() || file_name(&e.path) == e.name { String::new() } else { extension(&e.path) };
+        let ext = if e.is_place() || file_name(&e.path) == e.name { "" } else { split_name(file_name(&e.path)).1 };
         let full = format!("{name}{ext}");
         if bad_name(&full) {
             unsafe {
@@ -585,8 +584,8 @@ impl FileWindow {
                 let names: Vec<(String, String)> = loose
                     .iter()
                     .map(|p| {
-                        let (n, e) = (file_name(p), extension(p));
-                        let copy = format!("{} copy{}", &n[..n.len() - e.len()], &n[n.len() - e.len()..]);
+                        let (stem, ext) = split_name(file_name(p));
+                        let copy = format!("{stem} copy{ext}");
                         (p.clone(), free_name(&copy, |n| std::path::Path::new(&place).join(n).exists()))
                     })
                     .collect();
@@ -611,8 +610,7 @@ impl FileWindow {
             }
             FileCmd::Info => verb("properties", about),
             FileCmd::Compress if !loose.is_empty() && on_disk => {
-                let first = file_name(&loose[0]);
-                let stem = if loose.len() == 1 { &first[..first.len() - extension(first).len()] } else { "Archive" };
+                let stem = if loose.len() == 1 { split_name(file_name(&loose[0])).0 } else { "Archive" };
                 let name = free_name(&format!("{stem}.zip"), |n| std::path::Path::new(&place).join(n).exists());
                 let show = format!("{}\\{name}", place.trim_end_matches('\\'));
                 let tell = sh.work.teller();

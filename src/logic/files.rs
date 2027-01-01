@@ -53,13 +53,17 @@ pub fn is_path(s: &str) -> bool {
     b.len() > 1 && b[0].is_ascii_alphabetic() && b[1] == b':' || s.starts_with(r"\\")
 }
 
+/// A file's name without its extension, and the extension with its dot.
+pub fn split_name(file: &str) -> (&str, &str) {
+    match file.rfind('.') {
+        Some(i) if i > 0 && i + 1 < file.len() => file.split_at(i),
+        _ => (file, ""),
+    }
+}
+
 /// Lower-case extension with its dot, or nothing.
 pub fn extension(path: &str) -> String {
-    let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
-    match file.rfind('.') {
-        Some(i) if i > 0 && i + 1 < file.len() => file[i..].to_lowercase(),
-        _ => String::new(),
-    }
+    split_name(path.rsplit(['\\', '/']).next().unwrap_or(path)).1.to_lowercase()
 }
 
 pub fn file_name(path: &str) -> &str {
@@ -280,8 +284,7 @@ pub fn free_name(wanted: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(wanted) {
         return wanted.to_string();
     }
-    let ext = extension(wanted).len();
-    let (stem, ext) = wanted.split_at(wanted.len() - ext);
+    let (stem, ext) = split_name(wanted);
     (2..).map(|n| format!("{stem} {n}{ext}")).find(|s| !taken(s)).unwrap()
 }
 
@@ -326,6 +329,9 @@ mod tests {
 
     #[test]
     fn paths() {
+        // Lower-casing the first of these makes it longer.
+        assert_eq!((split_name("a.İNI"), extension("a.İNI").len()), (("a", ".İNI"), ".i̇ni".len()));
+        assert_eq!((split_name(".gitignore"), split_name("dots..")), ((".gitignore", ""), ("dots..", "")));
         assert_eq!(parent(r"C:\Users\me"), Some(r"C:\Users"));
         assert_eq!(parent(r"C:\Users"), Some(r"C:\"));
         assert_eq!(parent(r"C:\"), None);

@@ -190,14 +190,21 @@ fn plain_title(h: HWND) -> Option<i32> {
     }
 }
 
+/// Whether we may tell a window what to do. A program with more rights than ours takes no orders, so its
+/// own buttons have to stay. Windows lets a few harmless messages through even then, but not one that it
+/// does not know, which nobody listens to.
+fn takes_orders(h: HWND) -> bool {
+    static PROBE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let m = *PROBE.get_or_init(|| unsafe { RegisterWindowMessageW(windows::core::w!("WapplesProbe")) });
+    unsafe { PostMessageW(Some(h), m, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
 /// Work out what to do about a window's title bar. `None` is for windows best left alone.
 fn examine(h: HWND, form: &Form, k: f32) -> Result<Option<Kind>, Busy> {
     let f = frame_rect(h);
     let framed = form.style & (WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0 != 0;
     let odd = ex_style(h) & WS_EX_TOOLWINDOW.0 != 0 || class_name(h).starts_with("Wapples");
-    // A program with more rights than ours will not take orders, so its own buttons have to stay.
-    let ours_to_move = unsafe { PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0)) }.is_ok();
-    if form.full || odd || !framed || !ours_to_move || (f.w() as f32) < 150.0 * k || (f.h() as f32) < 60.0 * k {
+    if form.full || odd || !framed || !takes_orders(h) || (f.w() as f32) < 150.0 * k || (f.h() as f32) < 60.0 * k {
         return Ok(None);
     }
     if let Some(y) = plain_title(h) {
@@ -864,6 +871,9 @@ impl Deck {
         if let Some(i) = self.find(h) {
             self.draw(i);
             self.after(0.15, h, Later::Sample);
+            if matches!(self.frames[i].kind, Kind::Above(None)) {
+                self.after(0.4, h, Later::Examine);
+            }
         }
     }
 
@@ -981,7 +991,15 @@ impl Deck {
             crate::log!("frame: {} {kind:?} at {:?}, {form:?}", class_name(w), frame_rect(w));
         }
         self.plain.remove(&h);
-        self.tries.remove(&h);
+        if matches!(kind, Kind::Above(None)) {
+            // No buttons found, but it may just not have been ready. Look again, less and less often.
+            self.tries.insert(h, tried.saturating_add(1));
+            if let Some(secs) = [3.0, 8.0, 25.0].get((tried as usize).saturating_sub(4)) {
+                self.after(*secs, h, Later::Examine);
+            }
+        } else {
+            self.tries.remove(&h);
+        }
         let i = match self.find(h) {
             Some(i) => {
                 let f = &mut self.frames[i];

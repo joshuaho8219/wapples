@@ -3,6 +3,8 @@
 name: more machines
 on:
   workflow_dispatch:
+  push:
+    branches: ["claude/**"]
 permissions:
   contents: read
 jobs:
@@ -78,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [desktop, features]
+        test: [desktop, features, frames, icons, finder]
     name: older-${{ matrix.test }}
     runs-on: windows-2022
     timeout-minutes: 12

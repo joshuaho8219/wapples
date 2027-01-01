@@ -110,7 +110,7 @@ fn shown_name(name: &str, hide: bool) -> String {
     thread_local!(static KNOWN: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new()));
     let known = || KNOWN.with(|k| *k.borrow_mut().entry(ext.clone()).or_insert_with(|| reg::exists(Root::Classes, &ext)));
     if !ext.is_empty() && (always || hide && known()) {
-        name[..name.len() - ext.len()].to_string()
+        split_name(name).0.to_string()
     } else {
         name.to_string()
     }

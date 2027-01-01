@@ -784,8 +784,10 @@ impl Layer {
         let Some(o) = self.sheets.iter().find(|s| s.id() == h).map(|s| s.rect) else { return };
         match ev {
             Ev::Active(_) => self.say(Reply::Focus),
+            // Changes can come without a pause, as while a file is being downloaded.
             Ev::Changed => {
-                if !self.later.iter().any(|l| l.1 == Later::Read) {
+                let soon = now() + 0.15;
+                if !self.later.iter().any(|l| l.1 == Later::Read && l.0 <= soon) {
                     self.after(0.15, Later::Read);
                 }
             }
@@ -1150,14 +1152,13 @@ impl Layer {
             FileCmd::Shortcut if some => verb("link"),
             FileCmd::Duplicate if !real.is_empty() => {
                 let copy = |p: &String| {
-                    let (n, e) = (file_name(p), extension(p));
-                    (p.clone(), free(&format!("{} copy{}", &n[..n.len() - e.len()], &n[n.len() - e.len()..])))
+                    let (stem, ext) = split_name(file_name(p));
+                    (p.clone(), free(&format!("{stem} copy{ext}")))
                 };
                 finder::run_errand(Errand::Change(Change::Duplicate(real.iter().map(copy).collect())));
             }
             FileCmd::Compress if !real.is_empty() => {
-                let first = file_name(&real[0]);
-                let stem = if real.len() == 1 { &first[..first.len() - extension(first).len()] } else { "Archive" };
+                let stem = if real.len() == 1 { split_name(file_name(&real[0])).0 } else { "Archive" };
                 let name = free(&format!("{stem}.zip"));
                 let paths = real.iter().filter(|p| parent(p) == Some(&dir)).cloned().collect();
                 finder::run_errand(Errand::Compress { dir: dir.clone(), paths, name });
@@ -1224,7 +1225,7 @@ impl Layer {
         }
         let (g, name) = (self.grids[ic.spot.screen], ic.e.name.clone());
         let c = g.cell(ic.spot.col, ic.spot.row);
-        let keep = if ic.e.is_place() { 0 } else { extension(&name).len() };
+        let stem = if ic.e.is_place() { name.as_str() } else { split_name(&name).0 };
         let (h, y) = ((20.0 * g.k) as i32, c.t + g.name_top() - g.k as i32);
         unsafe {
             let how = WINDOW_STYLE(WS_POPUP.0 | WS_BORDER.0 | WS_VISIBLE.0 | (ES_CENTER | ES_AUTOHSCROLL) as u32);
@@ -1239,7 +1240,7 @@ impl Layer {
             let font = CreateFontW(size, 0, 0, 0, 400, 0, 0, 0, set, out, clip, CLEARTYPE_QUALITY, 0, face);
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
             // Typing replaces the name but leaves the extension.
-            let end = name[..name.len() - keep].encode_utf16().count();
+            let end = stem.encode_utf16().count();
             SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(end as isize)));
             take_keyboard(edit);
             self.rename = Some(Rename { path: self.icons[i].e.path.clone(), edit, font });
@@ -1280,7 +1281,7 @@ impl Layer {
                 return;
             }
             // The extension may not be on show, but it is still part of the name.
-            let ext = if e.is_place() || file_name(&e.path) == e.name { String::new() } else { extension(&e.path) };
+            let ext = if e.is_place() || file_name(&e.path) == e.name { "" } else { split_name(file_name(&e.path)).1 };
             let full = format!("{name}{ext}");
             if bad_name(&full) {
                 let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONWARNING);

@@ -70,6 +70,7 @@ thread_local! {
     static PUMP: Cell<Option<fn()>> = const { Cell::new(None) };
     static SMALLEST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     static HEADROOM: Cell<f32> = const { Cell::new(0.0) };
+    static REACHING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn set_pump(f: fn()) {
@@ -404,16 +405,32 @@ pub fn pump() {
     }
 }
 
-/// Have a maximised window take the room above it that others need for their strip.
+/// That room in pixels, where the display a window is on really has it.
+fn headroom(h: HWND) -> i32 {
+    let room = unsafe { (HEADROOM.get() * GetDpiForWindow(h) as f32 / 96.0).round() as i32 };
+    let m = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
+    if m.is_some_and(|m| m.work.t - m.rect.t >= room) {
+        room
+    } else {
+        0
+    }
+}
+
+/// Have a maximised window take the room above it that others need for their strip. On the main display
+/// it does so by itself, going by WM_GETMINMAXINFO; on others, Windows may have ideas of its own.
 unsafe fn reach_up(h: HWND) {
-    let room = (HEADROOM.get() * GetDpiForWindow(h) as f32 / 96.0).round() as i32;
-    if room == 0 || !IsZoomed(h).as_bool() || IsIconic(h).as_bool() {
+    let room = headroom(h);
+    if room == 0 || !IsZoomed(h).as_bool() || IsIconic(h).as_bool() || REACHING.get() {
         return;
     }
     let Some(m) = monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) else { return };
     let r = window_rect(h);
-    if m.work.t - m.rect.t >= room && r.t + border(h) == m.work.t {
-        let _ = SetWindowPos(h, None, r.l, r.t - room, r.w(), r.h() + room, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    let (top, bottom) = (m.work.t - room - border(h), m.work.b + border(h));
+    if (r.t, r.b) != (top, bottom) {
+        // Only once: whatever comes of it has to do.
+        REACHING.set(true);
+        let _ = SetWindowPos(h, None, r.l, top, r.w(), bottom - top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        REACHING.set(false);
     }
 }
 
@@ -453,6 +470,10 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             let (w, k) = (SMALLEST.get(), GetDpiForWindow(h) as f32 / 96.0);
             let m = &mut *(lp.0 as *mut MINMAXINFO);
             m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32, y: (w.1 as f32 * k) as i32 };
+            // A maximised window can be no larger than this.
+            let room = headroom(h);
+            m.ptMaxPosition.y -= room;
+            m.ptMaxSize.y += room;
             Some(LRESULT(0))
         }
         WM_WINDOWPOSCHANGED => {
