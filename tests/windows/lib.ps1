@@ -69,6 +69,9 @@ public static class U {
     return IntPtr.Zero;
   }
   public static IntPtr DeskView() { return GetAncestor(DeskList(), 1); }
+  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr p, int what, out uint v, int size, out int got);
+  // Whether Windows shows a box of its own when a part of a program is missing, or a drive is empty.
+  public static bool Boxes(IntPtr process) { uint v; int n; return NtQueryInformationProcess(process, 12, out v, 4, out n) == 0 && (v & 1) != 0; }
   public static bool Taskbar() { IntPtr h = Tray(); return h != IntPtr.Zero && IsWindowVisible(h); }
   // Every visible window of a class, whatever its title. (PowerShell cannot pass on "any title" itself.)
   public static IntPtr[] All(string cls) {

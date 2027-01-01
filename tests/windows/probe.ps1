@@ -1,5 +1,5 @@
-# Temporary: with whose rights, and next to what kind of Explorer, views from the compositor can be had.
-param([string]$Exe)
+# Temporary: whether glass gets its pictures from the compositor for an ordinary user, in a session of their own.
+param([string]$Exe, [string]$Out = "shots")
 . "$PSScriptRoot/lib.ps1"
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -37,21 +37,69 @@ public static class User {
 }
 "@
 $env:WAPPLES_VERBOSE = "1"
+$d = "C:\probe"; New-Item -ItemType Directory -Force $d | Out-Null
+Copy-Item $Exe, (Join-Path (Split-Path $Exe) "recorder.exe") $d; Copy-Item "$PSScriptRoot/*.ps1" $d
+icacls $d /grant "Everyone:(OI)(CI)F" /T | Out-Null
+@'
+$d = "C:\probe"; $env:WAPPLES_VERBOSE = "1"
+& {
+  "user $env:USERNAME, session $((Get-Process -Id $PID).SessionId); $((whoami /groups | Select-String 'Mandatory Label') -replace '\s+', ' ')"
+  "services: $((Get-Service 'CaptureService*' | ForEach-Object { "$($_.Name) $($_.Status)" }) -join ', ')"
+  Add-Type -AssemblyName System.Windows.Forms; "screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+  foreach ($i in 1..3) { $t = [Diagnostics.Stopwatch]::StartNew(); $q = Start-Process "$d\wapples.exe" -ArgumentList "--check-glass" -PassThru; $null = $q.Handle; $null = $q.WaitForExit(9000); "check ${i}: exit $($q.ExitCode) after $($t.ElapsedMilliseconds) ms" }
+  Get-Content "$env:LOCALAPPDATA\Wapples\wapples.log", "$env:APPDATA\Wapples\wapples.log" -ErrorAction SilentlyContinue
+} *> "$d\inner.txt"
+& "$d\live.ps1" -Exe "$d\wapples.exe" -Out "$d\shots" -Quick *> "$d\live.txt"
+"done" | Set-Content "$d\done.txt"
+'@ | Set-Content "$d\inner.ps1" -Encoding utf8
+
+"==== An ordinary user"
+$pw = "Wa1!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+net user wtest $pw /add | Out-Null; net localgroup "Remote Desktop Users" wtest /add | Out-Null
+$ts = "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server"
+Set-ItemProperty $ts fDenyTSConnections 0; Set-ItemProperty "$ts\WinStations\RDP-Tcp" UserAuthentication 0; Set-ItemProperty "$ts\WinStations\RDP-Tcp" SecurityLayer 0
+Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" DisableLoopbackCheck 1
+New-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE" | Out-Null; Set-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE" DisablePrivacyExperience 1
+Set-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" EnableFirstLogonAnimation 0
+Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue; Start-Service TermService; Start-Sleep 2; "service: $((Get-Service TermService).Status)"
+New-Item -Force "HKCU:\Software\Microsoft\Terminal Server Client" | Out-Null; Set-ItemProperty "HKCU:\Software\Microsoft\Terminal Server Client" AuthenticationLevelOverride 0
+"screen mode id:i:1","desktopwidth:i:1920","desktopheight:i:1080","session bpp:i:32","enablecredsspsupport:i:0","authentication level:i:0","prompt for credentials:i:0","redirectclipboard:i:0","redirectprinters:i:0","redirectsmartcards:i:0","redirectdrives:i:0","audiomode:i:2","allow desktop composition:i:1","allow font smoothing:i:1","disable wallpaper:i:0" | Set-Content "$([Environment]::GetFolderPath('MyDocuments'))\Default.rdp" -Encoding unicode
+cmdkey /generic:TERMSRV/127.0.0.2 /user:wtest /pass:$pw | Out-Null
+$m = Start-Process mstsc "/v:127.0.0.2" -PassThru; Start-Sleep 12; Shot "a-outer"
+function Theirs { Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object { $_.UserName -like "*wtest" } }
+foreach ($i in 1..40) { if (Theirs) { break }; Start-Sleep 2 }
+"their Explorer: $((Theirs | ForEach-Object { "$($_.Id) in session $($_.SessionId), rights $([User]::Level($_.Id))" }) -join ', ')"; qwinsta
+if (Theirs) {
+  Start-Sleep 12; Shot "b-outer"
+  $a = New-ScheduledTaskAction -Execute "C:\Program Files\PowerShell\7\pwsh.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File $d\inner.ps1"
+  $who = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\wtest" -LogonType Interactive -RunLevel Limited
+  Register-ScheduledTask wprobe -Action $a -Principal $who -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null; Start-ScheduledTask wprobe
+  foreach ($i in 1..130) { if (Test-Path "$d\done.txt") { break }; Start-Sleep 2; if ($i -eq 20) { Shot "c-outer" } }
+  "finished: $(Test-Path "$d\done.txt"); task: $((Get-ScheduledTaskInfo wprobe).LastTaskResult)"; Shot "d-outer"
+  "---- inner"; Get-Content "$d\inner.txt" -ErrorAction SilentlyContinue
+  "---- live"; Get-Content "$d\live.txt" -ErrorAction SilentlyContinue
+  $sid = (Theirs | Select-Object -First 1).SessionId; if ($sid) { logoff $sid }; Start-Sleep 3
+}
+Stop-Process $m -Force -ErrorAction SilentlyContinue
+
+"==== An Explorer with a user's rights in an administrator's session, as in the features test"
 function Try-It($when) {
   foreach ($who in "admin", "user") {
     $n = (Get-Content $Log -ErrorAction SilentlyContinue).Count; $t = [Diagnostics.Stopwatch]::StartNew()
     if ($who -eq "admin") { $q = Start-Process $Exe -ArgumentList "--check-glass" -PassThru; $null = $q.Handle } else { $q = Get-Process -Id ([User]::Start("`"$Exe`" --check-glass")); $null = $q.Handle }
-    $done = $q.WaitForExit(9000); $ms = $t.ElapsedMilliseconds; $c = if ($done) { $q.ExitCode } else { "hangs" }; if (-not $done) { Stop-Process $q -Force }
-    $l = @(Get-Content $Log -ErrorAction SilentlyContinue | Select-Object -Skip $n) -join " // "
-    "$when, ${who}: $(if ($c -eq 0) { 'works' } else { "no ($c)" }) after $ms ms  $l"
+    $null = $q.WaitForExit(9000); "$when, ${who}: exit $($q.ExitCode) after $($t.ElapsedMilliseconds) ms  $(@(Get-Content $Log -ErrorAction SilentlyContinue | Select-Object -Skip $n) -join ' // ')"
   }
 }
-function Shell { $x = Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1; if ($x) { "Explorer $([User]::Level($x.Id)), taskbar $([U]::Tray() -ne [IntPtr]::Zero); capture service: $((Get-Service 'CaptureService*' | ForEach-Object { "$($_.Name) $($_.Status)" }) -join ', ')" } else { "no Explorer" } }
-"---- as it is"; Shell; Try-It "as it is"; Try-It "again"
-"---- without Explorer"; Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1; Shell; Try-It "none"
-Start-Sleep 3; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
-"---- a new one with an administrator's rights"; $t0 = Get-Date; foreach ($s in 1, 4, 8, 15, 25) { while (((Get-Date) - $t0).TotalSeconds -lt $s) { Start-Sleep -Milliseconds 100 }; Shell; Try-It "$s s after its start" }
-"---- a new one with a user's rights"; Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3; Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; [User]::Start("$env:SystemRoot\explorer.exe") | Out-Null
-$t0 = Get-Date; foreach ($s in 2, 6, 12, 20, 40) { while (((Get-Date) - $t0).TotalSeconds -lt $s) { Start-Sleep -Milliseconds 100 }; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { "gone again"; [User]::Start("$env:SystemRoot\explorer.exe") | Out-Null; Start-Sleep 3 }; Shell; Try-It "$s s after its start" }
-Get-Service 'Capture*' | Format-Table Name, Status, StartType | Out-String
+Try-It "before"
+Set-ItemProperty "HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/Winlogon" AutoRestartShell 0
+Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3; Try-It "without one"
+foreach ($try in 1..4) {
+  [User]::Start("$env:SystemRoot\explorer.exe") | Out-Null
+  foreach ($i in 1..12) { Start-Sleep 1; if ([U]::Tray() -ne [IntPtr]::Zero) { break } }
+  Start-Sleep 6; $x = Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($x) { "try ${try}: Explorer $([User]::Level($x.Id)), taskbar $([U]::Tray() -ne [IntPtr]::Zero)"; Try-It "try $try"; Start-Sleep 10; Try-It "try $try, later" } else { "try ${try}: it did not stay" }
+}
+Get-WinEvent -FilterHashtable @{ LogName = "Application"; Level = 2; StartTime = (Get-Date).AddMinutes(-9) } -ErrorAction SilentlyContinue | Select-Object -First 12 | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $(($_.Message -replace '\s+', ' ').Substring(0, [Math]::Min(300, ($_.Message -replace '\s+', ' ').Length)))" }
 "finished"
+Copy-Item "$d\shots\*.png" $Out -ErrorAction SilentlyContinue
+Finish

@@ -199,6 +199,9 @@ Check "dock: jump lists are read" ("$(Last-Log 'jump list of')" -match "Recent P
 # Down past the window and the project to the task
 foreach ($i in 1..3) { Key 0x28; Start-Sleep -Milliseconds 80 }; Key 0x0D; Start-Sleep 3
 Check "dock: choosing a task runs it" ($null -ne (Get-Process charmap -ErrorAction SilentlyContinue))
+$map = Get-Process charmap -ErrorAction SilentlyContinue | Select-Object -First 1
+Check "no box of Windows' can hold up Wapples" (-not [U]::Boxes($p.Handle))
+Check "but what it opens still gets them" ($map -and [U]::Boxes($map.Handle))
 Start-Sleep 4; Move-To 960 500; Start-Sleep 0.5; Shot "33-error"
 Click (Slot "Notepad") ($H - 40) -Right; Start-Sleep 1.2; Shot "34-recent"; "$(Last-Log 'jump list of')"; Key 0x1B; Start-Sleep 0.6
 Click (Slot "Finder") ($H - 40) -Right; Start-Sleep 1.2; Shot "35-frequent"; "$(Last-Log 'jump list of')"; Key 0x1B; Start-Sleep 0.6

@@ -486,8 +486,7 @@ impl App {
                     if cx.cfg.restore.taskbar_state.is_none() {
                         self.take_over();
                     } else {
-                        taskbar::hide();
-                        self.hooks.watch_taskbar(true);
+                        self.put_away();
                     }
                     if let Some(t) = &self.cx.tray {
                         t.stay_first();
@@ -503,6 +502,20 @@ impl App {
                 self.bands.iter_mut().for_each(AppBar::register);
                 self.cx.after(Tick::Edges, 1.0);
                 self.refresh_windows();
+            }
+            Tick::TaskbarAgain => {
+                // Explorer has its taskbar long before it is done with it. What it does in the meantime can
+                // undo this, and does not always show.
+                if cx.cfg.hide_taskbar && cx.cfg.restore.taskbar_state.is_some() {
+                    if taskbar::seen() {
+                        crate::log!("the taskbar has come back");
+                        taskbar::hide();
+                    }
+                    self.settling += 1;
+                    if self.settling < 6 {
+                        cx.after(Tick::TaskbarAgain, self.settling as f64);
+                    }
+                }
             }
             Tick::Edges => {
                 if self.shell_tray != 0 {

@@ -393,9 +393,11 @@ pub fn open_app(id: &str) {
 
 /// A command line in a folder: Windows Terminal, or plain PowerShell where there is none.
 pub fn terminal(dir: &str) {
+    use std::os::windows::process::CommandExt;
     let dir = dir.trim_end_matches('\\').to_string() + "\\";
     std::thread::spawn(move || {
-        let started = std::process::Command::new("wt.exe").args(["-d", &format!("{dir}.")]).spawn();
+        let started =
+            std::process::Command::new("wt.exe").args(["-d", &format!("{dir}.")]).creation_flags(super::trouble::ITS_OWN_BOXES).spawn();
         if started.is_err() {
             open_in("powershell.exe", None, None, Some(&dir));
         }

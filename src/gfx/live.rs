@@ -287,7 +287,19 @@ struct Spot {
 
 impl Spot {
     fn new((id, place, strip): (u32, Place, Arc<Strip>)) -> Spot {
-        Spot { id, place, strip, before: vec![], primed: false, pending: false, last: None, born: Instant::now(), dull: 0, looked: None, run: None }
+        Spot {
+            id,
+            place,
+            strip,
+            before: vec![],
+            primed: false,
+            pending: false,
+            last: None,
+            born: Instant::now(),
+            dull: 0,
+            looked: None,
+            run: None,
+        }
     }
 
     /// When it may be looked at again, if that is not at once.

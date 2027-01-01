@@ -33,6 +33,7 @@ pub fn main() -> i32 {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     trouble::note_crashes();
+    trouble::no_boxes();
     match first {
         "--guardian" => {
             if let Some(pid) = args.get(1).and_then(|p| p.parse().ok()) {

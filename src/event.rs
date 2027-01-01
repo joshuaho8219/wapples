@@ -154,6 +154,8 @@ pub enum Tick {
     Widgets,
     Overlap,
     TaskbarRecheck,
+    /// See whether Explorer has shown its taskbar again while it started.
+    TaskbarAgain,
     Edges,
     SubmenuOpen,
     SaveSettings,

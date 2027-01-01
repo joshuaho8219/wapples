@@ -96,6 +96,8 @@ pub struct App {
     /// Explorer's taskbar window as last seen, or 0 while there is none, and when it went.
     shell_tray: isize,
     shell_gone: f64,
+    /// How often it has been looked at again since it was hidden.
+    settling: u32,
     /// "TaskbarCreated" broadcasts to ignore because we sent them.
     own_announce: f64,
     locked: bool,
@@ -151,6 +153,7 @@ impl App {
             guarded: false,
             shell_tray: taskbar::explorer_tray().map_or(0, id),
             shell_gone: 0.0,
+            settling: 0,
             own_announce: -10.0,
             locked: false,
             closed_by_click: -1.0,
@@ -205,9 +208,17 @@ impl App {
             // Record how to undo this before doing it.
             self.save();
             self.guard();
-            taskbar::hide();
-            self.hooks.watch_taskbar(true);
+            self.put_away();
         }
+    }
+
+    /// Hide Explorer's taskbar and see that it stays hidden. Explorer may still be starting.
+    pub(super) fn put_away(&mut self) {
+        // Listening comes first, so that nothing can happen in between.
+        self.hooks.watch_taskbar(true);
+        taskbar::hide();
+        self.settling = 0;
+        self.cx.after(Tick::TaskbarAgain, 1.0);
     }
 
     /// See to it that someone puts Windows back even if this process is killed.

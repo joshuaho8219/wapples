@@ -62,6 +62,11 @@ pub fn hide() {
     rehide();
 }
 
+/// Whether any of Explorer's taskbars can be seen.
+pub fn seen() -> bool {
+    all_trays().into_iter().any(|h| unsafe { IsWindowVisible(h).as_bool() })
+}
+
 /// Explorer shows its taskbar again after some events; put it away without touching its settings.
 pub fn rehide() {
     for h in all_trays() {

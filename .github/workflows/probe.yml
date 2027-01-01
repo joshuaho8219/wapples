@@ -46,10 +46,10 @@ jobs:
           - { name: rights-old, on: windows-2022 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: wapples }
       - shell: pwsh
-        run: ./tests/windows/probe.ps1 -Exe wapples.exe
+        run: ./tests/windows/probe.ps1 -Exe wapples.exe -Out shots

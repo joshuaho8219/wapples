@@ -79,8 +79,9 @@ pub fn set_locks(on: bool) {
 
 /// Show it now, or the window to set it up in.
 pub fn run(path: &str, set_up: Option<isize>) {
+    use std::os::windows::process::CommandExt;
     let arg = set_up.map_or("/s".to_string(), |h| format!("/c:{h}"));
-    if let Err(e) = std::process::Command::new(path).arg(arg).spawn() {
+    if let Err(e) = std::process::Command::new(path).arg(arg).creation_flags(crate::sys::trouble::ITS_OWN_BOXES).spawn() {
         crate::log!("screen saver {path}: {e}");
     }
 }

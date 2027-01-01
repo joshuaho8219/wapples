@@ -62,6 +62,20 @@ fn places(at: &[u64]) -> String {
     at.iter().take_while(|a| **a != 0).map(|a| name(*a)).collect::<Vec<_>>().join(" ")
 }
 
+// ---- Windows' own message boxes ---------------------------------------------------------------------
+
+/// Programs such as desktop gadgets have Windows load parts of theirs into every other program. Should that
+/// fail, Windows by default says so in a box, and whatever they were loaded into waits for an answer. This
+/// has it fail without a word, as it does in Explorer. Programs that are opened from here are not affected.
+pub fn no_boxes() {
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS);
+    }
+}
+
+/// For starting a program in some other way than through the shell, which sees to this by itself.
+pub const ITS_OWN_BOXES: u32 = CREATE_DEFAULT_ERROR_MODE.0;
+
 // ---- Crashes ----------------------------------------------------------------------------------------
 
 /// Have the log say where, should this process crash.

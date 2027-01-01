@@ -105,12 +105,14 @@ fn proven() -> bool {
         let here = format!("{} on {}.{part}{range}{from}: ", env!("CARGO_PKG_VERSION"), win::os_build());
         let file = crate::settings::cache_dir().join("mirror.txt");
         let known = known(&std::fs::read_to_string(&file).unwrap_or_default(), &here);
-        let good = known == Some(0) || known.is_none_or(|n| n < TRIES) && {
-            let good = tried();
-            crate::log!("the compositor {} glass with views of what is behind it", if good { "provides" } else { "cannot provide" });
-            let _ = std::fs::write(&file, if good { format!("{here}works") } else { format!("{here}failed {}", known.unwrap_or(0) + 1) });
-            good
-        };
+        let good = known == Some(0)
+            || known.is_none_or(|n| n < TRIES) && {
+                let good = tried();
+                crate::log!("the compositor {} glass with views of what is behind it", if good { "provides" } else { "cannot provide" });
+                let _ =
+                    std::fs::write(&file, if good { format!("{here}works") } else { format!("{here}failed {}", known.unwrap_or(0) + 1) });
+                good
+            };
         STATE.store(if good { GOOD } else { BAD }, Release);
     }
     STATE.load(Acquire) == GOOD
@@ -122,7 +124,9 @@ fn bright() -> bool {
         unsafe {
             let f: IDXGIFactory1 = CreateDXGIFactory1()?;
             let hdr = |o: IDXGIOutput| {
-                o.cast::<IDXGIOutput6>().and_then(|o| o.GetDesc1()).is_ok_and(|d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+                o.cast::<IDXGIOutput6>()
+                    .and_then(|o| o.GetDesc1())
+                    .is_ok_and(|d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
             };
             let all = (0..).map_while(|i| f.EnumAdapters1(i).ok()).flat_map(|a| (0..).map_while(move |i| a.EnumOutputs(i).ok()));
             Ok(all.into_iter().any(hdr))
@@ -362,7 +366,9 @@ impl Mirror {
 fn somebody_there() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-    unsafe { GetLastInputInfo(&mut i).as_bool() && windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) < 60_000 }
+    unsafe {
+        GetLastInputInfo(&mut i).as_bool() && windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) < 60_000
+    }
 }
 
 /// Sleep until the bell rings, and do what every thread with windows has to.
@@ -608,7 +614,8 @@ impl Studio {
 
             let item: GraphicsCaptureItem = self.items.CreateForWindow(pane.0)?;
             let size = SizeInt32 { Width: w, Height: h };
-            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&self.device, DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, size)?;
+            let pool =
+                Direct3D11CaptureFramePool::CreateFreeThreaded(&self.device, DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, size)?;
             let session = pool.CreateCaptureSession(&item)?;
             let _ = session.SetIsCursorCaptureEnabled(false);
             let _ = session.SetIsBorderRequired(false);

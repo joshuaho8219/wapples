@@ -34,7 +34,17 @@ fn picture() -> windows::core::Result<(u32, u32, Vec<u8>)> {
     unsafe {
         let (mut d, mut c) = (None, None);
         let flags = D3D11_CREATE_DEVICE_FLAG(0);
-        D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), flags, None, D3D11_SDK_VERSION, Some(&mut d), None, Some(&mut c))?;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            flags,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut d),
+            None,
+            Some(&mut c),
+        )?;
         let (d, c): (ID3D11Device, ID3D11DeviceContext) = (d.ok_or(E_FAIL)?, c.ok_or(E_FAIL)?);
         let output: IDXGIOutput1 = d.cast::<IDXGIDevice>()?.GetAdapter()?.EnumOutputs(0)?.cast()?;
         let dup = output.DuplicateOutput(&d)?;
@@ -53,7 +63,13 @@ fn picture() -> windows::core::Result<(u32, u32, Vec<u8>)> {
             let tex: ID3D11Texture2D = res.ok_or(E_FAIL)?.cast()?;
             let mut t = D3D11_TEXTURE2D_DESC::default();
             tex.GetDesc(&mut t);
-            let t = D3D11_TEXTURE2D_DESC { Usage: D3D11_USAGE_STAGING, BindFlags: 0, MiscFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, ..t };
+            let t = D3D11_TEXTURE2D_DESC {
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                MiscFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..t
+            };
             let mut st = None;
             d.CreateTexture2D(&t, None, Some(&mut st))?;
             let st = st.ok_or(E_FAIL)?;
