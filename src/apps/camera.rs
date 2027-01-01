@@ -259,7 +259,7 @@ impl App for Booth {
             let k = (view.w / *w as f32).min(view.h / *h as f32);
             let r = Rect::from_center(view.cx(), view.cy(), *w as f32 * k, *h as f32 * k);
             let m = if self.prefs.mirror { [-k, 0.0, 0.0, k, r.right(), r.y] } else { [k, 0.0, 0.0, k, r.x, r.y] };
-            ui.c.picture(b, &m);
+            ui.c.live(b, &m);
         }
         if let Some(t) = &self.why {
             let (a, b) = t.words("camera");

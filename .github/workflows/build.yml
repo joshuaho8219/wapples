@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [apps]
+        test: [desktop, features, frames, icons, finder, apps]
     name: ${{ matrix.test }}
     runs-on: windows-latest
     timeout-minutes: 15

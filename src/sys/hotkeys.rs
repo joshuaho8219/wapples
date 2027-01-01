@@ -20,6 +20,8 @@ pub const PICTURE: u32 = 4;
 /// Which of them are wanted, and whom to tell.
 static WANTED: AtomicU32 = AtomicU32::new(0);
 static TO: AtomicIsize = AtomicIsize::new(0);
+/// The key that was of use and has not been let go since. It repeats for as long as it is held.
+static HELD: AtomicU32 = AtomicU32::new(0);
 
 pub struct Keys(u32);
 
@@ -56,6 +58,9 @@ impl Drop for Keys {
 unsafe extern "system" fn seen(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
     let down = wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN;
+    if code == HC_ACTION as i32 && !down && HELD.load(Relaxed) == k.vkCode {
+        HELD.store(0, Relaxed);
+    }
     if code == HC_ACTION as i32 && down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_I | VK_S | VK_ESCAPE) {
         let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
         let (win, ctrl, shift, alt) = (held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU));
@@ -66,6 +71,9 @@ unsafe extern "system" fn seen(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             _ => 0,
         };
         if which & WANTED.load(Relaxed) != 0 {
+            if HELD.swap(k.vkCode, Relaxed) == k.vkCode {
+                return LRESULT(1);
+            }
             if win {
                 // Or else Windows would take it that the Windows key was pressed by itself.
                 let key = |flags| INPUT {

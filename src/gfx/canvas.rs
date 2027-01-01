@@ -167,10 +167,18 @@ impl<'a> Canvas<'a> {
 
     /// Draw a picture turned, flipped or sized by `m`, which goes from its pixels to DIPs.
     pub fn picture(&self, b: &ID2D1Bitmap1, m: &[f32; 6]) {
-        let k = self.scale;
         // Far apart pixels are to be seen as what they are, and everything else as smooth as can be.
-        let big = (m[0] * m[3] - m[1] * m[2]).abs().sqrt() * k;
-        let how = if big > 3.0 { D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR } else { D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+        let big = (m[0] * m[3] - m[1] * m[2]).abs().sqrt() * self.scale;
+        self.place(b, m, if big > 3.0 { D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR } else { D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC });
+    }
+
+    /// The same for one that is gone in an instant, as in a film.
+    pub fn live(&self, b: &ID2D1Bitmap1, m: &[f32; 6]) {
+        self.place(b, m, D2D1_INTERPOLATION_MODE_LINEAR);
+    }
+
+    fn place(&self, b: &ID2D1Bitmap1, m: &[f32; 6], how: D2D1_INTERPOLATION_MODE) {
+        let k = self.scale;
         unsafe {
             let t = Matrix3x2 { M11: m[0] * k, M12: m[1] * k, M21: m[2] * k, M22: m[3] * k, M31: m[4] * k, M32: m[5] * k };
             self.gpu.dc.SetTransform(&t);

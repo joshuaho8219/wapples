@@ -20,6 +20,9 @@ pub enum Told {
     Page(u32, Pixels),
 }
 
+/// Pages this wide are for the sidebar.
+pub const SMALL: u32 = 200;
+
 enum Ask {
     Password(String),
     Page(u32, u32),
@@ -80,7 +83,8 @@ impl Pdf {
                 for a in next.into_iter().chain(todo.try_iter()) {
                     if let Ask::Page(p, w) = a {
                         // Only the latest size that a page was asked for in matters, and the latest page most.
-                        queue.retain(|q| q.0 != p);
+                        // Its picture in the sidebar is another matter.
+                        queue.retain(|q| q.0 != p || (q.1 <= SMALL) != (w <= SMALL));
                         queue.push_front((p, w));
                     }
                 }

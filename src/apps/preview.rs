@@ -9,7 +9,7 @@ use crate::logic::edits::*;
 use crate::logic::files::{ending, file_name, natural, parent};
 use crate::logic::pixels::Pixels;
 use crate::sys::ocr::{self, Word};
-use crate::sys::pdf::{Pdf, Told};
+use crate::sys::pdf::{self, Pdf, Told};
 use crate::ui::kit::*;
 use crate::ui::menu::Item;
 use crate::ui::pics::Pics;
@@ -872,7 +872,7 @@ impl Preview {
                 let p = k.small.get(&(i as u32)).cloned();
                 if p.is_none() && !k.asked.contains_key(&(i as u32 + 1_000_000)) {
                     k.asked.insert(i as u32 + 1_000_000, 0);
-                    k.pdf.page(i as u32, 200);
+                    k.pdf.page(i as u32, pdf::SMALL);
                 }
                 p
             } else {
@@ -1227,7 +1227,7 @@ impl App for Preview {
                     }
                     Told::Page(n, px) => {
                         if let Ok(p) = image::to_bitmap(&px, &cx.gpu) {
-                            if px.w == 200 {
+                            if px.w <= pdf::SMALL {
                                 b.small.insert(n, p);
                             } else {
                                 b.drawn.insert(n, (p, px.w));

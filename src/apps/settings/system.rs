@@ -152,17 +152,22 @@ pub fn software(m: &Model) -> Vec<G> {
 
 pub fn find_storage(m: &mut Model) {
     m.find("disks", disks::disks, |m, v| m.f.disks = Some(v));
-    if m.f.fill.is_empty() {
-        let tell = m.teller();
+    if !m.f.filled && !m.finding("fill") {
+        m.f.fill.clear();
+        let (tell, here) = (m.teller(), m.while_here());
         m.find(
             "fill",
             move || {
-                disks::fill(|k, n| {
-                    tell(Box::new(move |m: &mut Model| m.f.fill.push((k, n))));
-                    true
-                })
+                disks::fill(|k, n| tell(Box::new(move |m: &mut Model| m.f.fill.push((k, n)))), &here);
+                here()
             },
-            |_, _| {},
+            |m, all| {
+                m.f.filled = all;
+                // It was left and come back to, all while this was going on.
+                if !all && m.here.page == "storage" {
+                    m.stale = Some(crate::sys::win::now());
+                }
+            },
         );
     }
 }

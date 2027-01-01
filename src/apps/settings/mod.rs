@@ -119,6 +119,9 @@ impl SystemSettings {
     /// Show the page that is the present one now.
     fn enter(&mut self) {
         let w = self.been[self.at].clone();
+        if w != self.m.here {
+            self.m.visit.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         self.m.here = w;
         (self.m.binding, self.m.filter, self.reveal) = (None, String::new(), true);
         self.look();

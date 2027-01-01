@@ -69,6 +69,15 @@ pub struct Film {
     pub rx: Receiver<Said>,
 }
 
+/// Why a file cannot be played, in words.
+pub fn why(n: u32) -> (String, String) {
+    if super::pc::sound::ports(false).is_empty() {
+        return ("There is nothing to play sound with".into(), "Plug in speakers or headphones, and try again.".into());
+    }
+    let more = "If it is in a rare format, an extension from the Microsoft Store may help.";
+    (format!("Windows cannot play this file ({n})"), more.into())
+}
+
 impl Film {
     pub fn open(gpu: &Gpu, path: &str, window: isize) -> Result<Film> {
         unsafe {
@@ -85,7 +94,9 @@ impl Film {
             }
             a.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
             let f: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
-            let e = f.CreateInstance(0, &a)?;
+            // Without this, it looks for speakers for seconds where there are none.
+            let mute = if super::pc::sound::ports(false).is_empty() { MF_MEDIA_ENGINE_FORCEMUTE.0 as u32 } else { 0 };
+            let e = f.CreateInstance(mute, &a)?;
             e.SetSource(&BSTR::from(path))?;
             e.Play()?;
             Ok(Film { e, _card: card, frame: None, rx })

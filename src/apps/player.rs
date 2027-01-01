@@ -498,9 +498,8 @@ impl App for Player {
                 }
                 Said::Failed(n) => {
                     self.film = None;
-                    self.broken = Some(format!(
-                        "Windows cannot play this file ({n}). If it is a film in a rare format, an extension from the Microsoft Store may help."
-                    ));
+                    let (a, b) = crate::sys::film::why(n);
+                    self.broken = Some(format!("{a}.\n{b}"));
                     break;
                 }
                 Said::Ended if !self.repeat && self.is_music() => self.step(cx, 1),

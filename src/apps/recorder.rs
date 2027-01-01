@@ -528,8 +528,9 @@ impl App for Recorder {
                 }
                 Said::Ended => (self.film, self.from) = (None, 0.0),
                 Said::Failed(n) => {
-                    crate::log!("playing: {n}");
                     self.film = None;
+                    let (title, text) = crate::sys::film::why(n);
+                    st.ask(Alert { about: TOLD, title, text, buttons: vec![("OK".into(), Tone::Main)], ..Default::default() });
                 }
                 _ => {}
             }

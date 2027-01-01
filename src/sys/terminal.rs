@@ -4,8 +4,10 @@
 
 use std::path::PathBuf;
 
-/// PowerShell and the command prompt, by the names that Terminal gives them everywhere.
-const PROFILES: [&str; 2] = ["{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "{0caa0dad-35be-5f56-a8ff-afceeeaa6101}"];
+/// PowerShell, the command prompt and the newer PowerShell, by the names that Terminal gives them
+/// everywhere. Any that is not there is passed over.
+const PROFILES: [&str; 3] =
+    ["{61c54bbd-c2c6-5271-96e7-009a87ff44bf}", "{0caa0dad-35be-5f56-a8ff-afceeeaa6101}", "{574e775e-4f2a-5b96-ac1e-a2962a402336}"];
 
 const LIGHT: [&str; 20] = [
     "#FFFFFF", "#1D1D1F", "#3B82F6", "#CFE3FF", "#1D1D1F", "#C4352B", "#2E8B3D", "#9A6B00", "#2563EB", "#9B3FB5", "#0E7C86", "#8E8E93",
@@ -94,7 +96,7 @@ mod tests {
     #[test]
     fn what_is_offered_is_complete() {
         let v: serde_json::Value = serde_json::from_str(&fragment()).unwrap();
-        assert_eq!(v["profiles"].as_array().unwrap().len(), 2);
+        assert_eq!(v["profiles"].as_array().unwrap().len(), 3);
         for s in v["schemes"].as_array().unwrap() {
             assert!(NAMES.iter().all(|n| s[n].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#'))));
         }

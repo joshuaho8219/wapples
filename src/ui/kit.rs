@@ -945,6 +945,15 @@ impl Pane {
         self.win.place(irect(r.l, r.t, r.l + (w * k).round() as i32, r.t + (h * k).round() as i32));
     }
 
+    /// Take on the size that the app would like, if it has a wish.
+    fn fit_app(&mut self, cx: &mut Ctx) {
+        if let Some((w, h)) = self.app.resized() {
+            self.resize(w, h);
+            let _ = self.win.fit(&cx.gpu, self.win.scale);
+            (self.plate, self.dirty) = (None, true);
+        }
+    }
+
     /// Fill the whole screen, or go back to how it was.
     pub fn toggle_full(&mut self) {
         let h = self.win.hwnd;
@@ -1248,14 +1257,13 @@ impl Pane {
             (self.stamp, self.plate) = (cx.back.stamp, None);
             self.dirty |= self.spec.look == Look::Glass;
         }
+        self.fit_app(cx);
         if busy || self.dirty {
             self.dirty = false;
             // Much of what is shown follows from what was just clicked, so that takes a second pass.
             // What moves by itself is drawn again and again, until it says no more that it does.
             self.dirty |= self.draw(cx);
-            if let Some((w, h)) = self.app.resized() {
-                self.resize(w, h);
-            }
+            self.fit_app(cx);
             self.sync_menu();
             self.placed();
             self.unsaid = true;

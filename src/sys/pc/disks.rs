@@ -132,7 +132,7 @@ fn on_disk(m: &std::fs::Metadata) -> u64 {
 }
 
 /// Weigh everything on the disk that Windows is on, one kind after the other, without getting in the way.
-pub fn fill(mut told: impl FnMut(Kind, u64) -> bool) {
+pub fn fill(mut told: impl FnMut(Kind, u64), go_on: impl Fn() -> bool) {
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
     }
@@ -148,12 +148,13 @@ pub fn fill(mut told: impl FnMut(Kind, u64) -> bool) {
                     let in_cloud = k != Kind::Cloud && cloud.as_ref().is_some_and(|c| low.starts_with(c.as_str()));
                     low.starts_with(&home) && !in_cloud
                 };
-                k.places().iter().filter(|p| here(p)).map(|p| weigh(Path::new(p), &|| true)).sum()
+                k.places().iter().filter(|p| here(p)).map(|p| weigh(Path::new(p), &go_on)).sum()
             }
         };
-        if !told(k, n) {
+        if !go_on() {
             return;
         }
+        told(k, n);
     }
 }
 

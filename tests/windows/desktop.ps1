@@ -154,10 +154,12 @@ Check "work area back after quit" ([U]::Work() -eq $work0)
 Shot "17-after-quit"
 
 # Second run: light mode, a built-in wallpaper, and a tidy desktop
-Set-Theme 1
+Set-Theme 1; $apps | ForEach-Object { try { $_ | Stop-Process -Force } catch {} }
 foreach ($pr in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -notin "explorer", "notepad", "wapples" }) { [U]::ShowWindow($pr.MainWindowHandle, 6) | Out-Null }
 $sf = "$env:APPDATA/Wapples/settings.json"; $j = Get-Content $sf -Raw | ConvertFrom-Json
-$j.wallpaper.theme = "orchard"; $j | ConvertTo-Json -Depth 8 | Set-Content $sf -Encoding utf8
+$j.wallpaper.theme = "orchard"
+$j.dock.pins = @($j.dock.pins) + @(foreach ($a in "TextEdit/textedit", "Preview/preview", "QuickTime Player/player", "Photo Booth/camera", "Voice Memos/recorder", "Clock/clock", "Calculator/calculator", "System Settings/settings") { $q = $a.Split("/"); @{ name = $q[0]; path = $Exe; args = "--app $($q[1])"; aumid = "" } })
+$j | ConvertTo-Json -Depth 8 | Set-Content $sf -Encoding utf8
 
 # Something worth looking at, for the picture in the README
 $x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { Close-It $x }
@@ -177,10 +179,14 @@ Scene "Above the clouds" "#1B3A6B" "#9CC9F0" 700 "#5D7FA8" 480; Scene "Lemon gar
 
 # Forced kill: only the guardian can put things right
 $p = Start-Process $Exe -PassThru; Start-Sleep 7
-$n.Refresh(); [U]::MoveWindow($n.MainWindowHandle, 130, 400, 720, 520, $true) | Out-Null; [U]::SetForegroundWindow($n.MainWindowHandle) | Out-Null; Start-Sleep 1
-Write-Keys "Lake Garda{ENTER}{ENTER}Friday: train to Riva, dinner by the harbour{ENTER}Saturday: the path to Limone, back by boat{ENTER}Sunday: lemon garden, old town, home"
+"Lake Garda`r`n`r`nFriday: train to Riva, dinner by the harbour`r`nSaturday: the path to Limone, back by boat`r`nSunday: lemon garden, old town, home" | Set-Content "$trip/Plan.txt"
 Start-Process $Exe -ArgumentList "--files", "`"$trip`""; Until { [U]::Find("WapplesFinder") -ne [IntPtr]::Zero } 12 | Out-Null; Start-Sleep 2
-$x = [U]::Find("WapplesFinder"); [U]::MoveWindow($x, 560, 110, 1010, 610, $true) | Out-Null; [U]::SetForegroundWindow($x) | Out-Null
+$x = [U]::Find("WapplesFinder"); [U]::MoveWindow($x, 250, 76, 1010, 600, $true) | Out-Null
+foreach ($a in @("textedit", 96, 500, 620, 420, "$trip\Plan.txt"), @("settings", 860, 250, 890, 690, "appearance")) {
+  Start-Process $Exe -ArgumentList "--app", $a[0], "`"$($a[5])`""; $c = "WapplesApp.$($a[0])"; Until { [U]::Find($c) -ne [IntPtr]::Zero } 12 | Out-Null; Start-Sleep 1.5
+  [U]::MoveWindow([U]::Find($c), $a[1], $a[2], $a[3], $a[4], $true) | Out-Null; Start-Sleep 0.5
+}
+Check "apps of ours in the dock" ((Slot "System Settings") -gt 0 -and (Slot "Voice Memos") -gt 0)
 Start-Sleep 2; foreach ($dx in 150, 90, 40, 6) { Move-To ($cx - $dx) ($H - 40); Start-Sleep -Milliseconds 70 }
 Start-Sleep -Milliseconds 330; Shot "18-wallpaper"; Move-To 900 300; Start-Sleep 1
 Check "taskbar hidden again" (-not [U]::Taskbar())
@@ -190,6 +196,6 @@ Check "taskbar back after a crash" ([U]::Taskbar() -eq $tb0)
 Check "work area back after a crash" ([U]::Work() -eq $work0)
 Shot "19-after-kill"
 
-$apps | ForEach-Object { try { $_ | Stop-Process -Force } catch {} }
+Get-Process wapples -ErrorAction SilentlyContinue | Stop-Process -Force
 Finish
 exit $script:fail

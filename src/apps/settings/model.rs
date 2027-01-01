@@ -11,6 +11,7 @@ use crate::sys::{core, dialogs};
 use crate::ui::kit::{tag, Alert, Id, Tone};
 use crate::ui::pics::Pics;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -58,6 +59,8 @@ pub struct Facts {
     pub about: Option<about::About>,
     pub disks: Option<Vec<disks::Disk>>,
     pub fill: Vec<(disks::Kind, u64)>,
+    /// That is all of them.
+    pub filled: bool,
     pub login: Option<Vec<login::Item>>,
     pub programs: Option<Vec<programs::Program>>,
     pub clock: Option<time::Clock>,
@@ -113,6 +116,8 @@ pub struct Model {
     pub close: bool,
     /// When to look at everything on the page again.
     pub stale: Option<f64>,
+    /// Counts the pages opened, so that nobody works for one that is not there any more.
+    pub visit: Arc<AtomicUsize>,
     busy: HashSet<&'static str>,
     tx: Sender<Then>,
     rx: Receiver<Then>,
@@ -174,6 +179,7 @@ impl Model {
             binding: None,
             close: false,
             stale: None,
+            visit: Arc::default(),
             busy: HashSet::new(),
             tx,
             rx,
@@ -211,6 +217,12 @@ impl Model {
 
     pub fn finding(&self, name: &str) -> bool {
         self.busy.contains(name)
+    }
+
+    /// For a worker that takes long: whether the page it works for is still open.
+    pub fn while_here(&self) -> impl Fn() -> bool + Send + 'static {
+        let (v, n) = (self.visit.clone(), self.visit.load(Ordering::Relaxed));
+        move || v.load(Ordering::Relaxed) == n
     }
 
     /// For a worker that has something to tell before it is done.

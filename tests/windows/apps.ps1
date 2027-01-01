@@ -129,7 +129,7 @@ New-Pdf "$docs/paper.pdf" "0.9 0.2 0.2", "0.1 0.3 0.8"; $t = Open-App "preview" 
 
 # ---- The player. The film is orange for four seconds, and blue for another four
 function Plays($color, $secs = 15) { $t0 = Get-Date; $ok = Until { Like (Middle (App "player") 0.9 0.3) $color } $secs; Write-Host "$color after $([int]((Get-Date) - $t0).TotalMilliseconds) ms"; $ok }
-$t = Open-App "player" "$PSScriptRoot\film.mp4"; $ok = Plays "240,138,46"; Shot "19-film"; Check "the player plays a film" ($ok -and (Plays "29,78,216" 8)); "in $([U]::Inside($t))"; Shut "player"
+$t = Open-App "player" "$PSScriptRoot\film.mp4"; $ok = Plays "240,138,46"; Shot "19-film"; $q = Get-Process -Id (Pid-Of $t); $c = Spent $q; Start-Sleep 2; "player: $(Memory $q); $(Since $q $c) ms of CPU in 2 s"; Check "the player plays a film" ($ok -and (Plays "29,78,216" 8)); "in $([U]::Inside($t))"; Shut "player"
 $env:WAPPLES_FILM = "card"; $t = Open-App "player" "$PSScriptRoot\film.mp4"; $ok = Plays "240,138,46"; Shot "19b-film-on-card"; Check "and by way of the graphics card" $ok; Shut "player"; $env:WAPPLES_FILM = ""
 $t = Open-App "player" "$PSScriptRoot\turned.mp4"; $ok = Plays "224,32,32"; Start-Sleep 0.5; Shot "20-film-turned"; $f = [int[]]([U]::Inside($t).Split(",")); $low = Pixel ([int](($f[0] + $f[2]) / 2)) ($f[3] - 7); "turned film in $($f -join ','): top $(Middle $t 0.5 0.35), bottom $(Middle $t 0.5 0.6), edge $low"
 Check "one that was taken sideways stands upright" ($ok -and (Like (Middle $t 0.5 0.6) "32,160,32")); Check "and fills its window" (Like $low "32,160,32"); Shut "player"
