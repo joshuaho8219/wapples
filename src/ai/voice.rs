@@ -117,6 +117,30 @@ impl Drop for Ears {
     }
 }
 
+/// What the microphone hears, piece by piece, from a thread that does nothing else. It is open until nobody wants
+/// to hear any more of that.
+fn microphone() -> Receiver<std::result::Result<Vec<i16>, String>> {
+    let (to, from) = channel();
+    let run = move || {
+        let words = |e: &Error| {
+            let (a, b) = trouble(e).words("microphone");
+            format!("{a}. {b}")
+        };
+        let mut mic = match Mic::open(RATE) {
+            Ok(m) => m,
+            Err(e) => return drop(to.send(Err(words(&e)))),
+        };
+        let mut next = Ok(vec![]);
+        while to.send(next).is_ok() {
+            std::thread::sleep(Duration::from_millis(30));
+            let mut s = vec![];
+            next = mic.read(&mut s).map(|_| s).map_err(|e| words(&e));
+        }
+    };
+    let _ = std::thread::Builder::new().name("wapples-mic".into()).spawn(run);
+    from
+}
+
 struct Listener {
     out: Sender<Heard>,
     core: isize,
@@ -168,21 +192,21 @@ impl Listener {
 
     /// Listen to the microphone. `on` is for going on after a pause.
     fn listen(&mut self, on: bool) -> std::result::Result<(), String> {
-        let words = |e: &Error| {
-            let (a, b) = trouble(e).words("microphone");
-            format!("{a}. {b}")
-        };
-        let mut mic = Mic::open(RATE).map_err(|e| words(&e))?;
+        let mic = microphone();
+        // The first thing it says is that it is open.
+        mic.recv().unwrap_or(Err(String::new()))?;
         self.tell(Heard::Open);
         // Somebody who dictates pauses to think, and somebody who asks is done soon.
         let (pause, wait) = if on { (0.8, 3600.0) } else { (1.0, 7.0) };
         let (mut ear, mut sound, mut any) = (Ear::new(RATE, pause, wait), vec![], false);
         let (begun, mut since) = (Instant::now(), Instant::now());
         let r = loop {
-            std::thread::sleep(Duration::from_millis(30));
             let from = sound.len();
-            if let Err(e) = mic.read(&mut sound) {
-                break Err(words(&e));
+            match mic.recv_timeout(Duration::from_millis(200)) {
+                Ok(Ok(s)) => sound.extend(s),
+                Ok(Err(e)) => break Err(e),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break Err("The microphone does not answer any more".into()),
             }
             let t = ear.add(&sound[from..]);
             self.level.store(ear.level.to_bits(), Relaxed);
@@ -199,7 +223,7 @@ impl Listener {
                         drop(mic);
                         break Ok(Some(piece));
                     }
-                    // It goes on listening meanwhile: the microphone keeps what it hears for a moment.
+                    // What is said meanwhile is not lost: somebody else is at the microphone.
                     any = true;
                     self.write(&piece)?;
                     sound.clear();
@@ -325,6 +349,10 @@ impl Voice {
             let play = std::thread::spawn(move || {
                 while let Ok((when, sound)) = next.recv() {
                     if let Some(s) = sound.filter(|_| hush.load(Acquire) == when) {
+                        if crate::log::verbose() {
+                            let long = ears::heard(&s).map_or(0.0, |(s, rate)| s.len() as f32 / rate.max(1) as f32);
+                            crate::log!("says something that takes {long:.1} s");
+                        }
                         if let Err(e) = play(&s, &|| hush.load(Acquire) == when) {
                             crate::log!("speaking: {e}");
                         }
@@ -441,12 +469,24 @@ impl Mouth {
     }
 }
 
+/// A short, soft sound: somebody is listening now.
+pub fn chime() {
+    const LONG: usize = RATE as usize * 22 / 100;
+    let wave = (0..LONG).map(|i| {
+        let t = i as f32 / RATE as f32;
+        // Two notes, one a fifth above the other.
+        let hz = if i < LONG / 2 { 587.3 } else { 880.0 };
+        let part = (i % (LONG / 2)) as f32 / (LONG / 2) as f32;
+        let loud = (part * 12.0).min(1.0) * (1.0 - part).powf(1.5);
+        ((t * hz * std::f32::consts::TAU).sin() * loud * 5200.0) as i16
+    });
+    let file = ears::wav(&wave.collect::<Vec<_>>(), RATE);
+    let _ = std::thread::Builder::new().name("wapples-chime".into()).spawn(move || play(&file, &|| true));
+}
+
 /// Play a sound for as long as it is wanted.
 fn play(file: &[u8], wanted: &dyn Fn() -> bool) -> Result<()> {
     let Some((sound, rate)) = ears::heard(file) else { return Err(Error::new(E_FAIL, "no sound in it")) };
-    if crate::log::verbose() {
-        crate::log!("says something that takes {:.1} s", sound.len() as f32 / rate.max(1) as f32);
-    }
     if std::env::var_os("WAPPLES_MUTE").is_some() || sound.is_empty() {
         // For tests, where nobody listens and there is nothing to play it with.
         std::thread::sleep(Duration::from_millis(50));

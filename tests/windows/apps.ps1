@@ -139,6 +139,18 @@ function Set-Timer($name) { Ask-For "clock" "timers"; Until { (App "clock") -ne 
 Ask-For "clock"; Start-Sleep 2; Shot "21-clock"; Set-Timer "Tea"; Shot "22-timer"; Shut "clock"; Check "nothing runs while it waits" (-not (Get-Process wapples | Where-Object { $_.Id -notin $p.Id, $up.Id } | Where-Object MainWindowHandle -ne 0))
 Check "a timer rings with the window closed" (Until { [U]::Titled("Tea") -ne [IntPtr]::Zero } 9); Start-Sleep 0.5; Shot "23-ring"; Hit "Tea" "Stop"; Check "until it is stopped" (Until { [U]::Titled("Tea") -eq [IntPtr]::Zero } 4)
 
+# ---- Calendar: it keeps events, and reminds of them with its window closed
+function Events($title) { @(@((Get-Content "$env:APPDATA/Wapples/calendar.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue).events) | Where-Object { $_.title -eq $title }) }
+function New-Event($title, $day, $from, $to) { Chord 0x11, 0x4E; Start-Sleep 0.6; Write-Keys $title; foreach ($f in @("Date", $day), @("From", $from), @("Until", $to)) { Hit "Calendar" $f[0]; Chord 0x11, 0x41; Write-Keys $f[1] }; Start-Sleep 0.4 }
+$t = Open-App "calendar"; Start-Sleep 0.6; New-Event "Tea with Ada" "tomorrow" "15:00" "16:30"; Shot "23b-event"; Hit "Calendar" "Save"
+$tomorrow = [int]((Get-Date).Date.AddDays(1) - [datetime]"1970-01-01").TotalDays; $ok = Until { (Events "Tea with Ada").Count -eq 1 } 6; $e = Events "Tea with Ada" | Select-Object -First 1; "an event on day $($e.day) of $tomorrow, from $($e.start) for $($e.long) minutes"
+Check "Calendar keeps an event, on its day" ($ok -and $e.day -eq $tomorrow -and $e.start -eq 900 -and $e.long -eq 90)
+# It is reminded of ten minutes before, unless somebody wants it otherwise
+if ((Get-Date).Second -gt 40) { Start-Sleep (61 - (Get-Date).Second) }
+$at = (Get-Date).AddMinutes(11); New-Event "Stand up" $at.ToString("MMMM d") $at.ToString("HH:mm") $at.AddMinutes(5).ToString("HH:mm"); Hit "Calendar" "Save"; $ok = Until { (Events "Stand up").Count -eq 1 } 6; Start-Sleep 0.5; Shot "23c-calendar"; $q = Get-Process -Id (Pid-Of $t); "Calendar: $(Memory $q)"; Shut "calendar"
+Check "and reminds of one with its window closed" ($ok -and (Until { [U]::Titled("Stand up") -ne [IntPtr]::Zero } 75)); Start-Sleep 0.6; Shot "23d-reminder"; Hit "Stand up" "Show"; Check "which leads to it" (Until { (App "calendar") -ne [IntPtr]::Zero -and [U]::Titled("Stand up") -eq [IntPtr]::Zero } 8); Start-Sleep 1
+Hit "Calendar" "Stand up"; Start-Sleep 0.5; Hit "Calendar" "Delete"; Check "and deletes it" (Until { (Events "Stand up").Count -eq 0 -and (Events "Tea with Ada").Count -eq 1 } 6); Shut "calendar"
+
 # ---- Shortcuts of Windows' own
 Chord 0x5B, 0x49; Check "Win+I opens System Settings" (Until { (App "settings") -ne [IntPtr]::Zero } 8); Start-Sleep 1; "in front: $([U]::Class([U]::GetForegroundWindow()))"; Check "in front, without the Start menu" ([U]::GetForegroundWindow() -eq (App "settings")); Shut "settings"
 Chord 0x11, 0x10, 0x1B; Check "Ctrl+Shift+Esc opens Activity Monitor" (Until { (App "activity") -ne [IntPtr]::Zero } 8); Start-Sleep 3.5; Shot "24-activity"

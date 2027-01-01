@@ -295,6 +295,10 @@ impl Thinker {
                 self.out.tell(News::Failed(e));
             }
         }
+        if self.run.is_none() {
+            // It was done without a model, so there is nothing to keep this process for.
+            self.out.tell(News::Asleep);
+        }
     }
 
     fn stopped(&self) -> bool {
@@ -352,7 +356,7 @@ impl Thinker {
         };
         let t = Instant::now();
         let mut read = true;
-        if let Some(begin) = ask("/apply-template", &Talk::warm(r.mind.small())).and_then(|s| beginning(&s)) {
+        if let Some(begin) = ask("/apply-template", &Talk::warm()).and_then(|s| beginning(&s)) {
             // The same words with the same model and engine lead to the same thoughts.
             let name = format!("{}-{:016x}.bin", r.mind.part.id, text::hash(&format!("{}{begin}", ENGINE.id)));
             let path = |what: &str| format!("/slots/{TALK}?action={what}");

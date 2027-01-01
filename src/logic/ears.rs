@@ -161,7 +161,11 @@ pub fn after_name(text: &str) -> &str {
             })
             .collect()
     };
-    let bare = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let bare = |w: &str| {
+        // "Qwen, set" may be heard as "Quinn's at".
+        let w = w.trim_end_matches("'s").trim_end_matches("\u{2019}s");
+        w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
+    };
     let hey = |w: &str| ["hey", "hi", "hay", "hei", "he", "okay", "ok", "hello", "a"].contains(&w);
     let name = |w: &str| {
         const LIKE: [&str; 18] = [

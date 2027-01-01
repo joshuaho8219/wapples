@@ -218,7 +218,11 @@ pub fn good_graphics() -> bool {
     graphics() >= 1.8
 }
 
-/// The model in use: the chosen one, or the one that suits this computer.
+/// The model in use: the chosen one, or the one that suits this computer best, as long as there is no other here
+/// that would do.
 pub fn mind(chosen: &str) -> &'static Mind {
-    crate::logic::parts::mind(chosen).unwrap_or_else(|| suited(memory(), graphics()))
+    let best = || suited(memory(), graphics());
+    let there = |m: &&Mind| store::has(&m.part);
+    crate::logic::parts::mind(chosen)
+        .unwrap_or_else(|| Some(best()).filter(there).or_else(|| MINDS.iter().rev().find(there)).unwrap_or_else(best))
 }

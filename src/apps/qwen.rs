@@ -67,6 +67,8 @@ struct Home {
     awake: bool,
     /// What it is busy with, if anything.
     busy: Option<String>,
+    /// It is to think before it answers.
+    thinks: bool,
     /// What the user has asked so far, to ask again.
     asked: Vec<String>,
     fetching: Option<Fetching>,
@@ -154,6 +156,7 @@ impl Home {
             turns: vec![],
             awake: false,
             busy: None,
+            thinks: false,
             asked: vec![],
             fetching: None,
             trouble: String::new(),
@@ -195,6 +198,9 @@ impl Home {
             Heard::Writing => self.hark = Some(Hark::Writing),
             Heard::Text(t) if self.dictating => type_out(&t),
             Heard::Text(t) => {
+                if crate::log::verbose() {
+                    crate::log!("heard: {t}");
+                }
                 let said = crate::logic::ears::after_name(&t).trim().to_string();
                 self.hark = None;
                 if said.chars().any(char::is_alphanumeric) {
@@ -257,6 +263,11 @@ impl Home {
             self.turns.push(Turn::Answer(String::new(), false, false));
         }
         self.turns.last_mut().unwrap()
+    }
+
+    /// Whether it is the user's turn to say yes or no.
+    fn asks(&self) -> bool {
+        self.turns.iter().any(|t| matches!(t, Turn::Wants(_, None)))
     }
 
     /// Nothing more comes of the last answer.
@@ -352,7 +363,7 @@ impl Home {
         self.asked.retain(|a| a != said);
         self.asked.push(said.to_string());
         (self.busy, self.awake, self.gone, self.leads) = (Some("Thinking".into()), true, None, false);
-        self.brain.tell(Order::Ask { said: said.to_string(), front: front(), own, think: false });
+        self.brain.tell(Order::Ask { said: said.to_string(), front: front(), own, think: self.thinks });
     }
 
     fn work(&mut self, way: Way, text: &str) {
@@ -401,6 +412,15 @@ fn type_out(t: &str) {
     for some in all.chunks(64) {
         unsafe { SendInput(some, size_of::<INPUT>() as i32) };
     }
+}
+
+/// The user closes the panel. What is being worked on goes on, but not aloud.
+fn shut(cx: &mut Ctx, own: isize) {
+    with(|h| {
+        h.hush();
+        h.deafen();
+    });
+    cx.cmd(Cmd::CloseWindow(own));
 }
 
 /// Whether there is everything that it cannot do without.
@@ -849,7 +869,8 @@ impl Qwen {
             return y + 40.0 - from;
         }
         // The model.
-        let names: Vec<String> = MINDS.iter().map(|m| format!("{}, {}", m.part.name, amount(m.part.size()))).collect();
+        let size = |m: &Mind| if store::has(&m.part) { "installed".into() } else { amount(m.part.size()) };
+        let names: Vec<String> = MINDS.iter().map(|m| format!("{}, {}", m.part.name, size(m))).collect();
         let cur = MINDS.iter().position(|m| m.part.id == mind.part.id).unwrap_or(0);
         ui.text("Model", rect(x, y, 60.0, 28.0), Style::new(13.0), ink.alpha(0.66));
         if let Some(n) = ui.popup(SIZE, rect(x + 64.0, y, w - 64.0, 28.0), "Model", &names, cur) {
@@ -969,17 +990,20 @@ impl Qwen {
                 self.look_around(core);
                 ui.st.take_focus(FIELD);
             }
-            Act::Menu(r) => ui.menu(
-                r,
-                true,
-                vec![
+            Act::Menu(r) => {
+                // Small models only get confused by that.
+                let able = with(|h| (!engine::mind(h.mind).small()).then_some(h.thinks)).flatten();
+                let think = able.map(|on| [Item::new("Think First", Cmd::Pick(tag("think"), 0)).checked(on), Item::separator()]);
+                let mut items: Vec<Item> = think.into_iter().flatten().collect();
+                items.extend([
                     Item::new("Models and Voices\u{2026}", Cmd::Pick(tag("choose"), 0)),
                     Item::new("Settings\u{2026}", Cmd::Pick(tag("settings"), 0)),
                     Item::separator(),
                     Item::new("End Qwen", Cmd::Pick(tag("end"), 0)),
-                ],
-            ),
-            Act::Close => ui.cx.cmd(Cmd::CloseWindow(own)),
+                ]);
+                ui.menu(r, true, items);
+            }
+            Act::Close => shut(ui.cx, own),
             Act::Fetch => {
                 let core = id(ui.cx.core);
                 with(|h| {
@@ -1066,6 +1090,9 @@ impl App for Qwen {
         if ui.picked(tag("settings")).is_some() {
             super::show("settings", "qwen");
         }
+        if ui.picked(tag("think")).is_some() {
+            with(|h| h.thinks = !h.thinks);
+        }
         if ui.picked(tag("end")).is_some() {
             with(|h| {
                 h.stop();
@@ -1118,7 +1145,7 @@ impl App for Qwen {
                 y += 4.0;
                 y += self.tools(ui, &t, y, &mut acts);
             }
-            if let Some(b) = &busy {
+            if let Some(b) = busy.as_ref().filter(|_| !with(|h| h.asks()).unwrap_or(false)) {
                 // Three dots that take turns.
                 let at = (ui.cx.now * 2.4) as usize % 3;
                 for i in 0..3 {
@@ -1180,7 +1207,7 @@ impl App for Qwen {
                 if busy.unwrap_or(false) {
                     with(Home::stop);
                 } else {
-                    cx.cmd(Cmd::CloseWindow(st.hwnd));
+                    shut(cx, st.hwnd);
                 }
             }
             // What was asked before.
@@ -1220,7 +1247,7 @@ impl App for Qwen {
     fn again(&self) -> Option<f64> {
         with(|h| {
             let gone = h.gone.map(|t| (t - now()).max(0.05));
-            let dots = (h.busy.is_some() || h.fetching.is_some()).then_some(0.2);
+            let dots = (h.busy.is_some() && !h.asks() || h.fetching.is_some()).then_some(0.2);
             let dots = if h.hark.is_some() { Some(0.05) } else { dots };
             gone.into_iter().chain(dots).min_by(f64::total_cmp)
         })
@@ -1229,7 +1256,7 @@ impl App for Qwen {
 
     fn asked(&mut self, cx: &mut Ctx, st: &mut State, what: &str) {
         match what {
-            "toggle" if st.active => cx.cmd(Cmd::CloseWindow(st.hwnd)),
+            "toggle" if st.active => shut(cx, st.hwnd),
             _ => {
                 let core = id(cx.core);
                 self.look_around(core);

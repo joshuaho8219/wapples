@@ -64,6 +64,7 @@ impl<'a> Words<'a> {
 /// What to do about it, if that is plain. `now` is how many minutes of the day have gone by.
 pub fn plain(said: &str, now: u32) -> Option<Deed> {
     let raw: String = said.trim().trim_end_matches(['.', '!', '?', ' ']).replace('\u{2019}', "'").replace('\n', " ");
+    let raw = heard(&raw).unwrap_or(raw);
     // Only these have to do with each other letter by letter.
     let low = raw.to_ascii_lowercase();
     if raw.len() > 160 || raw.is_empty() {
@@ -105,6 +106,15 @@ pub fn plain(said: &str, now: u32) -> Option<Deed> {
         .or_else(|| sum(w))
         .or_else(|| web(w))
         .or_else(|| apps(w))
+}
+
+/// "Set a timer" is often written down as "said a timer" or "sat a timer" by somebody who only heard it.
+fn heard(said: &str) -> Option<String> {
+    let (first, rest) = said.split_once(' ')?;
+    let first = first.to_lowercase();
+    let set = matches!(first.trim_end_matches(','), "said" | "sat" | "sets" | "sit" | "at" | "send" | "sent");
+    let next = rest.split(' ').next()?.to_lowercase();
+    (set && matches!(next.as_str(), "a" | "an" | "the" | "my")).then(|| format!("set {rest}"))
 }
 
 // ---- Numbers, lengths and times of day -----------------------------------------------------------
@@ -856,6 +866,9 @@ mod tests {
             ),
             ("meeting with Ben at 10 on Thursday", Deed::Event(s("Meeting with Ben"), s("on thursday"), Some(600), None, none())),
             ("schedule a call with Anna on March 3 at 4", Deed::Event(s("Call with Anna"), s("on march 3"), Some(960), None, none())),
+            ("said a timer for five minutes.", Deed::Timer(300, none())),
+            ("Sat an alarm for 7 am", Deed::Alarm(7, 0, none())),
+            ("said the volume to 30", Deed::Volume(30)),
             ("remind me tomorrow at 9 to call the bank", Deed::Event(s("Call the bank"), s("tomorrow"), Some(540), Some(0), none())),
             ("remind me to call the bank tomorrow at 9 am", Deed::Event(s("Call the bank"), s("tomorrow"), Some(540), Some(0), none())),
             ("Remind me at 5 pm to pick up Ben", Deed::Event(s("Pick up Ben"), s("today"), Some(1020), Some(0), none())),

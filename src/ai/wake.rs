@@ -246,12 +246,23 @@ pub fn main(parent: u32) -> i32 {
 
 /// Hear the rest of what they say, and hand it over.
 fn follow(mic: &mut Mic, mut sound: Vec<i16>, over: &dyn Fn() -> bool) {
-    let (mut ear, begun) = (Ear::new(RATE, 1.0, 5.0), now());
+    let (mut ear, begun, mut rang) = (Ear::new(RATE, 1.0, 5.0), now(), None);
     let t = loop {
         std::thread::sleep(Duration::from_millis(40));
         let from = sound.len();
         if mic.read(&mut sound).is_err() || over() {
             break Turn::Nobody;
+        }
+        // Many say what they want in the same breath. Whoever waits is told that they can go on, as they may not
+        // be looking.
+        if rang.is_none() && ear.is_quiet() && now() - begun > 0.8 {
+            super::voice::chime();
+            rang = Some(now());
+        }
+        // The microphone hears that as well.
+        if rang.is_some_and(|t| now() - t < 0.45) {
+            sound.truncate(from);
+            continue;
         }
         match ear.add(&sound[from..]) {
             t @ (Turn::Done | Turn::Nobody) => break t,
