@@ -340,7 +340,8 @@ impl Host {
         }
         self.run_cmds();
         self.plan();
-        busy
+        // One that has been closed while it was drawn is not to stay until something else happens.
+        busy || !self.held && self.wins.iter().any(|w| w.closing)
     }
 
     /// Wake up for whatever changes by itself.
@@ -434,6 +435,10 @@ impl Host {
     }
 
     fn open(&mut self, what: &str) {
+        // Whoever calls does not mean a window that is about to go.
+        if !self.held {
+            self.wins.retain(|w| !w.closing);
+        }
         // Notes belong together, and all come to the front when asked for.
         if self.o.id == "stickies" && what.is_empty() && !self.wins.is_empty() {
             return self.wins.iter().for_each(|w| activate(w.win.hwnd));

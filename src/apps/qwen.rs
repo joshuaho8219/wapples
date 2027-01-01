@@ -1292,6 +1292,8 @@ impl App for Qwen {
         match what {
             "toggle" if st.active => shut(cx, st.hwnd),
             _ => {
+                // It was about to make room for something else, but is wanted after all.
+                with(|h| h.gone = None);
                 let core = id(cx.core);
                 self.look_around(core);
                 st.take_focus(FIELD);

@@ -105,8 +105,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: assistant, on: windows-latest }
-          - { name: older-assistant, on: windows-2022 }
+          - { name: assistant, test: assistant, on: windows-latest }
+          - { name: older-assistant, test: assistant, on: windows-2022 }
+          - { name: questions, test: questions, on: windows-latest }
+          - { name: older-questions, test: questions, on: windows-2022 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 30
@@ -116,7 +118,7 @@ jobs:
         with:
           name: wapples
       - shell: pwsh
-        run: ./tests/windows/assistant.ps1 -Exe wapples.exe -Out shots
+        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:

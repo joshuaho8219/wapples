@@ -363,9 +363,20 @@ fn open_web(words: &str) -> Came {
     leads(did(Sym::Globe, shown))
 }
 
-fn find_files(words: &str, open: bool) -> Came {
+/// The words that tell which file somebody means.
+fn telling(words: &str) -> Vec<&str> {
     let skip = ["my", "the", "a", "an", "file", "files", "document", "documents", "about", "called", "named", "find", "pdf", "with", "for"];
-    let some: Vec<&str> = words.split_whitespace().filter(|w| !skip.contains(&w.to_lowercase().as_str())).collect();
+    words.split_whitespace().filter(|w| !skip.contains(&w.to_lowercase().as_str())).collect()
+}
+
+/// Whether there is a file that goes by all of these words.
+pub fn is_file(words: &str) -> bool {
+    let all = telling(words).join(" ");
+    !all.is_empty() && !services::find_files(&all).is_empty()
+}
+
+fn find_files(words: &str, open: bool) -> Came {
+    let some = telling(words);
     let all = some.join(" ");
     let mut files = services::find_files(if all.is_empty() { words } else { &all });
     if files.is_empty() && some.len() > 1 {

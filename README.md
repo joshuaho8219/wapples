@@ -86,7 +86,7 @@ What people ask most, such as timers, reminders, apps or the volume, is understo
 | Qwen 3.5 4B | 2.7 GB | a graphics card with 6 GB, or patience | 47 of 47 |
 | Qwen 3.5 9B | 5.7 GB | a graphics card with 8 GB and more | 47 of 47 |
 
-The last column is an exam in this repository, with requests such as “wake me up at half past seven tomorrow” or “put this window on the left half”. 34 of them are understood without the model. By itself, the 0.8B model has 33 of all 47 right, and the others 43, 46 and 47.
+The last column is an exam in this repository, with requests such as “wake me up at half past seven tomorrow” or “put this window on the left half”. 35 of them are understood without the model. By itself, the 0.8B model has 33 of all 47 right, and the others 43, 46 and 47.
 
 Wapples suggests the one that suits your PC. Seeing takes another 0.2 to 0.9 GB, understanding speech 1.1 GB, and a natural English voice 0.3 GB; each can be left out, and removed again under **System Settings → Qwen**. With a graphics card that has 2 GB and more, Qwen runs on that, which is usually much faster; should it fail there, it goes on without it by itself, and tries again a day later. The two larger models can be told to **Think First**, in the menu with the three dots, which helps with harder questions and takes longer. A small model is a small model: it can be wrong, so check what matters.
 

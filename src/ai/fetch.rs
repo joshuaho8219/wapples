@@ -95,6 +95,9 @@ const WAITS: [u64; 6] = [1, 2, 4, 8, 15, 30];
 /// it waits forever all the same.
 const PATIENCE: Duration = Duration::from_secs(40);
 
+/// As little as this in a minute means that the server is stuck. Another one may do better.
+const TRICKLE: u64 = 2_000_000;
+
 /// What a thread that fetches something hears from the server.
 enum Came {
     Status(u32),
@@ -129,10 +132,20 @@ fn attempt(p: &Piece, to: &Path, proxy: bool, stop: &AtomicBool, tell: &mut dyn 
         let (give, came) = sync_channel(16);
         let run = move || listen(url, from, proxy, &give);
         std::thread::Builder::new().name("wapples-fetch".into()).spawn(run).map_err(disk)?;
-        let mut heard = Instant::now();
+        let (mut heard, mut since, mut then) = (Instant::now(), Instant::now(), at);
         while at < p.size {
             if stop.load(Relaxed) {
                 return Err(Why::Stopped);
+            }
+            if since.elapsed() > Duration::from_secs(60) {
+                let n = at.saturating_sub(then);
+                if crate::log::verbose() || n < TRICKLE {
+                    crate::log!("{} in the last minute", amount(n));
+                }
+                if n < TRICKLE {
+                    return Err(Why::Offline);
+                }
+                (since, then) = (Instant::now(), at);
             }
             match came.recv_timeout(Duration::from_millis(100)) {
                 Ok(Came::Status(206)) => {}
@@ -209,6 +222,7 @@ fn ask(url: &str, from: u64, proxy: bool) -> std::result::Result<Answer, Why> {
     let (host, path) = url.strip_prefix("https://").and_then(|r| r.split_once('/')).ok_or(Why::Refused(0))?;
     let some = |h: *mut c_void| if h.is_null() { Err(Why::Offline) } else { Ok(Handle(h)) };
     unsafe {
+        let begun = Instant::now();
         let way = if proxy { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY } else { WINHTTP_ACCESS_TYPE_NO_PROXY };
         let session = some(WinHttpOpen(w!("Wapples"), way, None, None, 0))?;
         let _ = WinHttpSetTimeouts(session.0, 15_000, 20_000, 30_000, 30_000);
@@ -224,6 +238,14 @@ fn ask(url: &str, from: u64, proxy: bool) -> std::result::Result<Answer, Why> {
         let (mut status, mut size) = (0u32, 4u32);
         let what = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
         WinHttpQueryHeaders(request.0, what, None, Some(&mut status as *mut _ as _), &mut size, null_mut()).map_err(offline)?;
+        if crate::log::verbose() {
+            // Whoever has it may be somebody else than who was asked.
+            let (mut at, mut long) = (vec![0u16; 4096], 8192u32);
+            let _ = WinHttpQueryOption(request.0, WINHTTP_OPTION_URL, Some(at.as_mut_ptr() as _), &mut long);
+            let at = String::from_utf16_lossy(&at[..(long as usize / 2).min(4096)]);
+            let host = at.split('/').nth(2).unwrap_or_default();
+            crate::log!("{host} answers with {status} after {:.1} s", begun.elapsed().as_secs_f32());
+        }
         Ok(Answer { request, _server: server, _session: session, status })
     }
 }

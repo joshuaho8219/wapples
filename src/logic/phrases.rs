@@ -177,6 +177,7 @@ pub fn plain(said: &str, now: u32) -> Option<Deed> {
         .or_else(|| diary(w))
         .or_else(|| sum(w))
         .or_else(|| web(w))
+        .or_else(|| search(w))
         .or_else(|| apps(w))
 }
 
@@ -875,6 +876,45 @@ fn web(w: Words) -> Option<Deed> {
     (!r.empty()).then(|| Deed::Web(r.owned()))
 }
 
+/// "Find my biology notes", "where is the document about the roof": files that go by these words.
+fn search(w: Words) -> Option<Deed> {
+    const LOOK: [&str; 7] = ["find", "look for", "search for", "where is", "where's", "where are", "locate"];
+    let r = w.after(&LOOK)?;
+    let some = [
+        "my",
+        "the file",
+        "the files",
+        "the document",
+        "the documents",
+        "the pdf",
+        "the folder",
+        "the spreadsheet",
+        "the presentation",
+        "a file called",
+        "a file named",
+        "files about",
+        "files called",
+        "files named",
+        "files with",
+        "documents about",
+    ];
+    let r = r.after(&some)?;
+    let r = r.after(&["about", "called", "named", "with"]).unwrap_or(r);
+    // Not everything that people look for is a file.
+    let odd = ["phone", "keys", "way", "location", "ip", "mouse", "cursor", "car"];
+    let n = r.low.split_whitespace().count();
+    ((1..=6).contains(&n) && !r.low.split_whitespace().any(|w| odd.contains(&w))).then(|| Deed::Files(r.owned(), false))
+}
+
+/// "Find the chronicle" may be about a file as well: these words, if there is one that goes by them.
+pub fn perhaps_file(said: &str) -> Option<String> {
+    let raw = said.trim().trim_end_matches(['.', '!', '?', ' ']).to_string();
+    let low = raw.to_ascii_lowercase();
+    let w = Words { low: &low, raw: &raw };
+    let r = w.after(&["find the", "look for the", "search for the", "where is the", "where's the", "open the"])?;
+    (1..=5).contains(&r.low.split_whitespace().count()).then(|| r.owned())
+}
+
 /// Apps and settings. Whoever asks for something that there is not will be heard by the model.
 fn apps(w: Words) -> Option<Deed> {
     // Words that mean something other than an app.
@@ -958,6 +998,9 @@ mod tests {
             ),
             ("meeting with Ben at 10 on Thursday", Deed::Event(s("Meeting with Ben"), s("on thursday"), Some(600), None, none())),
             ("schedule a call with Anna on March 3 at 4", Deed::Event(s("Call with Anna"), s("on march 3"), Some(960), None, none())),
+            ("find my biology notes", Deed::Files(s("biology notes"), false)),
+            ("Where is the document about the roof?", Deed::Files(s("the roof"), false)),
+            ("look for files called budget", Deed::Files(s("budget"), false)),
             ("cancel my dentist appointment", Deed::Unplan(s("dentist appointment"), none())),
             ("Delete the meeting with Ben on Tuesday", Deed::Unplan(s("meeting with Ben"), s("on tuesday"))),
             ("remove yoga from my calendar", Deed::Unplan(s("yoga"), none())),
@@ -1022,6 +1065,20 @@ mod tests {
         ] {
             assert_eq!(plain(said, NOW), Some(want), "{said}");
         }
+    }
+
+    #[test]
+    fn what_may_be_a_file() {
+        for (t, want) in [
+            ("find the chronicle", Some("chronicle")),
+            ("Where's the Rental Contract?", Some("Rental Contract")),
+            ("open the minutes", Some("minutes")),
+            ("find the best pizza in the whole city of Chicago", None),
+            ("find out what this is", None),
+        ] {
+            assert_eq!(perhaps_file(t).as_deref(), want, "{t}");
+        }
+        assert_eq!(plain("where is my phone", NOW), None);
     }
 
     #[test]

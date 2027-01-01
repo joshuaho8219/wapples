@@ -470,6 +470,8 @@ impl Thinker {
         // Much of what people ask needs no thought, and so no model.
         let t = crate::sys::clock::local();
         let plain = phrases::plain(said, t.wHour as u32 * 60 + t.wMinute as u32);
+        let file = || phrases::perhaps_file(said).filter(|w| super::deeds::is_file(w));
+        let plain = plain.or_else(|| file().map(|w| Deed::Files(w, said.trim_start().to_lowercase().starts_with("open"))));
         self.count += 1;
         let id = format!("plain{}", self.count);
         if let Some((d, c)) = plain.as_ref().filter(|d| d.complete()).and_then(|d| Some((d, d.call(&id)?))) {
