@@ -19,7 +19,7 @@ use crate::sys::reg::{read_dword, Root};
 use crate::sys::win::*;
 use crate::ui::window::Window;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -63,6 +63,8 @@ pub struct Veil {
     due: bool,
     /// Somebody is doing so.
     out: bool,
+    /// The window has been on screen for a while.
+    settled: bool,
     seen: Arc<Mutex<Option<Seen>>>,
     /// How often there was nothing where there should have been something.
     missed: u8,
@@ -134,6 +136,7 @@ impl Veil {
             probing: frost.is_some(),
             due: live,
             out: false,
+            settled: false,
             seen: Default::default(),
             missed: 0,
             told,
@@ -184,6 +187,9 @@ impl Veil {
     fn judge(&mut self, cx: &Ctx, win: &Window, s: Seen) {
         let there = s.rest.as_ref().map(|p| brightness(p, win));
         let verdict = s.hole.map(|h| weigh(self.told, h, there));
+        if s.hole.is_some() && crate::log::verbose() {
+            crate::log!("light through the glass: {:?}, and behind the window: {there:?}", s.hole);
+        }
         let (path, this) = note(&cx.gpu);
         match verdict {
             Some(Verdict::Works) => {
@@ -210,7 +216,7 @@ impl Veil {
             self.show(cx, win, p);
         }
         if s.open {
-            self.blind = s.rest.is_none();
+            (self.settled, self.blind) = (true, s.rest.is_none());
         }
     }
 
@@ -283,8 +289,9 @@ impl Veil {
         (self.due, self.out) = (false, true);
         let (to, h, core, k, r) = (self.seen.clone(), id(win.hwnd), id(cx.core), win.scale, display(cx, win));
         let hole = self.probing.then(|| ((HOLE * k) as i32, ((win.size().1 * 0.5).round() * k) as i32));
+        let new = !self.settled;
         std::thread::spawn(move || {
-            let s = look(hw(h), hole, r);
+            let s = look(hw(h), hole, r, new);
             if let Ok(mut to) = to.lock() {
                 *to = Some(s);
             }
@@ -328,9 +335,12 @@ fn shot(r: IRect) -> Option<Pixels> {
 }
 
 /// Look through the hole in a window, if it has one, and at everything else on its display. Waits until the
-/// window is there, and nothing covers the hole.
-fn look(h: HWND, hole: Option<(i32, i32)>, screen: IRect) -> Seen {
-    for _ in 0..8 {
+/// window is there, and nothing covers the hole. `new` if it may have been opened only just now.
+fn look(h: HWND, hole: Option<(i32, i32)>, screen: IRect, new: bool) -> Seen {
+    // Windows fades a new window in, and all the while what is behind it can be seen in any case.
+    const FADE: Duration = Duration::from_millis(700);
+    let mut there: Option<Instant> = None;
+    for _ in 0..16 {
         std::thread::sleep(Duration::from_millis(180));
         // Not in the middle of a drag.
         while unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) | GetAsyncKeyState(VK_RBUTTON.0 as i32) } < 0 {
@@ -339,8 +349,12 @@ fn look(h: HWND, hole: Option<(i32, i32)>, screen: IRect) -> Seen {
         unsafe {
             let _ = DwmFlush();
             if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                there = None;
                 continue;
             }
+        }
+        if new && hole.is_some() && there.get_or_insert_with(Instant::now).elapsed() < FADE {
+            continue;
         }
         let mut light = None;
         if let Some((x, y)) = hole {

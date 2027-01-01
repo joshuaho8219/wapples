@@ -77,7 +77,7 @@ Close-Settings
 # Have it try the compositor all the same, which shows nothing here
 $tf.BackColor = [System.Drawing.Color]::FromArgb(40, 190, 60); $tf.Show(); Wait-Form 20
 $env:WAPPLES_TRY_COMPOSITOR = "1"; Start-Process $Exe -ArgumentList "--app", "settings", "general"; $env:WAPPLES_TRY_COMPOSITOR = $null
-$null = Until { [U]::Find("WapplesApp.settings") -ne [IntPtr]::Zero } 12; Wait-Form 50; $s = [U]::Find("WapplesApp.settings"); Nudge 0; $c1 = Pixel $sx $sy
+$null = Until { [U]::Find("WapplesApp.settings") -ne [IntPtr]::Zero } 12; Wait-Form 50; $s = [U]::Find("WapplesApp.settings"); Nudge 0; $null = Until { Last-Log "compositor does not show" } 5; $c1 = Pixel $sx $sy
 "with the compositor: $c1; $(Last-Log 'the compositor')"; Shot "08b-settings-compositor"
 Check "a window notices when the compositor shows nothing, and takes pictures" ((Is-Green $c1) -and (Last-Log "compositor does not show"))
 Close-Settings

@@ -55,12 +55,12 @@ fn shows(h: HWND) -> Option<IRect> {
     }
 }
 
-/// Whether a window is a piece of Rainmeter's that lies on the desktop. Some fill the screen with next to
-/// nothing, which is no reason for icons to go anywhere.
+/// Whether a window is a piece of Rainmeter's. Some fill the screen with next to nothing, which is no reason
+/// for icons to go anywhere. Those on the desktop are in front of everything while "Show desktop" is on.
 fn is_skin(h: HWND, r: &IRect) -> bool {
     let (w, t) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let small = r.w() as i64 * r.h() as i64 * 2 < w as i64 * t as i64;
-    small && r.w() >= 24 && r.h() >= 24 && ex_style(h) & WS_EX_TOPMOST.0 == 0 && class_name(h) == "RainmeterMeterWindow"
+    small && r.w() >= 24 && r.h() >= 24 && class_name(h) == "RainmeterMeterWindow"
 }
 
 /// How the open windows differ from the last time.
