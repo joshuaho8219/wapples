@@ -253,6 +253,9 @@ const LINGER: Duration = Duration::from_secs(10);
 /// Once something has been moving without a pause for a while, half as many pictures do.
 const LONG: Duration = Duration::from_millis(1500);
 const STEADY: Duration = Duration::from_millis(32);
+/// After so many looks that showed nothing new, the next one can wait a little.
+const DULL: u32 = 10;
+const LATER: Duration = Duration::from_millis(50);
 
 /// One place that is being watched.
 struct Spot {
@@ -265,28 +268,35 @@ struct Spot {
     /// The graphics card holds something that has not been looked at.
     pending: bool,
     last: Option<Instant>,
+    /// How many looks there have been since then, and when the last one was.
+    dull: u32,
+    looked: Option<Instant>,
     /// When the present run of pictures began, with hardly a pause in between.
     run: Option<Instant>,
 }
 
 impl Spot {
     fn new((id, place, strip): (u32, Place, Arc<Strip>)) -> Spot {
-        Spot { id, place, strip, before: vec![], primed: false, pending: false, last: None, run: None }
+        Spot { id, place, strip, before: vec![], primed: false, pending: false, last: None, dull: 0, looked: None, run: None }
     }
 
     /// When it may be looked at again, if that is not at once.
     fn due(&self, held: bool) -> Option<Instant> {
         let long = self.run.is_some_and(|r| r.elapsed() > LONG) && !held;
-        self.last.map(|l| l + if long { self.place.every.max(STEADY) } else { self.place.every })
+        let next = self.last.map(|l| l + if long { self.place.every.max(STEADY) } else { self.place.every });
+        next.max(self.looked.filter(|_| self.dull > DULL && !held).map(|l| l + LATER))
     }
 
     /// Take a picture as it has come, and hand it over if it shows something new.
     fn offer(&mut self, pw: u32, ph: u32, px: Vec<u8>, now: Instant) -> bool {
         // Redrawing the glass is itself a change to the screen, though the glass is not in the picture.
         // Without this comparison it would keep itself awake for ever.
+        self.looked = Some(now);
         if self.primed && px == self.before {
+            self.dull += 1;
             return false;
         }
+        self.dull = 0;
         let news = self.primed || self.place.have.is_none_or(|h| mean(&px).iter().zip(h).any(|(a, b)| a.abs_diff(b) > 5));
         if news {
             let mut p = lock(&self.strip.picture);

@@ -28,7 +28,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Direct3D11::*;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::System::WinRT::*;
-use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 // ---- What Windows offers --------------------------------------------------------------------------
@@ -134,14 +133,15 @@ fn tried() -> bool {
 }
 
 /// See whether it works: a window that changes its colour, with another one in front that is to be left
-/// out, all of them off the screen.
+/// out, both of them a few pixels in a corner of the screen.
 pub fn check() -> bool {
     let run = || -> Result<bool> {
         let studio = Studio::open(Calls::find().ok_or(E_NOTIMPL)?)?;
-        let r = irect(FAR, FAR, FAR + 96, FAR + 64);
+        // The main display begins where the coordinates do.
+        let r = irect(0, 0, 8, 8);
         let (paper, cover) = (Pane::new(r, true)?, Pane::new(r, true)?);
         let _ = win::leave_out(cover.0);
-        cover.fill(0x00ff00);
+        cover.fill(0);
         let bell = Arc::<Inbox>::default();
         let mut view = studio.view(&Place { region: r, halve: 1, have: None, every: Duration::ZERO }, &bell)?;
         for want in [[200, 40, 90u8], [20, 90, 220]] {
@@ -174,8 +174,10 @@ pub fn check() -> bool {
 
 // ---- The thread -----------------------------------------------------------------------------------
 
-/// How often to see whether a program has put a wallpaper of its own behind everything.
-const ROUND: Duration = Duration::from_secs(2);
+/// How often to see which windows lie where, and whether a program has put a wallpaper behind them. More
+/// often while somebody is moving something.
+const ROUND: Duration = Duration::from_millis(250);
+const DRAG: Duration = Duration::from_millis(30);
 /// How long the first picture may take.
 const PATIENCE: Duration = Duration::from_secs(2);
 
@@ -281,7 +283,8 @@ impl Mirror {
         let held = button_down();
         let now = Instant::now();
         let soon = self.watched.iter().filter(|w| w.spot.pending).filter_map(|w| w.spot.due(held)).min();
-        let wait = soon.map_or(ROUND, |t| t.saturating_duration_since(now).min(ROUND));
+        let round = self.round + if held { DRAG } else { ROUND };
+        let wait = soon.map_or(round, |t| t.min(round)).saturating_duration_since(now);
         if !self.watched.iter().any(|w| w.spot.pending && w.spot.due(held).is_none()) {
             rest(&inbox.bell, wait);
         }
@@ -314,11 +317,14 @@ impl Mirror {
         if news {
             self.mouth.tell();
         }
-        if now.duration_since(self.round) > ROUND {
+        if now >= round {
             self.round = now;
             let desks = desks();
-            if self.watched.iter().any(|w| w.view.as_ref().is_some_and(|v| v.desks != desks)) {
-                self.watched.iter_mut().for_each(|w| w.view = None);
+            for w in &mut self.watched {
+                match &mut w.view {
+                    Some(v) if v.desks == desks => s.sort(v)?,
+                    _ => w.view = None,
+                }
             }
         }
         Ok(())
@@ -364,25 +370,18 @@ impl Pane {
                 }
                 RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: me, lpszClassName: class, ..Default::default() })
             });
-            let ex = if paper { WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE } else { WS_EX_NOREDIRECTIONBITMAP };
+            // Windows does not take pictures of a tool's windows, so what keeps the others out of the list of
+            // windows to switch to, and off every taskbar, is that they are cloaked before they are shown.
+            let ex = if paper { WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST } else { WS_EX_NOREDIRECTIONBITMAP };
             let h = CreateWindowExW(ex, class, None, WS_POPUP, r.l, r.t, r.w(), r.h(), None, None, Some(me), None)?;
             let p = Pane(h);
             let on = BOOL::from(true);
             let _ = DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as _, 4);
+            if !paper {
+                DwmSetWindowAttribute(h, DWMWA_CLOAK, &on as *const _ as _, 4)?;
+            }
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
             Ok(p)
-        }
-    }
-
-    /// Have nobody find it among the windows to switch to, or on a taskbar. Windows only begins to take
-    /// pictures of windows that are there, and stops if they become a tool's, but not if they are cloaked.
-    fn withdraw(&self) {
-        unsafe {
-            let on = BOOL::from(true);
-            let _ = DwmSetWindowAttribute(self.0, DWMWA_CLOAK, &on as *const _ as _, 4);
-            if let Ok(t) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
-                let _ = t.HrInit().and_then(|_| t.DeleteTab(self.0));
-            }
         }
     }
 
@@ -425,6 +424,40 @@ fn desks() -> Vec<isize> {
     all
 }
 
+/// The windows that lie elsewhere. Without these the compositor has nothing to do when one of them
+/// changes. It goes by the window that others belong to, so those count as well, but a window only lies
+/// elsewhere if everything that belongs to it does.
+fn elsewhere(place: &IRect) -> Vec<isize> {
+    struct Sort<'a> {
+        place: &'a IRect,
+        here: Vec<isize>,
+        there: Vec<isize>,
+    }
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let s = &mut *(l.0 as *mut Sort);
+        if IsWindowVisible(h).as_bool() {
+            let to = if win::window_rect(h).intersects(s.place) { &mut s.here } else { &mut s.there };
+            let mut w = h;
+            for _ in 0..8 {
+                to.push(w.0 as isize);
+                match GetWindow(w, GW_OWNER) {
+                    Ok(o) if IsWindowVisible(o).as_bool() => w = o,
+                    _ => break,
+                }
+            }
+        }
+        true.into()
+    }
+    let mut s = Sort { place, here: vec![], there: vec![] };
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut s as *mut _ as isize));
+    }
+    s.there.retain(|w| !s.here.contains(w));
+    s.there.sort_unstable();
+    s.there.dedup();
+    s.there
+}
+
 /// What it takes to have views, and pictures of them.
 struct Studio {
     calls: Calls,
@@ -443,6 +476,10 @@ struct View {
     token: i64,
     session: GraphicsCaptureSession,
     parts: Vec<isize>,
+    /// The number of the part with all windows, and which ones it goes without.
+    windows: isize,
+    without: Option<Vec<isize>>,
+    place: IRect,
     _target: IDCompositionTarget,
     _pane: Pane,
     desks: Vec<isize>,
@@ -486,7 +523,7 @@ impl Studio {
         let first = p.halve.min(1);
         let (w, h) = ((p.region.w() >> first).max(1), (p.region.h() >> first).max(1));
         let still = Still::new(&self.d3d, w as u32, h as u32, p.halve - first, DXGI_FORMAT_B8G8R8A8_UNORM)?;
-        let (src, size) = (RECT { left: p.region.l, top: p.region.t, right: p.region.r, bottom: p.region.b }, SIZE { cx: w, cy: h });
+        let src = RECT { left: p.region.l, top: p.region.t, right: p.region.r, bottom: p.region.b };
         unsafe {
             let pane = Pane::new(irect(FAR, FAR, FAR + w, FAR + h), false)?;
             // Without this the compositor refuses. It also keeps one view out of another.
@@ -524,9 +561,6 @@ impl Studio {
             add(raw, id)?;
             target.SetRoot(&root)?;
             self.dcomp.Commit()?;
-            let none = std::ptr::null();
-            (self.calls.show)(id, none, 0, none, 0, &src, &size, EVERYTHING).ok()?;
-            self.dcomp.Commit()?;
 
             let item: GraphicsCaptureItem = self.items.CreateForWindow(pane.0)?;
             let size = SizeInt32 { Width: w, Height: h };
@@ -540,10 +574,45 @@ impl Studio {
                 Ok(())
             }))?;
             session.StartCapture()?;
-            pane.withdraw();
-            let whole = irect(0, 0, w, h);
-            Ok(View { still, whole, pool, token, session, parts, _target: target, _pane: pane, desks, since: Instant::now(), seen: false })
+            let mut v = View {
+                still,
+                whole: irect(0, 0, w, h),
+                pool,
+                token,
+                session,
+                parts,
+                windows: id,
+                without: None,
+                place: p.region,
+                _target: target,
+                _pane: pane,
+                desks,
+                since: Instant::now(),
+                seen: false,
+            };
+            self.sort(&mut v)?;
+            Ok(v)
         }
+    }
+
+    /// Have a view show the windows that lie there, and the ones that are yet to come. The desktop is not one
+    /// of them, for it has a part of its own.
+    fn sort(&self, v: &mut View) -> Result<()> {
+        let mut out = elsewhere(&v.place);
+        out.extend(&v.desks);
+        if v.without.as_ref() == Some(&out) {
+            return Ok(());
+        }
+        let p = &v.place;
+        let src = RECT { left: p.l, top: p.t, right: p.r, bottom: p.b };
+        let size = SIZE { cx: v.whole.r, cy: v.whole.b };
+        unsafe {
+            // A window's handle is as wide as a number.
+            (self.calls.show)(v.windows, std::ptr::null(), 0, out.as_ptr() as _, out.len() as u32, &src, &size, EVERYTHING).ok()?;
+            self.dcomp.Commit()?;
+        }
+        v.without = Some(out);
+        Ok(())
     }
 }
 

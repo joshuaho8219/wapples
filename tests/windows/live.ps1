@@ -1,6 +1,6 @@
 # Glass over things that move: a wallpaper that is alive, other windows, and Rainmeter's widgets. Checks that
 # every kind of glass shows what is behind it now, that screenshots still show the glass, and what it costs.
-param([string]$Exe, [string]$Out = "shots")
+param([string]$Exe, [string]$Out = "shots", [switch]$Quick)
 . "$PSScriptRoot/lib.ps1"
 
 $colors = "$env:TEMP\live-colors.txt"
@@ -19,12 +19,14 @@ function Window-Mid($name) { $r = [int[]]([U]::Bounds($name).Split(",")); , $r }
 
 foreach ($pr in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -ne "explorer" }) { [U]::ShowWindow($pr.MainWindowHandle, 6) | Out-Null }
 
+# Nobody is welcomed twice; the welcome would come up in front of everything
+$sf = "$env:APPDATA/Wapples/settings.json"; New-Item -ItemType Directory -Force (Split-Path $sf) | Out-Null; '{ "welcomed": true }' | Set-Content $sf -Encoding utf8
+
+if (-not $Quick) {
 # ---- Started while something fills the screen, such as a game
 $code = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Game'; `$f.FormBorderStyle = 'None'; `$f.StartPosition = 'Manual'; `$f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; `$f.BackColor = 'Black'; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)"
 $game = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru -WindowStyle Hidden
 $null = Until { [U]::Titled("Game") -ne [IntPtr]::Zero } 15; Start-Sleep 1; "in front: $([U]::Class([U]::GetForegroundWindow()))"
-# Nobody is welcomed twice; the welcome would come up in front of the game
-$sf = "$env:APPDATA/Wapples/settings.json"; New-Item -ItemType Directory -Force (Split-Path $sf) | Out-Null; '{ "welcomed": true }' | Set-Content $sf -Encoding utf8
 $p = Start-Process $Exe -PassThru; Start-Sleep 8; $c0 = Spent $p; Start-Sleep 3; $t = Since $p $c0
 "started behind a full screen: $t ms of CPU in 3 s, dock $([U]::Shown('Dock')), menu bar $([U]::Shown('Menu Bar')); $(Memory $p)"; Shot "00-game"
 Check "stays out of the way of something that fills the screen" (-not ([U]::Shown("Dock") -or [U]::Shown("Menu Bar")))
@@ -32,6 +34,7 @@ Check "and quiet" ($t -lt 600)
 Stop-Process $game -Force; Check "comes up once that has gone" (Until { [U]::Shown("Dock") -and [U]::Shown("Menu Bar") } 10)
 & $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; if (-not $p.HasExited) { Check "exits when asked, the first time" $false; Stop-Process $p -Force }
 Close-Settings
+}
 
 Wall $red
 $live = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$PSScriptRoot\live-wallpaper.ps1", "-Colors", $colors -PassThru -WindowStyle Hidden
@@ -119,8 +122,14 @@ Wall "232,120,40" "30,70,190" 4; Start-Sleep 3; $b0 = By-Thread $p; $c0 = Spent 
 "over one that moves all the time: $t ms of CPU in 10 s; by thread: $(Who-Since $p $b0)"
 Wall $red; Start-Sleep 1
 
+# ---- Nothing is left behind by panels that come and go
+$p.Refresh(); $h0 = $p.HandleCount; $m0 = Memory $p
+foreach ($i in 1..12) { Click 24 14; Start-Sleep -Milliseconds 450; Key 0x1B; Start-Sleep -Milliseconds 250 }
+Start-Sleep 2; $p.Refresh(); "after opening a menu 12 times: $($p.HandleCount - $h0) handles more; $m0, then $(Memory $p)"
+Check "menus that come and go leave nothing behind" ($p.HandleCount - $h0 -lt 30)
+
 # ---- Rainmeter itself, if it can be had
-$null = Start-Process choco -ArgumentList "install rainmeter -y --no-progress --limit-output" -PassThru -Wait -WindowStyle Hidden
+if (-not $Quick) { $null = Start-Process choco -ArgumentList "install rainmeter -y --no-progress --limit-output" -PassThru -Wait -WindowStyle Hidden }
 $r = "$env:ProgramFiles\Rainmeter\Rainmeter.exe"
 if (Test-Path $r) {
   Start-Process $r; Start-Sleep 9
@@ -147,5 +156,6 @@ $d = Window-Mid "Dock"; Check "the dock also follows it without the compositor's
 & $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; Check "exits when asked, the last time" $p.HasExited
 Check "the live wallpaper stays when Wapples goes" (Is-Red (Pixel 1000 700)); Shot "14-after"
 Stop-Process $live -Force; Get-Process wapples -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Content $Log | Select-String "live glass:", "view from the compositor", "no more views", "cannot be watched" | Select-Object -Last 12 | ForEach-Object { "$_" }
 Finish
 exit $script:fail

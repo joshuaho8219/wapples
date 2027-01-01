@@ -1,4 +1,4 @@
-# Temporary: questions to a real Windows, apart from the tests. Fifth round.
+# Temporary: live glass alone, on both kinds of Windows, to save minutes.
 name: probe
 on:
   push:
@@ -26,23 +26,35 @@ jobs:
           if ls ~/debs/*.deb >/dev/null 2>&1 && sudo dpkg -i ~/debs/*.deb; then exit 0; fi
           sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64-posix
       - run: rustup target add x86_64-pc-windows-gnu
-      - run: cargo build --release --target x86_64-pc-windows-gnu --bin probe
+      - run: |
+          cargo build --release --target x86_64-pc-windows-gnu
+          cargo build --release --target x86_64-pc-windows-gnu --example recorder
+          cp target/x86_64-pc-windows-gnu/release/examples/recorder.exe target/x86_64-pc-windows-gnu/release/
       - uses: actions/upload-artifact@v4
-        with: { name: probe, path: target/x86_64-pc-windows-gnu/release/probe.exe }
+        with:
+          name: wapples
+          path: |
+            target/x86_64-pc-windows-gnu/release/wapples.exe
+            target/x86_64-pc-windows-gnu/release/recorder.exe
   ask:
     needs: build
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: new, on: windows-latest }
-          - { name: old, on: windows-2022 }
+          - { name: live, on: windows-latest }
+          - { name: live-old, on: windows-2022 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: probe }
+        with: { name: wapples }
       - shell: pwsh
-        run: ./tests/windows/probe.ps1
+        run: ./tests/windows/live.ps1 -Exe wapples.exe -Out shots -Quick
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: shots

@@ -58,8 +58,13 @@ fn picture() -> windows::core::Result<(u32, u32, Vec<u8>)> {
             d.CreateTexture2D(&t, None, Some(&mut st))?;
             let st = st.ok_or(E_FAIL)?;
             c.CopyResource(&st, &tex);
-            let mut px = vec![];
-            wapples::gfx::map_rows(&c, &st, t.Width, t.Height, |_, row| px.extend_from_slice(row))?;
+            let (mut px, mut m) = (vec![], D3D11_MAPPED_SUBRESOURCE::default());
+            c.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
+            for y in 0..t.Height as usize {
+                let row = (m.pData as *const u8).add(y * m.RowPitch as usize);
+                px.extend_from_slice(std::slice::from_raw_parts(row, t.Width as usize * 4));
+            }
+            c.Unmap(&st, 0);
             return Ok((t.Width, t.Height, px));
         }
         Err(Error::new(E_FAIL, "nothing came"))
