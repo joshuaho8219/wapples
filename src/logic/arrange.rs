@@ -1,4 +1,13 @@
-//! Where displays stand beside each other.
+//! Where displays stand beside each other, and what fills one.
+
+use crate::geom::IRect;
+
+/// Whether a window has a whole display to itself, as games, films and presentations do. Most give up their
+/// title bar for that, but some keep it where nobody can see it. An ordinary maximised window may cover a
+/// display as well, if nothing keeps an edge of it free.
+pub fn fills(window: &IRect, title: bool, maximised: bool, display: &IRect, free: &IRect) -> bool {
+    window.covers(display) && !(title && maximised && free == display)
+}
 
 /// A display: where it begins, and how large it is.
 pub type Box4 = (i32, i32, i32, i32);
@@ -54,6 +63,20 @@ mod tests {
     use super::*;
 
     const A: Box4 = (0, 0, 1920, 1080);
+
+    #[test]
+    fn what_fills_a_display() {
+        use crate::geom::irect;
+        let (all, free) = (irect(0, 0, 1920, 1080), irect(0, 30, 1920, 999));
+        let over = irect(-8, -8, 1928, 1088);
+        assert!(fills(&all, false, false, &all, &free), "a game without a frame");
+        assert!(fills(&all, true, false, &all, &free), "an app from the Store that fills the screen");
+        assert!(fills(&over, true, true, &all, &free), "one that does not care for the edges that are kept free");
+        assert!(!fills(&over, true, true, &all, &all), "maximised, with nothing at the edges");
+        assert!(fills(&over, false, true, &all, &all));
+        assert!(!fills(&irect(-8, 22, 1928, 1007), true, true, &all, &free), "maximised beside the dock");
+        assert!(!fills(&all, false, false, &irect(1920, 0, 3840, 1080), &free), "on the other display");
+    }
 
     #[test]
     fn one_display_stands_against_the_other() {

@@ -192,6 +192,9 @@ function Dock-Shows($when) {
 $ok = Dock-Shows "without Explorer"; Check "without Explorer there are no views from the compositor" (News "no more views from the compositor"); Check "but the dock shows what is under it" $ok
 "on" | Set-Content $on; $null = $down.WaitForExit(5000); $t = [Diagnostics.Stopwatch]::StartNew(); $null = Until { [U]::Tray() -ne [IntPtr]::Zero } 20; "Explorer is there after $($t.ElapsedMilliseconds) ms"
 if ([U]::Tray() -eq [IntPtr]::Zero) { "nobody has started it again"; Start-Process explorer.exe }; Start-Sleep 10; "and stays: $([U]::Tray() -ne [IntPtr]::Zero)"
+# On Windows 11 it once did not survive what Wapples told it while it was starting
+$old = (Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { ((Get-Date) - $_.StartTime).TotalSeconds } | Measure-Object -Maximum).Maximum
+Check "a new Explorer gets along with Wapples" ($old -gt 8); "it has been running for $([int]$old) s"
 # Windows has moved everything out from under the edges, which were free for a moment
 $d = Window-Mid "Dock"; $dx = [int](($d[0] + $d[2]) / 2); $dy = $d[1] + 92; $x = Slot "Finder"; $c = $null
 function Views { "$(Get-Content $Log | Select-Object -Skip $n0 | Select-String "views from the compositor:", "with views again" | Select-Object -Last 1)" }

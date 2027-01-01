@@ -65,6 +65,8 @@ const KEY_SPACE: i32 = 120;
 
 pub struct App {
     cx: Ctx,
+    /// Displays that one window has to itself, and which one.
+    full: Vec<(isize, isize)>,
     dock: Dock,
     bars: Vec<Bar>,
     menu: Menu,
@@ -168,6 +170,7 @@ impl App {
             wall_set: -10.0,
             settings_file: settings_path(),
             hotkeys: None,
+            full: vec![],
             wanted: 0,
         };
         app.choose_apps();
@@ -223,7 +226,7 @@ impl App {
     /// Hide Explorer's taskbar and see that it stays hidden. Explorer may still be starting.
     pub(super) fn put_away(&mut self) {
         // Listening comes first, so that nothing can happen in between.
-        self.hooks.watch_taskbar(!taskbar::skip('g'));
+        self.hooks.watch_taskbar(true);
         taskbar::hide();
         self.settling = 0;
         self.cx.after(Tick::TaskbarAgain, 1.0);
@@ -762,21 +765,27 @@ impl App {
         }
     }
 
-    /// Step aside while a game, video or presentation covers the whole screen.
+    /// Step aside on every display that a game, a film or a presentation has to itself, also while another
+    /// display is in use. What is on no display is in no picture or recording of it either.
     fn check_fullscreen(&mut self) {
         // A wallpaper that moves can have the keyboard too, as a part of the desktop's window.
-        let fg = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) };
-        let r = window_rect(fg);
-        let real = !fg.is_invalid()
-            && !matches!(class_name(fg).as_str(), "Progman" | "WorkerW" | "WapplesSurface" | "Shell_TrayWnd" | "#32769")
-            && unsafe { IsWindowVisible(fg).as_bool() }
-            && style(fg) & WS_CAPTION.0 != WS_CAPTION.0
-            && !is_cloaked(fg);
-        let full = |m: &Monitor| real && r.covers(&m.rect);
+        let front = unsafe { id(GetAncestor(GetForegroundWindow(), GA_ROOT)) };
+        let was = std::mem::take(&mut self.full);
+        for m in &self.cx.monitors {
+            let before = was.iter().find(|f| f.0 == m.handle).map_or(0, |f| f.1);
+            // One that is not in use any more has to be what there is to see.
+            let by = if fills(front, m) { Some(front) } else { Some(before).filter(|h| fills(*h, m) && is_seen(*h, m)) };
+            self.full.extend(by.map(|h| (m.handle, h)));
+        }
+        let full = |m: &Monitor| self.full.iter().any(|f| f.0 == m.handle);
         self.dock.suspend(full(&self.cx.primary()));
         for b in &mut self.bars {
             let on = full(&b.monitor);
             b.suspend(on);
+        }
+        // Nobody says what becomes of a window that is not in use.
+        if self.full.iter().any(|f| f.1 != front) && !self.cx.timers.pending(Tick::Overlap) {
+            self.cx.after(Tick::Overlap, 2.0);
         }
     }
 
@@ -1062,4 +1071,24 @@ pub fn start(cfg: Settings) -> i32 {
             1
         }
     }
+}
+
+/// Whether a window of another program has all of a display to itself.
+fn fills(h: isize, m: &Monitor) -> bool {
+    let w = hw(h);
+    let real = h != 0
+        && !matches!(class_name(w).as_str(), "Progman" | "WorkerW" | "WapplesSurface" | "Shell_TrayWnd" | "#32769")
+        && unsafe { IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() }
+        && !is_cloaked(w);
+    let title = style(w) & WS_CAPTION.0 == WS_CAPTION.0;
+    real && crate::logic::arrange::fills(&window_rect(w), title, unsafe { IsZoomed(w).as_bool() }, &m.rect, &m.work)
+}
+
+/// Whether it is what there is to see there, for the most part.
+fn is_seen(h: isize, m: &Monitor) -> bool {
+    let at = |x: i32, y: i32| {
+        let p = POINT { x: m.rect.l + m.rect.w() * x / 8, y: m.rect.t + m.rect.h() * y / 8 };
+        unsafe { id(GetAncestor(WindowFromPoint(p), GA_ROOT)) == h }
+    };
+    [(4, 4), (1, 2), (7, 2), (1, 6), (7, 6)].iter().filter(|p| at(p.0, p.1)).count() >= 3
 }

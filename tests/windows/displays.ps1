@@ -81,6 +81,15 @@ Check "displays: and closes" ([U]::Surfaces("Overview") -eq 0)
 [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 0.5; & $Exe --search | Out-Null; Start-Sleep 1.2; Shot-All "53-search"; Key 0x1B; Start-Sleep 0.2; Key 0x1B; Start-Sleep 0.5
 Click ($s0.X + 60) ($s0.Y + 20); Start-Sleep 1.2; Shot-All "54-menu"; Key 0x1B; Start-Sleep 0.5
 
+# A film that fills one display has it to itself, also while something else is in use on the other one
+$code = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Film'; `$f.FormBorderStyle = 'None'; `$f.StartPosition = 'Manual'; `$f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; `$f.BackColor = 'Black'; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)"
+$film = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru -WindowStyle Hidden
+$null = Until { [U]::Titled("Film") -ne [IntPtr]::Zero } 15; [U]::SetForegroundWindow([U]::Titled("Film")) | Out-Null
+Check "displays: a film that fills one has it to itself" (Until { -not [U]::Shown("Dock") -and [U]::Surfaces("Menu Bar") -eq $n - 1 } 6)
+[U]::SetForegroundWindow($nh) | Out-Null; Click ($s0.X + 400) ($s0.Y + 420); Start-Sleep 4; Shot-All "54b-film"; "a film on the main display: dock $([U]::Shown('Dock')), $([U]::Surfaces('Menu Bar')) menu bars, in front: $([U]::Text([U]::GetForegroundWindow()))"
+Check "displays: also while another is in use" (-not [U]::Shown("Dock") -and [U]::Surfaces("Menu Bar") -eq $n - 1)
+Stop-Process $film -Force; Check "displays: and gives it back" (Until { [U]::Shown("Dock") -and [U]::Surfaces("Menu Bar") -eq $n } 8)
+
 # Unplugged and plugged in again while running
 Stop-Process -Id $plugged.Id -Force; Start-Sleep 7; $p.Refresh(); "unplugged:"; Describe; Shot "55-unplugged"
 Check "displays: unplugging is survived" (-not $p.HasExited)

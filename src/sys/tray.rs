@@ -174,9 +174,6 @@ impl TrayHost {
 
     /// Ask every running program to register its icon again.
     pub fn announce() {
-        if super::taskbar::skip('h') {
-            return;
-        }
         unsafe {
             let m = RegisterWindowMessageW(w!("TaskbarCreated"));
             let _ = SendNotifyMessageW(HWND_BROADCAST, m, WPARAM(0), LPARAM(0));
@@ -186,9 +183,6 @@ impl TrayHost {
     /// Programs take the topmost window of this class to be the taskbar, so ours must stay above
     /// Explorer's, which comes forward whenever Start and the like are opened.
     pub fn stay_first(&self) {
-        if super::taskbar::skip('i') {
-            return;
-        }
         unsafe {
             if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(self.hwnd) {
                 let _ =
@@ -324,6 +318,24 @@ pub fn double_click(ic: &TrayIcon, at: (i32, i32)) {
     click(ic, &[WM_LBUTTONDBLCLK, WM_LBUTTONUP], at);
 }
 
+/// Hand a message on to Explorer in the way in which it came. One that was left in the queue has to wait its turn
+/// there too: a taskbar that is still being set up does not survive being told ahead of time how far it is.
+pub fn pass_on(real: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    unsafe {
+        let how = InSendMessageEx(None);
+        if how == ISMEX_NOSEND {
+            let _ = PostMessageW(Some(real), msg, wp, lp);
+            0
+        } else if how & (ISMEX_NOTIFY | ISMEX_CALLBACK) != 0 {
+            let _ = SendNotifyMessageW(real, msg, wp, lp);
+            0
+        } else {
+            // A hung Explorer must not take us down with it.
+            send_timeout(real, msg, wp.0, lp.0, 1500).unwrap_or(0) as isize
+        }
+    }
+}
+
 type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
 unsafe extern "system" fn plain_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -331,28 +343,15 @@ unsafe extern "system" fn plain_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if (msg == WM_COPYDATA || msg == WM_ACTIVATEAPP || msg == WM_COMMAND || msg >= WM_USER) && crate::log::verbose() {
-        let what = if msg == WM_COPYDATA && lp.0 != 0 { (*(lp.0 as *const COPYDATASTRUCT)).dwData } else { 0 };
-        crate::log!("tray: {msg:#x} {:#x} {:#x} {what}", wp.0, lp.0);
-    }
-    let forward =
-        || match crate::sys::taskbar::explorer_tray().filter(|_| !crate::sys::taskbar::skip(if msg == WM_COPYDATA { 'c' } else { 'a' })) {
-            // A hung Explorer must not take us down with it.
-            Some(real) => send_timeout(real, msg, wp.0, lp.0, 1500).map(|r| r as isize),
-            None => None,
-        };
+    let forward = || crate::sys::taskbar::explorer_tray().map(|real| pass_on(real, msg, wp, lp));
     if msg == WM_COPYDATA && lp.0 != 0 {
         let cd = &*(lp.0 as *const COPYDATASTRUCT);
         let bytes = if cd.lpData.is_null() { &[][..] } else { std::slice::from_raw_parts(cd.lpData as *const u8, cd.cbData as usize) };
         match cd.dwData {
             // Our own request, back at our door: Explorer went away a moment ago.
             0 if ASKING.get() => return LRESULT(0),
-            0 if crate::sys::taskbar::skip('b') => return LRESULT(0),
             0 => {
                 if let Some(q) = wire::parse_appbar(bytes) {
-                    if crate::log::verbose() {
-                        crate::log!("appbar request {} for {:x} from {}", q.message, q.hwnd, q.process);
-                    }
                     return LRESULT(serve_appbar(&q));
                 }
             }
@@ -388,7 +387,8 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }
         return LRESULT(forward().unwrap_or(0));
     }
-    if msg == WM_ACTIVATEAPP || msg == WM_COMMAND || msg >= WM_USER {
+    // Messages that were given a name go out to all windows, so Explorer has had those already.
+    if msg == WM_ACTIVATEAPP || msg == WM_COMMAND || (WM_USER..0xC000).contains(&msg) {
         return LRESULT(forward().unwrap_or(0));
     }
     DefWindowProcW(h, msg, wp, lp)

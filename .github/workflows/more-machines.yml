@@ -87,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [desktop, live, features, frames, icons, finder, apps]
+        test: [desktop, live, recordings, features, frames, icons, finder, apps]
     name: older-${{ matrix.test }}
     runs-on: windows-2022
     timeout-minutes: 15

@@ -712,7 +712,9 @@ impl Studio {
     /// Have a view show the windows that lie there, and the ones that are yet to come. The desktop is not one
     /// of them, for it has a part of its own.
     fn sort(&self, v: &mut View) -> Result<()> {
-        let mut out = elsewhere(&v.place);
+        // Windows 10 does not take a window in again that has been left out once. It sends pictures all the time
+        // anyway, so there is nothing to be gained from leaving any out.
+        let mut out = if win::os_build() >= 22000 { elsewhere(&v.place) } else { vec![] };
         out.extend(&v.desks);
         if v.without.as_ref() == Some(&out) {
             return Ok(());

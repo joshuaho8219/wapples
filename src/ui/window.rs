@@ -624,6 +624,17 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             }
             Some(LRESULT(0))
         }
+        // Whatever Windows has made of the above in the end.
+        WM_WINDOWPOSCHANGING if !hangs_over(h) && IsZoomed(h).as_bool() && !IsIconic(h).as_bool() => {
+            let p = &mut *(lp.0 as *mut WINDOWPOS);
+            if p.flags.0 & (SWP_NOSIZE.0 | SWP_NOMOVE.0) == 0 {
+                let to = RECT { left: p.x, top: p.y, right: p.x + p.cx, bottom: p.y + p.cy };
+                if let Some(m) = monitor_info(MonitorFromRect(&to, MONITOR_DEFAULTTONEAREST)) {
+                    (p.x, p.y, p.cx, p.cy) = (m.work.l, m.work.t, m.work.w(), m.work.h());
+                }
+            }
+            Some(LRESULT(0))
+        }
         WM_WINDOWPOSCHANGED => {
             let p = &*(lp.0 as *const WINDOWPOS);
             if !IsIconic(h).as_bool() {
