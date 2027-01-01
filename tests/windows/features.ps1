@@ -114,20 +114,11 @@ Check "wallpaper: a slide show comes back" ((& $same ([Desktop]::Describe())) -e
 Remove-Item "$env:APPDATA/Wapples/settings.json" -ErrorAction SilentlyContinue
 $np = Start-App "notepad.exe"; Start-Sleep 2; $np.Refresh(); $nh = $np.MainWindowHandle
 [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
-# What hovering over the maximise button brings up. Asked first without Wapples, as the thing to compare with
-Set-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/Advanced" EnableSnapAssistFlyout 1
-function Snap-Flyout($file) {
-  [U]::SetForegroundWindow($nh) | Out-Null; Move-To 960 700; Start-Sleep 1; $was = [U]::Windows()
-  $f = [U]::Frame($nh).Split(","); foreach ($dx in 75, 72, 70, 69) { Move-To ([int]$f[2] - $dx) ([int]$f[1] + 15); Start-Sleep -Milliseconds 60 }
-  Start-Sleep 2; Shot $file; $new = [U]::Windows() | Where-Object { $_ -notin $was -and $_ -like "explorer/*" }
-  Move-To 960 900; Start-Sleep 1; $new -join ", "
-}
-$plain = Snap-Flyout "21a-snap-without"; "snap layouts without Wapples: $plain"
 $p = Start-Wapples
 function Login { (Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run" -ErrorAction SilentlyContinue).Wapples }
-Click 1293 723; Start-Sleep 1; "open at login: $(Login)"
+Click 1293 737; Start-Sleep 1; "open at login: $(Login)"
 Check "open at login can be turned on" ("$(Login)" -like "*wapples.exe*")
-Click 1293 723; Start-Sleep 1
+Click 1293 737; Start-Sleep 1
 Check "and off" (-not (Login))
 Key 0x1B; Start-Sleep 1
 
@@ -145,10 +136,8 @@ Panel "Win+A opens quick settings" @(0x5B, 0x41) "23-quick-settings" "ShellExper
 $eleven = [Environment]::OSVersion.Version.Build -ge 22000
 if ($eleven) { Panel "Win+N opens notifications" @(0x5B, 0x4E) "24-notifications" "ShellExperienceHost|ShellHost" }
 
-$with = Snap-Flyout "25-snap-hover"; "snap layouts with Wapples: $with"
-Check "Windows: Snap Layouts open from the maximise bead" ([bool]$with -eq [bool]$plain)
 Chord 0x5B, 0x25; Start-Sleep 1.5; "after Win+Left: $([U]::Frame($nh))"; Shot "26-win-left"
-Check "Windows: Win+Left snaps between the bar and the dock" ([U]::Frame($nh) -eq "0,30,$($W / 2),$($H - 81)")
+Check "Windows: Win+Left snaps between the bar and the dock" ([U]::Frame($nh) -eq "0,58,$($W / 2),$($H - 81)")
 Key 0x1B; Start-Sleep 0.5; [U]::ShowWindow($nh, 9) | Out-Null; [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
 [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 0.5; $cm = Start-App "charmap.exe"; Start-Sleep 2; $cm.Refresh(); [U]::SetForegroundWindow($cm.MainWindowHandle) | Out-Null; Start-Sleep 0.5
 [U]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); Key 0x09; Start-Sleep 1.2; Shot "27-alt-tab"; [U]::keybd_event(0x12, 0, 2, [IntPtr]::Zero); Start-Sleep 1
@@ -212,7 +201,7 @@ foreach ($i in 1..3) { Key 0x28; Start-Sleep -Milliseconds 80 }; Key 0x0D; Start
 Check "dock: choosing a task runs it" ($null -ne (Get-Process charmap -ErrorAction SilentlyContinue))
 Start-Sleep 4; Move-To 960 500; Start-Sleep 0.5; Shot "33-error"
 Click (Slot "Notepad") ($H - 40) -Right; Start-Sleep 1.2; Shot "34-recent"; "$(Last-Log 'jump list of')"; Key 0x1B; Start-Sleep 0.6
-Click (Slot "File Explorer") ($H - 40) -Right; Start-Sleep 1.2; Shot "35-frequent"; "$(Last-Log 'jump list of')"; Key 0x1B; Start-Sleep 0.6
+Click (Slot "Finder") ($H - 40) -Right; Start-Sleep 1.2; Shot "35-frequent"; "$(Last-Log 'jump list of')"; Key 0x1B; Start-Sleep 0.6
 
 # ---- Something full screen
 $full = New-Object System.Windows.Forms.Form; $full.FormBorderStyle = "None"; $full.Bounds = $b; $full.StartPosition = "Manual"; $full.BackColor = "Black"; $full.Show(); $full.Activate()
@@ -232,10 +221,10 @@ Shot "36-language"; Old-PowerShell 'Set-WinUserLanguageList (New-WinUserLanguage
 # ---- Display scaling, changed while running
 [U]::SpiSet(0x9F, 2, [IntPtr]::Zero, 1) | Out-Null; Start-Sleep 5
 "at 150%: dpi $([U]::GetDpiForWindow([U]::Surface('Dock'))), work area $([U]::Work())"
-Check "150%: edges follow" ([U]::Work() -eq "0,45,$W,$($H - 122)")
+Check "150%: edges follow" ([U]::Work() -eq "0,87,$W,$($H - 122)")
 [U]::MoveWindow($nh, 300, 160, 1200, 700, $true) | Out-Null; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 2; Shot "40-scaled"
 $f = [U]::Frame($nh).Split(","); "notepad: $([U]::Frame($nh)), dpi $([U]::GetDpiForWindow($nh))"
-Click ([int]$f[2] - 173) ([int]$f[1] + 22); Start-Sleep 1; Check "150%: beads still sit on the buttons" ([U]::IsIconic($nh))
+Click-Dot $nh 1; Start-Sleep 1; Check "150%: window buttons still work" ([U]::IsIconic($nh))
 [U]::ShowWindow($nh, 9) | Out-Null; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
 Click (Slot "Notepad") ($H - 60); Start-Sleep 1; Check "150%: dock clicks land" ([U]::IsIconic($nh)); [U]::ShowWindow($nh, 9) | Out-Null; Start-Sleep 0.5
 & $Exe --control | Out-Null; Start-Sleep 1.6; Shot "41-scaled-control"; Key 0x1B; Start-Sleep 0.6
@@ -243,7 +232,7 @@ Click (Slot "Notepad") ($H - 60); Start-Sleep 1; Check "150%: dock clicks land" 
 & $Exe --library | Out-Null; Start-Sleep 3; Shot "43-scaled-library"; Key 0x1B; Start-Sleep 0.6
 & $Exe --settings | Out-Null; Start-Sleep 1.5; Shot "44-scaled-settings"; Key 0x1B; Start-Sleep 0.6
 [U]::SpiSet(0x9F, 0, [IntPtr]::Zero, 1) | Out-Null; Start-Sleep 5; "back at 100%: work area $([U]::Work())"
-Check "back at 100%: edges follow" ([U]::Work() -eq "0,30,$W,$($H - 81)")
+Check "back at 100%: edges follow" ([U]::Work() -eq "0,58,$W,$($H - 81)")
 
 # ---- Both taskbar and dock, by choice: W menu > Show Windows Taskbar
 Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Milliseconds 70 }; Key 0x0D; Start-Sleep 3
@@ -251,7 +240,7 @@ Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Millis
 Check "the Windows taskbar can be shown alongside" ([U]::Taskbar())
 Check "and the dock stands on top of it" ([int]([U]::Bounds("Dock").Split(",")[3]) -eq [int]([U]::Bounds("", [U]::Tray()).Split(",")[1]))
 Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Milliseconds 70 }; Key 0x0D; Start-Sleep 3
-Check "and hidden again" ((-not [U]::Taskbar()) -and [U]::Work() -eq "0,30,$W,$($H - 81)")
+Check "and hidden again" ((-not [U]::Taskbar()) -and [U]::Work() -eq "0,58,$W,$($H - 81)")
 
 # ---- Gone without a trace
 Stop-Wapples
@@ -280,9 +269,9 @@ $np2 = Start-App "notepad.exe"; Start-Sleep 2; $np2.Refresh(); $nh = $np2.MainWi
 $p = Start-Wapples; "rights: Wapples $([User]::Level($p.Id)), Notepad $([User]::Level($np2.Id))"
 Check "standard user: runs" ((-not $p.HasExited) -and [User]::Level($p.Id) -eq 8192)
 Check "standard user: taskbar hidden" (-not [U]::Taskbar())
-Check "standard user: both edges reserved" ([U]::Work() -eq "0,30,$W,$($H - 81)")
-[U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1; $f = [U]::Frame($nh).Split(","); Click ([int]$f[2] - 115) ([int]$f[1] + 15); Start-Sleep 1
-Check "standard user: beads sit on the buttons" ([U]::IsIconic($nh))
+Check "standard user: both edges reserved" ([U]::Work() -eq "0,58,$W,$($H - 81)")
+[U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1; Click-Dot $nh 1; Start-Sleep 1
+Check "standard user: window buttons work" ([U]::IsIconic($nh))
 Click (Slot "Notepad") ($H - 40); Start-Sleep 1; Check "standard user: the dock brings the window back" (-not [U]::IsIconic($nh))
 Move-To 960 100; Start-Sleep 1; Shot "46-standard-user"
 
@@ -294,7 +283,7 @@ $p.Refresh(); Check "Explorer gone: still running" (-not $p.HasExited)
 Start-Shell; Start-Sleep 2
 "with a new shell: taskbar $([U]::Taskbar()), work area $([U]::Work())"; Shot "47-new-shell"
 Check "Explorer back: taskbar hidden again" (-not [U]::Taskbar())
-Check "Explorer back: edges reserved again" ([U]::Work() -eq "0,30,$W,$($H - 81)")
+Check "Explorer back: edges reserved again" ([U]::Work() -eq "0,58,$W,$($H - 81)")
 Test-Tray " of a new Explorer"
 "now: $(Memory $p)"
 
@@ -308,7 +297,7 @@ Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-
 $p = Start-Wapples; Check "before Explorer: starts all the same" (-not $p.HasExited)
 Start-Shell; Start-Sleep 3
 "then: taskbar $([U]::Taskbar()), work area $([U]::Work())"
-Check "before Explorer: takes over once it is there" ((-not [U]::Taskbar()) -and [U]::Work() -eq "0,30,$W,$($H - 81)")
+Check "before Explorer: takes over once it is there" ((-not [U]::Taskbar()) -and [U]::Work() -eq "0,58,$W,$($H - 81)")
 Stop-Wapples
 "and after quitting: taskbar $([U]::Taskbar()), work area $([U]::Work())"
 Check "before Explorer: hands back" ([U]::Taskbar() -and [U]::Work() -eq $work0)

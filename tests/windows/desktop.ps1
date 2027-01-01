@@ -26,15 +26,15 @@ Shot "01-desktop"
 Key 0x1B; Start-Sleep -Milliseconds 600
 Check "taskbar hidden" (-not [U]::Taskbar())
 "work area now: $([U]::Work())"
-Check "both edges reserved" ([U]::Work() -eq "0,30,$W,$($H - 81)")
+Check "both edges reserved" ([U]::Work() -eq "0,58,$W,$($H - 81)")
 $form = New-Object System.Windows.Forms.Form; $fh = $form.Handle
 $strip = [U]::LeftBar($fh, 120, $H); Start-Sleep 1; [System.Windows.Forms.Application]::DoEvents()
 "another program's bar: got $strip, work area $([U]::Work()), taskbar reported at $([U]::TaskbarPos())"
-Check "another program can reserve an edge" ([U]::Work() -eq "120,30,$W,$($H - 81)")
+Check "another program can reserve an edge" ([U]::Work() -eq "120,58,$W,$($H - 81)")
 Check "its answer comes back" ($strip.StartsWith("0,") -and $strip -like "*,120,*")
 Check "programs are pointed at the menu bar" ([U]::TaskbarPos() -eq "1:0,0,$W,30")
 [U]::Remove($fh); Start-Sleep 1
-Check "and give it back" ([U]::Work() -eq "0,30,$W,$($H - 81)")
+Check "and give it back" ([U]::Work() -eq "0,58,$W,$($H - 81)")
 
 # Idle cost
 Move-To ([int]($W / 2)) ([int]($H / 2)); Start-Sleep 3
@@ -50,15 +50,14 @@ Move-To 960 500; Start-Sleep 1; Click (Slot "Notepad") ($H - 40); Start-Sleep 1
 Check "dock: clicking again brings it back" ((-not [U]::IsIconic($nh)) -and [U]::GetForegroundWindow() -eq $nh)
 Move-To 960 500; Start-Sleep 1
 
-# The amber bead is a picture; the click must reach the real button under it (centred 115.5 px from the edge)
-$f = [U]::Frame($nh).Split(","); Click ([int]$f[2] - 115) ([int]$f[1] + 15); Start-Sleep 1
-Check "beads: a click reaches the real minimise button" ([U]::IsIconic($nh))
+Click-Dot $nh 1; Start-Sleep 1
+Check "frames: the yellow button minimises" ([U]::IsIconic($nh))
 [U]::ShowWindow($nh, 9) | Out-Null; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
 
 # Window menu > Left Half, by keyboard: open the menu with the mouse, then walk down to it
 Click (Cell "Window") 14; Start-Sleep 1; foreach ($i in 1..5) { Key 0x28; Start-Sleep -Milliseconds 60 }; Key 0x0D; Start-Sleep 1
 "after Left Half: $([U]::Frame($nh))"
-Check "menu bar: Window > Left Half" ([U]::Frame($nh) -eq "0,30,$($W / 2),$($H - 81)")
+Check "menu bar: Window > Left Half" ([U]::Frame($nh) -eq "0,58,$($W / 2),$($H - 81)")
 [U]::MoveWindow($nh, 680, 300, 900, 560, $true) | Out-Null
 
 # A command from the app's own menu, run through ours: Character Map has none, Registry Editor has File > Exit
@@ -115,7 +114,7 @@ Start-Sleep 2; Shot "14-explorer"
 # A maximised window belongs between the bar and the dock
 $n = $apps[2]; $n.Refresh(); [U]::SetForegroundWindow($n.MainWindowHandle) | Out-Null; [U]::ShowWindow($n.MainWindowHandle, 3) | Out-Null; Start-Sleep 2
 "maximised: $([U]::Frame($n.MainWindowHandle))"
-Check "maximised windows leave room" ([U]::Frame($n.MainWindowHandle) -eq "0,30,$W,$($H - 81)")
+Check "maximised windows leave room" ([U]::Frame($n.MainWindowHandle) -eq "0,58,$W,$($H - 81)")
 Shot "15-maximised"; [U]::ShowWindow($n.MainWindowHandle, 9) | Out-Null
 
 # A window under the dock, which switches the glass to live screen content where that is supported

@@ -35,6 +35,7 @@ pub enum Cmd {
     ZoomWindow(isize),
     CloseWindow(isize),
     Arrange(isize, Region),
+    SnapLayouts(isize),
     HideApp(String),
     HideOthers(String),
     QuitApp(String),

@@ -56,12 +56,12 @@ Check "displays: a menu bar on each" ([U]::Surfaces("Menu Bar") -eq $n)
 Check "displays: one dock" ([U]::Surfaces("Dock") -eq 1)
 $now = Screens | Where-Object DeviceName -eq $side.DeviceName
 "side display work area: $($now.WorkingArea)"
-Check "displays: the bar on the scaled one is scaled" ($now.WorkingArea.Y - $now.Bounds.Y -eq [int](30 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96))
+Check "displays: the bar on the scaled one is scaled" ($now.WorkingArea.Y - $now.Bounds.Y -eq [int](30 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96) + [int](28 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96))
 
 [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
 $k = [U]::GetDpiForWindow($nh) / 96; $f = [U]::Frame($nh).Split(","); "notepad on the side display: $([U]::Frame($nh)) at $k"
-Click ([int]([int]$f[2] - 115.5 * $k)) ([int]([int]$f[1] + 15 * $k)); Start-Sleep 1
-Check "displays: beads sit on the buttons there" ([U]::IsIconic($nh))
+Click-Dot $nh 1; Start-Sleep 1
+Check "displays: window buttons work there" ([U]::IsIconic($nh))
 [U]::ShowWindow($nh, 9) | Out-Null; Start-Sleep 0.5; [U]::ShowWindow($nh, 3) | Out-Null; Start-Sleep 1.5
 $w2 = $now.WorkingArea; "maximised: $([U]::Frame($nh)) in $w2"
 Check "displays: maximising there leaves room for the bar" ([U]::Frame($nh) -eq "$($w2.X),$($w2.Y),$($w2.Right),$($w2.Bottom)")
@@ -77,7 +77,7 @@ Click ($s0.X + 60) ($s0.Y + 20); Start-Sleep 1.2; Shot-All "54-menu"; Key 0x1B; 
 Stop-Process -Id $plugged.Id -Force; Start-Sleep 7; $p.Refresh(); "unplugged:"; Describe; Shot "55-unplugged"
 Check "displays: unplugging is survived" (-not $p.HasExited)
 Check "displays: one bar left" ([U]::Surfaces("Menu Bar") -eq 1)
-Check "displays: edges are right" ([U]::Work() -eq "0,30,$W,$($H - 81)")
+Check "displays: edges are right" ([U]::Work() -eq "0,58,$W,$($H - 81)")
 Plug-In; "plugged in again:"; Describe; Shot-All "56-again"; $p.Refresh()
 Check "displays: bars return" ((-not $p.HasExited) -and [U]::Surfaces("Menu Bar") -eq @(Screens).Count)
 & $Exe --quit | Out-Null; Start-Sleep 4; $p.Refresh(); "after quitting:"; Describe

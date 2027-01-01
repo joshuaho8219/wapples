@@ -1,0 +1,119 @@
+# Mac-style window frames around real programs: that the buttons work, that dragging and snapping are
+# still Windows' own, and that a strip stays with its window.
+param([string]$Exe, [string]$Out = "shots")
+. "$PSScriptRoot/lib.ps1"
+$env:WAPPLES_MOTION = "1"
+
+$page = "data:text/html,<title>Frames</title><body style='font:20px sans-serif;padding:40px'><h1>Hello</h1><p>A page to look at.</p>"
+$temp = "$env:TEMP/frames"; New-Item -ItemType Directory -Force $temp | Out-Null
+$web = @(
+  @{ n = "Chrome"; exe = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; class = "Chrome_WidgetWin_1"; args = @("--user-data-dir=$temp/chrome", "--no-first-run", "--no-default-browser-check", "--window-size=900,560", $page) },
+  @{ n = "Firefox"; exe = "$env:ProgramFiles\Mozilla Firefox\firefox.exe"; class = "MozillaWindowClass"; args = @("-profile", "$temp/firefox", "-no-remote", "-url", $page) }
+)
+New-Item -ItemType Directory -Force "$temp/firefox" | Out-Null
+'user_pref("browser.aboutwelcome.enabled", false); user_pref("datareporting.policy.dataSubmissionEnabled", false); user_pref("browser.shell.checkDefaultBrowser", false);' | Set-Content "$temp/firefox/user.js"
+$wins = [ordered]@{}
+$np = Start-Process notepad.exe -PassThru; $rg = Start-Process regedit.exe -PassThru
+foreach ($w in $web) { if (Test-Path $w.exe) { Start-Process $w.exe -ArgumentList ($w.args | ForEach-Object { if ($_ -match " ") { "`"$_`"" } else { $_ } }) } else { "no $($w.n) here" } }
+Start-Process explorer.exe $env:USERPROFILE
+Start-Sleep 9
+$np.Refresh(); $wins["Notepad"] = $np.MainWindowHandle; $rg.Refresh(); $wins["Registry Editor"] = $rg.MainWindowHandle
+foreach ($w in $web) { $x = [U]::Find($w.class); while ($x -ne [IntPtr]::Zero -and -not [U]::IsWindowVisible($x)) { $x = [U]::FindWindowEx([IntPtr]::Zero, $x, $w.class, [NullString]::Value) }; if ($x -ne [IntPtr]::Zero) { $wins[$w.n] = $x } }
+$x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { $wins["Explorer"] = $x }
+$wins.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value) $([U]::Class($_.Value)) '$([U]::Text($_.Value))'" }
+$i = 0; foreach ($h in $wins.Values) { [U]::ShowWindow($h, 9) | Out-Null; [U]::MoveWindow($h, 40 + 190 * $i, 110 + 95 * $i, 900, 520, $true) | Out-Null; $i++ }
+Start-Sleep 1; Shot "00-before"
+
+$p = Start-Process $Exe -PassThru; Start-Sleep 9; Key 0x1B; Start-Sleep 1; Shot "01-framed"
+Check "still running" (-not $p.HasExited)
+"work area $([U]::Work())"
+foreach ($n in $wins.Keys) {
+  $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"
+  Check "a strip for $n" ($s -ne [IntPtr]::Zero)
+}
+# Windows that keep tabs up there are left whole: the strip goes on top, so their tabs stay clickable
+foreach ($n in "Chrome", "Firefox", "Explorer") {
+  if (-not $wins.Contains($n)) { continue }
+  $f = Rect $wins[$n]; [U]::SetForegroundWindow($wins[$n]) | Out-Null; Start-Sleep -Milliseconds 700
+  Check "${n}: its own tabs are not covered" ([U]::At($f[0] + 200, $f[1] + 20) -eq $wins[$n])
+  Check "${n}: its own buttons are" ([U]::At($f[2] - 20, $f[1] + 12) -ne $wins[$n])
+  Shot "02-$($n.ToLower())"
+}
+
+# ---- Buttons
+$n1 = $wins["Notepad"]; [U]::SetForegroundWindow($n1) | Out-Null; Start-Sleep 1
+$d = Dot $n1 0; Move-To $d[0] $d[1]; Start-Sleep -Milliseconds 400; Shot "03-hover"
+Click-Dot $n1 1; Start-Sleep 1
+Check "yellow minimises" ([U]::IsIconic($n1))
+Check "and takes the strip away" ([U]::Strip($n1) -eq [IntPtr]::Zero)
+[U]::ShowWindow($n1, 9) | Out-Null; [U]::SetForegroundWindow($n1) | Out-Null; Start-Sleep 1.5
+Check "which comes back with the window" ([U]::Strip($n1) -ne [IntPtr]::Zero)
+$was = [U]::Frame($n1)
+Click-Dot $n1 2; Move-To 900 900; Start-Sleep 1.5
+"zoomed: $([U]::Frame($n1)) strip $([U]::Bounds('', [U]::Strip($n1)))"
+Check "green zooms" ([U]::IsZoomed($n1))
+Check "the strip sits under the menu bar" ([U]::Bounds('', [U]::Strip($n1)).StartsWith("0,30,$W,"))
+Shot "04-zoomed"
+Click-Dot $n1 2; Move-To 900 900; Start-Sleep 1.5
+Check "green again puts it back" ((-not [U]::IsZoomed($n1)) -and [U]::Frame($n1) -eq $was)
+$d = Dot $n1 2; Move-To $d[0] $d[1]; Start-Sleep 1.5; Shot "05-tile-menu"
+Check "resting on green offers places to go" ([U]::Shown("Menu")); Key 0x1B; Start-Sleep -Milliseconds 500; Move-To 900 900
+if ($wins.Contains("Chrome")) {
+  $c = $wins["Chrome"]; [U]::SetForegroundWindow($c) | Out-Null; Start-Sleep 1; Click-Dot $c 2; Move-To 900 900; Start-Sleep 2
+  "chrome zoomed: $([U]::Frame($c)) strip $([U]::Bounds('', [U]::Strip($c)))"; Shot "06-chrome-zoomed"
+  Check "a zoomed browser leaves its strip room" ([U]::IsZoomed($c) -and (Rect $c)[1] -eq 58 -and [U]::Strip($c) -ne [IntPtr]::Zero)
+  Click-Dot $c 2; Start-Sleep 1.5
+}
+
+# ---- Moving, which Windows does itself once the drag has begun
+[U]::SetForegroundWindow($n1) | Out-Null; Start-Sleep 1
+$f = Rect $n1; $s = [U]::Strip($n1); $x0 = $f[0] + 450; $y0 = $f[1] + 4; $script:lags = @()
+Drag $x0 $y0 ($x0 + 260) ($y0 + 130) 40 -Each { $script:lags += [U]::Lag($n1, $s) }
+Start-Sleep 1; $g = Rect $n1; "dragged from $($f -join ',') to $($g -join ',')"
+$sorted = $script:lags | Sort-Object; "strip behind its window by: median $($sorted[20]) px, worst $($sorted[-1]) px"
+Check "dragging the strip moves the window" ([math]::Abs($g[0] - $f[0] - 260) -le 6 -and [math]::Abs($g[1] - $f[1] - 130) -le 6)
+Check "the strip keeps up" ([U]::Strip($n1) -ne [IntPtr]::Zero -and $sorted[20] -le 8)
+Shot "07-dragged"
+# A quick press and release must not leave the window stuck to the pointer
+$x0 = $g[0] + 450; $y0 = $g[1] + 4; Drag $x0 $y0 ($x0 + 14) $y0 2; Start-Sleep -Milliseconds 400; $a = [U]::Frame($n1); Move-To 300 900; Start-Sleep -Milliseconds 500
+Check "a short drag ends when the button is let go" ([U]::Frame($n1) -eq $a)
+# To the edge: Windows' own snapping
+$f = Rect $n1; Drag ($f[0] + 450) ($f[1] + 4) 0 500 40 -Hold; Start-Sleep -Milliseconds 600; Shot "08-snap-preview"
+[U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1.5; Key 0x1B; Start-Sleep 1
+"snapped: $([U]::Frame($n1)) arranged $([U]::IsWindowArranged($n1))"; Shot "09-snapped"
+Check "dragging to the edge snaps" ((Rect $n1)[2] -eq $W / 2)
+Check "a snapped window keeps its strip" ([U]::Strip($n1) -ne [IntPtr]::Zero)
+$f = Rect $n1; Drag ($f[0] + 300) ($f[1] + 4) 800 400 30; Start-Sleep 1; "pulled away: $([U]::Frame($n1))"
+Check "pulling it away restores its size" ((Rect $n1)[2] - (Rect $n1)[0] -eq 900)
+# Keyboard and double click
+Chord 0x5B, 0x27; Start-Sleep 1.5; Key 0x1B; Start-Sleep 1; Check "Win+Right still snaps" ((Rect $n1)[0] -eq $W / 2)
+Check "with the strip along" ([U]::Strip($n1) -ne [IntPtr]::Zero)
+$f = Rect $n1; $x0 = $f[0] + 300; $y0 = $f[1] + 4; Click $x0 $y0; Start-Sleep -Milliseconds 90; Click $x0 $y0; Start-Sleep 1.5
+Check "double-clicking the strip zooms" ([U]::IsZoomed($n1)); [U]::ShowWindow($n1, 9) | Out-Null; Start-Sleep 1.5
+[U]::MoveWindow($n1, 300, 260, 900, 520, $true) | Out-Null; Start-Sleep 1
+$f = Rect $n1; $s = [int[]]([U]::Bounds('', [U]::Strip($n1)).Split(",")); Drag ($f[0] + 500) ($s[1] + 1) ($f[0] + 500) ($s[1] - 59) 20; Start-Sleep 1; $g = Rect $n1
+"pulled the top edge: $($f -join ',') to $($g -join ',')"
+Check "the top edge resizes" ([math]::Abs($f[1] - $g[1] - 60) -le 6 -and $g[3] -eq $f[3])
+Click ($g[0] + 500) ($g[1] + 6) -Right; Start-Sleep 1; Shot "10-system-menu"
+Check "right-clicking opens the window's own menu" ([U]::Find("#32768") -ne [IntPtr]::Zero); Key 0x1B; Start-Sleep -Milliseconds 400
+
+# ---- Order: a strip belongs directly above its window, and under whatever covers that
+$r1 = $wins["Registry Editor"]; [U]::MoveWindow($r1, 500, 330, 900, 520, $true) | Out-Null; [U]::SetForegroundWindow($n1) | Out-Null; Start-Sleep 1
+$f = Rect $r1; "overlap: $([U]::Owner([U]::At($f[0] + 300, $f[1] + 8)))"
+Check "a window in front covers the strip behind it" ([U]::At($f[0] + 300, $f[1] + 8) -eq $n1)
+[U]::SetForegroundWindow($r1) | Out-Null; Start-Sleep -Milliseconds 600
+Check "until that one comes forward" ([U]::At($f[0] + 300, $f[1] + 8) -eq [U]::Strip($r1)); Shot "11-order"
+Click-Dot $r1 0; Start-Sleep 1.5; $rg.Refresh()
+Check "red closes" $rg.HasExited
+$left = @([U]::Windows() | Where-Object { $_ -match "wapples/WapplesSurface" }).Count; "$left surfaces on screen"
+Set-Theme 0; Start-Sleep 2; Shot "12-dark"; Set-Theme 1; Start-Sleep 1
+
+# ---- At rest, and gone again
+Move-To 960 900; Start-Sleep 3; $p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 10; $p.Refresh()
+"idle with $($wins.Count) windows: $([math]::Round(($p.TotalProcessorTime - $c0).TotalMilliseconds, 1)) ms CPU in 10 s; $(Memory $p)"
+Check "idle CPU under 0.5% of a core" (($p.TotalProcessorTime - $c0).TotalMilliseconds -lt 50)
+& $Exe --quit | Out-Null; Start-Sleep 3
+Check "nothing is left behind" ($p.HasExited -and [U]::Strip($n1) -eq [IntPtr]::Zero); Shot "13-after"
+Get-Process chrome, firefox, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+Finish
+exit $script:fail

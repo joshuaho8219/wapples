@@ -1,0 +1,1139 @@
+//! Mac-style frames for other programs' windows: round buttons at the top left, a centred title,
+//! and larger corners.
+//!
+//! Nothing is put into the programs themselves. Each window is given a few small companions that
+//! follow it about: a strip drawn like a title bar, an invisible one in the same place to take the
+//! clicks, and a patch over each lower corner. A window whose title bar is only a title has it
+//! covered; one that keeps tabs or menus up there gets the strip on top instead, in the same colour.
+//!
+//! The companions live on a thread of their own, so they keep up with a window being dragged no
+//! matter what the rest of Wapples is busy with.
+
+use crate::event::{pop, push, Btn, Ev};
+use crate::geom::*;
+use crate::gfx::surface::Dib;
+use crate::logic::framing::*;
+use crate::logic::pixels::Pixels;
+use crate::sys::caption::Caption;
+use crate::sys::win::*;
+use crate::sys::work::Reply;
+use crate::ui::window::{set_cursor, Window};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::mpsc::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// What the rest of the program wants framed, and how.
+#[derive(Clone, PartialEq, Default)]
+pub struct Wanted {
+    pub on: bool,
+    pub wins: Vec<(isize, String)>,
+    pub active: isize,
+    pub dark: bool,
+    /// Windows do not animate, so there is nothing to wait for.
+    pub calm: bool,
+    /// Windows rounds corners by itself, if only a little.
+    pub round: bool,
+}
+
+enum Msg {
+    Want(Box<Wanted>),
+    Font(Caption),
+    Quit,
+}
+
+/// The main thread's end.
+pub struct Frames {
+    tid: u32,
+    tx: Sender<Msg>,
+    last: Wanted,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Frames {
+    pub fn start(font: Caption, out: Sender<Reply>, core: isize) -> Frames {
+        let (tx, rx) = channel();
+        let (up, ready) = channel();
+        let thread = std::thread::Builder::new()
+            .name("wapples-frames".into())
+            .stack_size(1024 * 1024)
+            .spawn(move || unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                // Peeking creates the message queue that the main thread is about to post to.
+                let mut m = MSG::default();
+                let _ = PeekMessageW(&mut m, None, WM_USER, WM_USER, PM_NOREMOVE);
+                let _ = up.send(GetCurrentThreadId());
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+                Deck::new(font, out, core).run(rx);
+                CoUninitialize();
+            })
+            .ok();
+        Frames { tid: ready.recv().unwrap_or(0), tx, last: Wanted::default(), thread }
+    }
+
+    fn tell(&self, m: Msg) {
+        let _ = self.tx.send(m);
+        unsafe {
+            let _ = PostThreadMessageW(self.tid, WM_APP, WPARAM(0), LPARAM(0));
+        }
+    }
+
+    pub fn want(&mut self, w: Wanted) {
+        if w != self.last {
+            self.last = w.clone();
+            self.tell(Msg::Want(Box::new(w)));
+        }
+    }
+
+    pub fn font(&self, f: Caption) {
+        self.tell(Msg::Font(f));
+    }
+}
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        self.tell(Msg::Quit);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+// ---- Looking at other programs' windows ---------------------------------------------------------
+
+/// How the strip sits on a window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// Over a title bar that holds nothing else, this many pixels deep.
+    Over(i32),
+    /// On top of the window, whose own buttons are painted over: width in from the right, and height.
+    Above(Option<(i32, i32)>),
+}
+
+/// The things that decide a window's title bar. When one changes, it needs looking at again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Form {
+    zoomed: bool,
+    full: bool,
+    style: u32,
+    dpi: u32,
+}
+
+impl Form {
+    fn of(h: HWND) -> Form {
+        let zoomed = unsafe { IsZoomed(h).as_bool() };
+        let style = style(h) & (WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME).0;
+        let full = !zoomed && style & WS_CAPTION.0 != WS_CAPTION.0 && on_monitor(h).is_some_and(|m| window_rect(h).covers(&m.rect));
+        Form { zoomed, full, style, dpi: unsafe { GetDpiForWindow(h) } }
+    }
+}
+
+fn on_monitor(h: HWND) -> Option<Monitor> {
+    monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })
+}
+
+/// The app did not answer in time.
+struct Busy;
+
+fn hit(h: HWND, x: i32, y: i32) -> Result<u32, Busy> {
+    let at = ((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as isize;
+    send_timeout(h, WM_NCHITTEST, 0, at, 40).map(|c| c as u32).ok_or(Busy)
+}
+
+/// The innermost child window at a point. Explorer and Terminal keep their title bars in one.
+fn child_at(h: HWND, x: i32, y: i32) -> HWND {
+    let mut h = h;
+    for _ in 0..8 {
+        let mut p = POINT { x, y };
+        let c = unsafe {
+            let _ = ScreenToClient(h, &mut p);
+            ChildWindowFromPointEx(h, p, CWP_SKIPINVISIBLE)
+        };
+        if c.is_invalid() || c == h {
+            break;
+        }
+        h = c;
+    }
+    h
+}
+
+/// Where the title bar ends, when Windows is the one drawing it.
+fn plain_title(h: HWND) -> Option<i32> {
+    if style(h) & WS_CAPTION.0 != WS_CAPTION.0 {
+        return None;
+    }
+    let mut p = POINT::default();
+    unsafe {
+        let _ = ClientToScreen(h, &mut p);
+        if p.y - window_rect(h).t < GetSystemMetrics(SM_CYCAPTION) {
+            return None;
+        }
+        if GetMenu(h).is_invalid() {
+            return Some(p.y);
+        }
+        // A menu bar belongs to the window, not to its title.
+        let mut m = MENUBARINFO { cbSize: std::mem::size_of::<MENUBARINFO>() as u32, ..Default::default() };
+        if GetMenuBarInfo(h, OBJID_MENU, 0, &mut m).is_ok() && m.rcBar.bottom > m.rcBar.top {
+            return Some(m.rcBar.top);
+        }
+        let dpi = GetDpiForWindow(h);
+        let frame = if style(h) & WS_THICKFRAME.0 != 0 { SM_CYSIZEFRAME } else { SM_CYFIXEDFRAME };
+        let deep: i32 = [SM_CYCAPTION, frame, SM_CXPADDEDBORDER].iter().map(|i| GetSystemMetricsForDpi(*i, dpi)).sum();
+        Some((window_rect(h).t + deep).min(p.y))
+    }
+}
+
+/// Work out what to do about a window's title bar. `None` is for windows best left alone.
+fn examine(h: HWND, form: &Form, k: f32) -> Result<Option<Kind>, Busy> {
+    let f = frame_rect(h);
+    let framed = form.style & (WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0 != 0;
+    let odd = ex_style(h) & WS_EX_TOOLWINDOW.0 != 0 || class_name(h).starts_with("Wapples");
+    // A program with more rights than ours will not take orders, so its own buttons have to stay.
+    let ours_to_move = unsafe { PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0)) }.is_ok();
+    if form.full || odd || !framed || !ours_to_move || (f.w() as f32) < 150.0 * k || (f.h() as f32) < 60.0 * k {
+        return Ok(None);
+    }
+    if let Some(y) = plain_title(h) {
+        return Ok(Some(Kind::Over(y - f.t)));
+    }
+    // The app draws its own title bar. Ask whichever of its windows answers for the close button.
+    let (top, step) = (f.t, (5.0 * k) as i32);
+    let y = top + (14.0 * k) as i32;
+    let x0 = f.r - (14.0 * k) as i32;
+    let who = if hit(h, x0, y)? == HTCLOSE { h } else { child_at(h, x0, y) };
+    if hit(who, x0, y)? != HTCLOSE {
+        // Buttons of its own making, which nobody else can find. They stay, and get company.
+        return Ok(Some(Kind::Above(None)));
+    }
+    let mut x = f.r - 2;
+    let mut left = x;
+    while x > f.r - (200.0 * k) as i32 && x > f.l {
+        match hit(who, x, y)? {
+            HTCLOSE | HTMAXBUTTON | HTMINBUTTON => left = x,
+            _ if left == f.r - 2 => {}
+            _ => break,
+        }
+        x -= step;
+    }
+    // Step back to the exact edge.
+    while left > f.l && matches!(hit(who, left - 1, y)?, HTCLOSE | HTMAXBUTTON | HTMINBUTTON) {
+        left -= 1;
+    }
+    // A title-bar child will happily answer for points below itself, so stay within it.
+    let floor = (top + (64.0 * k) as i32).min(if who == h { i32::MAX } else { window_rect(who).b });
+    let mut bottom = y;
+    while bottom + 1 < floor && hit(who, x0, bottom + 1)? == HTCLOSE {
+        bottom += 1;
+    }
+    let deep = bottom + 1 - top;
+    // Nothing but title all the way along? Then it can be covered like any other.
+    let mut free = true;
+    let mut x = f.l + (10.0 * k) as i32;
+    while free && x < left - step {
+        for y in [top + deep / 3, top + deep * 3 / 4] {
+            let c = child_at(h, x, y);
+            let title = |c: u32| matches!(c, HTCAPTION | HTSYSMENU | HTTOP);
+            free &= title(hit(h, x, y)?) && (c == h || title(hit(c, x, y)?));
+        }
+        x += (22.0 * k) as i32;
+    }
+    Ok(Some(if free { Kind::Over(deep) } else { Kind::Above(Some((f.r - left, deep))) }))
+}
+
+// ---- One window's companions --------------------------------------------------------------------
+
+struct Frame {
+    target: HWND,
+    form: Form,
+    kind: Kind,
+    k: f32,
+    title: String,
+    label: Option<(i32, Pixels)>,
+    /// Shows the strip; clicks pass through it to `pad`.
+    art: Window,
+    pad: Window,
+    feet: [Window; 2],
+    feet_on: bool,
+    /// The window's visible frame, as of the last time it was followed.
+    at: IRect,
+    color: Option<Color>,
+    cover: Option<Cover>,
+    /// What the strip was last drawn from, to avoid drawing it again for nothing.
+    drawn: Option<(IRect, bool, Lights, Option<Color>, u32)>,
+    stamp: u32,
+    shown: bool,
+}
+
+/// Everything about placing a strip that follows from the window's frame.
+struct Spot {
+    above: i32,
+    over: i32,
+    margin: i32,
+    radius: f32,
+    native: f32,
+}
+
+impl Frame {
+    fn new(h: HWND, form: Form, kind: Kind, k: f32, title: String) -> Option<Frame> {
+        Some(Frame {
+            target: h,
+            form,
+            kind,
+            k,
+            title,
+            label: None,
+            art: Window::layered("Title Bar")?,
+            pad: Window::catcher("Title Bar Buttons")?,
+            feet: [Window::layered("Corner")?, Window::layered("Corner")?],
+            feet_on: false,
+            at: frame_rect(h),
+            color: None,
+            cover: None,
+            drawn: None,
+            stamp: 0,
+            shown: false,
+        })
+    }
+
+    fn owns(&self, h: isize) -> bool {
+        self.pad.id() == h
+    }
+
+    fn spot(&self, round: bool) -> Spot {
+        let k = self.k;
+        let (radius, native) = match (self.form.zoomed, round) {
+            (true, _) => (0.0, 0.0),
+            (false, true) => (CORNER * k, 8.0 * k),
+            (false, false) => (CORNER_SQUARE * k, 0.0),
+        };
+        let band = (STRIP * k).round() as i32;
+        let (above, over) = match self.kind {
+            Kind::Above(_) => (band, 0),
+            // Far enough up that the window's own corners stay inside the rounder ones.
+            Kind::Over(h) => (if self.form.zoomed { band } else { (radius - native).ceil() as i32 }, h),
+        };
+        Spot { above, over, margin: if self.form.zoomed { 0 } else { (24.0 * k) as i32 }, radius, native }
+    }
+
+    /// The strip's buttons are centred on this row, measured from the top of the strip.
+    fn middle(&self, s: &Spot) -> f32 {
+        (s.above + s.over) as f32 * 0.5
+    }
+
+    fn hide(&mut self) {
+        if self.shown {
+            self.shown = false;
+            self.feet_on = false;
+            for w in [&self.pad, &self.art, &self.feet[0], &self.feet[1]] {
+                unsafe {
+                    let _ = ShowWindow(w.hwnd, SW_HIDE);
+                }
+            }
+        }
+    }
+
+    /// Put the companions where they belong: around the window, and directly above it in the pile.
+    fn place(&mut self, round: bool) {
+        let s = self.spot(round);
+        let (r, rad) = (self.at, (if round { CORNER } else { CORNER_SQUARE } * self.k).round() as i32);
+        let art = (r.l - s.margin, r.t - s.above - s.margin);
+        // (window, x, y, size where it is not set along with the contents)
+        let mut all = vec![
+            (self.pad.hwnd, r.l, r.t - s.above, Some((r.w(), s.above + s.over.max(self.cover_h())))),
+            (self.art.hwnd, art.0, art.1, None),
+        ];
+        if self.feet_on {
+            all.push((self.feet[0].hwnd, r.l, r.b - rad, None));
+            all.push((self.feet[1].hwnd, r.r - rad, r.b - rad, None));
+        }
+        unsafe {
+            let prev = |h: HWND| GetWindow(h, GW_HWNDPREV).ok().filter(|p| !p.is_invalid());
+            let mut up = prev(self.target);
+            let stacked = all.iter().rev().all(|w| {
+                let ok = up == Some(w.0);
+                up = prev(w.0);
+                ok
+            });
+            let top = ex_style(self.target) & WS_EX_TOPMOST.0 != 0;
+            let mut after = None;
+            if !stacked {
+                let mine = [self.pad.hwnd, self.art.hwnd, self.feet[0].hwnd, self.feet[1].hwnd];
+                let mut p = prev(self.target);
+                while let Some(w) = p.filter(|w| mine.contains(w)) {
+                    p = prev(w);
+                }
+                // Going in after a topmost window would make these topmost as well.
+                let under = p.filter(|p| top || ex_style(*p) & WS_EX_TOPMOST.0 == 0);
+                after = Some(under.unwrap_or(if top { HWND_TOPMOST } else { HWND_TOP }));
+            }
+            let Ok(mut batch) = BeginDeferWindowPos(all.len() as i32) else { return };
+            for (w, x, y, size) in all {
+                let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_SHOWWINDOW | SWP_NOREDRAW;
+                if size.is_none() {
+                    flags |= SWP_NOSIZE;
+                }
+                if stacked {
+                    flags |= SWP_NOZORDER;
+                }
+                let (cx, cy) = size.unwrap_or((0, 0));
+                match DeferWindowPos(batch, w, after, x, y, cx, cy, flags) {
+                    Ok(b) => batch = b,
+                    Err(_) => return,
+                }
+                after = after.map(|_| w);
+            }
+            let _ = EndDeferWindowPos(batch);
+        }
+        self.shown = true;
+        self.shape_pad(&s);
+    }
+
+    fn cover_h(&self) -> i32 {
+        match self.kind {
+            Kind::Above(Some((_, h))) => h,
+            _ => 0,
+        }
+    }
+
+    /// Clicks are taken by the strip and by what covers the old buttons, and by nothing in between.
+    fn shape_pad(&mut self, s: &Spot) {
+        let size = irect(0, 0, self.at.w(), s.above + s.over.max(self.cover_h()));
+        if self.pad.rect == size {
+            return;
+        }
+        self.pad.rect = size;
+        unsafe {
+            let all = CreateRectRgn(0, 0, size.r, s.above + s.over);
+            if let Kind::Above(Some((w, h))) = self.kind {
+                let old = CreateRectRgn(size.r - w, s.above, size.r, s.above + h);
+                CombineRgn(Some(all), Some(all), Some(old), RGN_OR);
+                let _ = DeleteObject(old.into());
+            }
+            // Windows owns the region from here on.
+            SetWindowRgn(self.pad.hwnd, Some(all), false);
+        }
+    }
+
+    /// Look at the colours on screen around the window's own title bar, to match them.
+    fn sample(&mut self) -> bool {
+        let r = self.at;
+        let seen = |x: i32, y: i32| {
+            let w = unsafe { WindowFromPoint(POINT { x, y }) };
+            unsafe { GetAncestor(w, GA_ROOT) == self.target }
+        };
+        let (color, cover) = match self.kind {
+            Kind::Above(b) => {
+                let (w, h) = b.unwrap_or(((24.0 * self.k) as i32, (30.0 * self.k) as i32));
+                let x = r.r - w - 3;
+                if !seen(x, r.t + h / 2) {
+                    return false;
+                }
+                let Some(px) = grab(irect(x, r.t, x + 1, r.t + h)) else { return false };
+                let rows: Vec<[u8; 3]> = px.data.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
+                // The top row or two belong to the window's own hairline.
+                let c = rows[((5.0 * self.k) as usize).min(rows.len() - 1)];
+                let mut rows = rows;
+                rows[0] = rows[2.min(rows.len() - 1)];
+                (Some(hex((c[2] as u32) << 16 | (c[1] as u32) << 8 | c[0] as u32)), b.map(|(w, _)| Cover { w, rows }))
+            }
+            Kind::Over(h) => {
+                // Blend into whatever comes right under the title, if that is one plain colour.
+                let (y, inset) = (r.t + h + (3.0 * self.k) as i32, (10.0 * self.k) as i32);
+                if y >= r.b || ![0.2, 0.5, 0.8].iter().all(|t| seen(r.l + (r.w() as f32 * t) as i32, y)) {
+                    return false;
+                }
+                let Some(px) = grab(irect(r.l + inset, y, r.r - inset, y + 1)) else { return false };
+                (prevailing(&px.data), None)
+            }
+        };
+        let new = (color, &cover) != (self.color, &self.cover);
+        if new {
+            (self.color, self.cover) = (color, cover);
+            self.stamp += 1;
+        }
+        new
+    }
+
+    /// Round the lower corners further, continuing what is on screen just outside them.
+    fn round_feet(&mut self, round: bool) -> bool {
+        let r = self.at;
+        let rad = (if round { CORNER } else { CORNER_SQUARE } * self.k).round() as i32;
+        let screen = on_monitor(self.target).map(|m| m.rect).unwrap_or_default();
+        if self.form.zoomed || !screen.covers(&irect(r.l - rad, r.b - rad, r.r + rad, r.b + rad)) {
+            return false;
+        }
+        let dark = self.color.is_some_and(|c| c.luma() < 0.5);
+        let rim = if dark { Color::WHITE.alpha(0.14) } else { Color::BLACK.alpha(0.16) };
+        for (i, x) in [r.l, r.r].into_iter().enumerate() {
+            let Some(px) = grab(irect(x - rad, r.b - rad, x + rad, r.b + rad)) else { return false };
+            let p = patch(&px, rad, i == 0, rim);
+            let at = (if i == 0 { r.l } else { r.r - rad }, r.b - rad);
+            show_pixels(self.feet[i].hwnd, &p, at);
+        }
+        true
+    }
+}
+
+/// Copy part of the screen.
+fn grab(r: IRect) -> Option<Pixels> {
+    let d = Dib::new(r.w(), r.h()).ok()?;
+    d.grab_screen(r).ok()?;
+    Some(Pixels { w: r.w() as u32, h: r.h() as u32, data: d.pixels().to_vec() })
+}
+
+fn show_pixels(h: HWND, p: &Pixels, at: (i32, i32)) {
+    if let Ok(d) = Dib::new(p.w as i32, p.h as i32) {
+        d.write(&p.data);
+        let _ = d.push_at(h, at);
+    }
+}
+
+/// Corner radius, and the smaller one used where Windows draws square corners for it to cover.
+const CORNER: f32 = 18.0;
+const CORNER_SQUARE: f32 = 12.0;
+
+// ---- The thread ---------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Later {
+    /// Work out a window's title bar, perhaps again.
+    Examine,
+    Sample,
+    Feet,
+    /// The pointer has rested on the green button.
+    Tile,
+    /// See that a drag did not outlive the press that began it.
+    Drag,
+}
+
+struct Press {
+    target: isize,
+    button: Option<Button>,
+    at: (i32, i32),
+}
+
+struct Deck {
+    want: Wanted,
+    frames: Vec<Frame>,
+    /// Windows left alone, with what they looked like when that was decided.
+    plain: HashMap<isize, Form>,
+    tries: HashMap<isize, u8>,
+    fixed: Vec<HWINEVENTHOOK>,
+    /// Position changes, by the thread a window belongs to. Watching everything would wake this
+    /// thread for every movement of the mouse.
+    watch: HashMap<u32, [HWINEVENTHOOK; 2]>,
+    font: Caption,
+    out: Sender<Reply>,
+    core: isize,
+    moving: isize,
+    hover: Option<(isize, Option<Button>, bool)>,
+    press: Option<Press>,
+    later: Vec<(f64, isize, Later)>,
+    sprites: HashMap<(u32, u32), Rc<Pixels>>,
+    quit: bool,
+}
+
+thread_local! {
+    static WATCHED: std::cell::RefCell<Vec<isize>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+    if obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid() {
+        return;
+    }
+    if event < EVENT_OBJECT_DESTROY || WATCHED.with(|w| w.borrow().contains(&id(h))) {
+        push(0, Ev::WinEvent { event, hwnd: id(h) });
+    }
+}
+
+fn hook(lo: u32, hi: u32, tid: u32) -> HWINEVENTHOOK {
+    unsafe { SetWinEventHook(lo, hi, None, Some(on_event), 0, tid, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) }
+}
+
+fn left_button_down() -> bool {
+    unsafe {
+        let vk = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        GetAsyncKeyState(vk.0 as i32) < 0
+    }
+}
+
+impl Deck {
+    fn new(font: Caption, out: Sender<Reply>, core: isize) -> Deck {
+        let fixed = [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+        ];
+        Deck {
+            want: Wanted::default(),
+            frames: vec![],
+            plain: HashMap::new(),
+            tries: HashMap::new(),
+            fixed: fixed.iter().map(|&(a, b)| hook(a, b, 0)).collect(),
+            watch: HashMap::new(),
+            font,
+            out,
+            core,
+            moving: 0,
+            hover: None,
+            press: None,
+            later: vec![],
+            sprites: HashMap::new(),
+            quit: false,
+        }
+    }
+
+    fn after(&mut self, secs: f64, h: isize, what: Later) {
+        self.later.retain(|l| (l.1, l.2) != (h, what));
+        self.later.push((now() + secs, h, what));
+    }
+
+    fn run(mut self, rx: Receiver<Msg>) {
+        while !self.quit {
+            let next = self.later.iter().map(|l| l.0).min_by(f64::total_cmp);
+            let ms = next.map_or(INFINITE, |t| ((t - now()).max(0.0) * 1000.0).ceil() as u32);
+            unsafe {
+                MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            }
+            while let Ok(m) = rx.try_recv() {
+                match m {
+                    Msg::Want(w) => self.sync(*w),
+                    Msg::Font(f) => {
+                        self.font = f;
+                        self.frames.iter_mut().for_each(|f| {
+                            f.label = None;
+                            f.stamp += 1;
+                        });
+                        self.draw_all();
+                    }
+                    Msg::Quit => self.quit = true,
+                }
+            }
+            // A window being dragged reports every step. Only where it is now matters.
+            let mut moved: Vec<isize> = vec![];
+            while let Some((h, ev)) = pop() {
+                match ev {
+                    Ev::WinEvent { event: EVENT_OBJECT_LOCATIONCHANGE, hwnd } => {
+                        if !moved.contains(&hwnd) {
+                            moved.push(hwnd);
+                        }
+                    }
+                    Ev::WinEvent { event, hwnd } => self.win_event(event, hwnd),
+                    ev => self.pointer(h, ev),
+                }
+            }
+            for h in moved {
+                self.follow(h);
+            }
+            let t = now();
+            let due: Vec<(isize, Later)> = self.later.iter().filter(|l| l.0 <= t).map(|l| (l.1, l.2)).collect();
+            self.later.retain(|l| l.0 > t);
+            for (h, what) in due {
+                self.due(h, what);
+            }
+        }
+        for h in self.fixed.drain(..).chain(self.watch.drain().flat_map(|w| w.1)) {
+            unsafe {
+                let _ = UnhookWinEvent(h);
+            }
+        }
+    }
+
+    fn find(&self, h: isize) -> Option<usize> {
+        self.frames.iter().position(|f| id(f.target) == h)
+    }
+
+    /// The main thread has a new idea of which windows there are.
+    fn sync(&mut self, w: Wanted) {
+        let old = std::mem::replace(&mut self.want, w);
+        let want = self.want.clone();
+        let listed = |h: isize| want.on && want.wins.iter().any(|w| w.0 == h);
+        self.frames.retain(|f| listed(id(f.target)));
+        self.plain.retain(|h, _| listed(*h));
+        self.tries.retain(|h, _| listed(*h));
+        self.later.retain(|l| listed(l.1));
+        if !want.on {
+            self.hover = None;
+            self.press = None;
+        }
+        for (h, title) in want.wins.iter().filter(|_| want.on) {
+            match self.find(*h) {
+                Some(i) => {
+                    let f = &mut self.frames[i];
+                    if f.title != *title {
+                        f.title = title.clone();
+                        f.label = None;
+                        f.stamp += 1;
+                        // New contents often come with new colours.
+                        self.after(0.25, *h, Later::Sample);
+                    }
+                }
+                None => {
+                    let same = self.plain.get(h).is_some_and(|f| *f == Form::of(hw(*h)));
+                    if !same && !self.later.iter().any(|l| (l.1, l.2) == (*h, Later::Examine)) {
+                        self.after(0.0, *h, Later::Examine);
+                    }
+                }
+            }
+        }
+        if old.dark != want.dark || old.round != want.round {
+            for h in self.frames.iter().map(|f| id(f.target)).collect::<Vec<_>>() {
+                self.after(0.6, h, Later::Sample);
+            }
+        }
+        if old.active != want.active {
+            self.activated(old.active);
+            self.activated(want.active);
+        }
+        self.rewatch();
+        self.draw_all();
+        for f in self.frames.iter_mut().filter(|f| f.shown) {
+            f.place(want.round);
+        }
+    }
+
+    /// Listen to the threads of the windows being followed, and no others.
+    fn rewatch(&mut self) {
+        let hs: Vec<isize> = if self.want.on { self.want.wins.iter().map(|w| w.0).collect() } else { vec![] };
+        let tids: Vec<u32> = hs.iter().map(|h| window_pid(hw(*h)).1).filter(|t| *t != 0).collect();
+        self.watch.retain(|t, hooks| {
+            let keep = tids.contains(t);
+            if !keep {
+                hooks.iter().for_each(|h| unsafe {
+                    let _ = UnhookWinEvent(*h);
+                });
+            }
+            keep
+        });
+        for t in tids {
+            self.watch.entry(t).or_insert_with(|| {
+                [hook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, t), hook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, t)]
+            });
+        }
+        WATCHED.with(|w| *w.borrow_mut() = hs);
+    }
+
+    fn win_event(&mut self, event: u32, h: isize) {
+        match event {
+            EVENT_SYSTEM_FOREGROUND => {
+                // Bringing a dialog forward brings the window it belongs to along with it.
+                let root = unsafe { id(GetAncestor(hw(h), GA_ROOTOWNER)) };
+                let Some(i) = self.find(h).or_else(|| self.find(root)) else { return };
+                let (new, old) = (id(self.frames[i].target), self.want.active);
+                if self.frames[i].shown {
+                    self.frames[i].place(self.want.round);
+                }
+                if new != old {
+                    self.want.active = new;
+                    self.activated(old);
+                    self.activated(new);
+                }
+            }
+            EVENT_SYSTEM_MOVESIZESTART => {
+                self.moving = h;
+                self.end_stray_drag(h);
+            }
+            EVENT_SYSTEM_MOVESIZEEND => {
+                self.moving = 0;
+                self.keep_clear(h);
+                self.after(0.10, h, Later::Feet);
+            }
+            EVENT_SYSTEM_MINIMIZESTART | EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY => {
+                if let Some(i) = self.find(h) {
+                    self.frames[i].hide();
+                }
+            }
+            EVENT_SYSTEM_MINIMIZEEND | EVENT_OBJECT_SHOW => self.settle(h),
+            _ => {}
+        }
+    }
+
+    /// Redraw a strip for having gained or lost the focus. Its window changes colour a moment later.
+    fn activated(&mut self, h: isize) {
+        if let Some(i) = self.find(h) {
+            self.draw(i);
+            self.after(0.15, h, Later::Sample);
+        }
+    }
+
+    /// A window changed its state. Wait for Windows' animation, then look at it afresh.
+    fn settle(&mut self, h: isize) {
+        if let Some(i) = self.find(h) {
+            self.frames[i].hide();
+            self.after(if self.want.calm { 0.02 } else { 0.27 }, h, Later::Examine);
+        }
+    }
+
+    fn follow(&mut self, h: isize) {
+        let Some(i) = self.find(h) else { return };
+        let t = self.frames[i].target;
+        if unsafe { IsIconic(t).as_bool() } {
+            self.frames[i].hide();
+            return;
+        }
+        if Form::of(t) != self.frames[i].form {
+            self.settle(h);
+            return;
+        }
+        let (r, f) = (frame_rect(t), &mut self.frames[i]);
+        if r == f.at || !f.shown {
+            return;
+        }
+        let jumped = (r.w() - f.at.w()).abs() > 8 && (r.h() - f.at.h()).abs() > 8 && self.moving != h;
+        if jumped && !self.want.calm {
+            // Snapped into place, which Windows animates.
+            self.settle(h);
+            return;
+        }
+        let resized = r.w() != f.at.w();
+        f.at = r;
+        if f.feet_on {
+            f.feet_on = false;
+            for w in &f.feet {
+                unsafe {
+                    let _ = ShowWindow(w.hwnd, SW_HIDE);
+                }
+            }
+        }
+        if resized {
+            self.draw(i);
+        }
+        self.frames[i].place(self.want.round);
+        self.after(0.16, h, Later::Feet);
+    }
+
+    /// Keep the strip out from under the menu bar.
+    fn keep_clear(&mut self, h: isize) {
+        let Some(f) = self.find(h).map(|i| &self.frames[i]).filter(|f| !f.form.zoomed) else { return };
+        let (r, s) = (frame_rect(f.target), f.spot(self.want.round));
+        let Some(m) = on_monitor(f.target) else { return };
+        // The top of the work area already leaves room for one strip.
+        let least = m.work.t - (STRIP * f.k).round() as i32 + s.above;
+        if m.work.t > m.rect.t && r.t < least && r.b > least {
+            let o = window_rect(f.target);
+            unsafe {
+                let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+                let _ = SetWindowPos(f.target, None, o.l, o.t + least - r.t, 0, 0, flags);
+            }
+        }
+    }
+
+    fn due(&mut self, h: isize, what: Later) {
+        match what {
+            Later::Examine => self.examine(h),
+            Later::Sample => {
+                if let Some(i) = self.find(h).filter(|i| self.frames[*i].shown) {
+                    if self.frames[i].sample() {
+                        self.draw(i);
+                        self.after(0.05, h, Later::Feet);
+                    }
+                }
+            }
+            Later::Feet => self.feet(),
+            Later::Drag => self.end_stray_drag(h),
+            Later::Tile => {
+                if let Some((t, Some(Button::Zoom), _)) = self.hover.filter(|v| v.0 == h) {
+                    if let Some(i) = self.find(t) {
+                        let (f, s) = (&self.frames[i], self.frames[i].spot(self.want.round));
+                        let x = f.at.l + ((FIRST + PITCH * 2.0) * f.k) as i32;
+                        let y = f.at.t - s.above + f.middle(&s) as i32;
+                        let d = (9.0 * f.k) as i32;
+                        let _ = self.out.send(Reply::Tile { hwnd: t, at: irect(x - d, y - d, x + d, y + d) });
+                        crate::sys::core::wake(self.core);
+                    }
+                }
+            }
+        }
+    }
+
+    fn examine(&mut self, h: isize) {
+        let w = hw(h);
+        if unsafe { !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() } || is_cloaked(w) {
+            return;
+        }
+        let (form, k) = (Form::of(w), on_monitor(w).map_or(1.0, |m| m.scale));
+        let kind = match examine(w, &form, k) {
+            Ok(Some(Kind::Above(None))) | Err(Busy) if self.tries.get(&h).is_none_or(|n| *n < 4) => {
+                // A window still being set up looks just like one without buttons. Give it time.
+                *self.tries.entry(h).or_insert(0) += 1;
+                self.after(0.5, h, Later::Examine);
+                return;
+            }
+            Ok(Some(kind)) => kind,
+            Ok(None) | Err(Busy) => {
+                self.frames.retain(|f| id(f.target) != h);
+                self.plain.insert(h, form);
+                return;
+            }
+        };
+        if std::env::var_os("WAPPLES_VERBOSE").is_some() {
+            crate::log!("frame: {} {kind:?} {form:?}", class_name(w));
+        }
+        self.plain.remove(&h);
+        self.tries.remove(&h);
+        let i = match self.find(h) {
+            Some(i) => {
+                let f = &mut self.frames[i];
+                (f.form, f.kind, f.k, f.at) = (form, kind, k, frame_rect(w));
+                f.label = None;
+                f.stamp += 1;
+                i
+            }
+            None => {
+                let title = self.want.wins.iter().find(|x| x.0 == h).map(|x| x.1.clone()).unwrap_or_default();
+                self.frames.extend(Frame::new(w, form, kind, k, title));
+                let Some(i) = self.find(h) else { return };
+                i
+            }
+        };
+        self.keep_clear(h);
+        self.frames[i].at = frame_rect(w);
+        self.frames[i].sample();
+        self.draw(i);
+        self.frames[i].place(self.want.round);
+        self.after(0.05, h, Later::Feet);
+        // Programs often colour their title bar only once they have finished loading.
+        self.after(0.8, h, Later::Sample);
+    }
+
+    /// Patch the lower corners of every window at rest. What is behind one may be another that has
+    /// just been moved, so they are all done together.
+    fn feet(&mut self) {
+        let round = self.want.round;
+        for f in self.frames.iter_mut().filter(|f| f.shown && id(f.target) != self.moving) {
+            f.feet_on = f.round_feet(round);
+            f.place(round);
+        }
+    }
+
+    // ---- Drawing ----
+
+    fn draw_all(&mut self) {
+        for i in 0..self.frames.len() {
+            if self.frames[i].shown {
+                self.draw(i);
+            }
+        }
+    }
+
+    fn lights(&self, f: &Frame, dark: bool) -> Lights {
+        let t = id(f.target);
+        let has = |s: WINDOW_STYLE| f.form.style & s.0 != 0;
+        Lights {
+            active: self.want.active == t,
+            hover: self.hover.is_some_and(|h| h.0 == t && h.2),
+            pressed: self.press.as_ref().filter(|p| p.target == t && self.hover.is_some_and(|h| h.1 == p.button)).and_then(|p| p.button),
+            able: [has(WS_SYSMENU), has(WS_MINIMIZEBOX), has(WS_MAXIMIZEBOX)],
+            dark,
+        }
+    }
+
+    fn draw(&mut self, i: usize) {
+        let round = self.want.round;
+        let usual = hex(if self.want.dark { 0x2b2c30 } else { 0xf4f5f7 });
+        let f = &self.frames[i];
+        let color = f.color.unwrap_or(usual);
+        let (dark, look) = (color.luma() < 0.5, self.lights(f, color.luma() < 0.5));
+        let (active, k) = (look.active, f.k);
+        let key = (f.at, round, look, Some(color), f.stamp);
+        let same = |d: &(IRect, bool, Lights, Option<Color>, u32)| {
+            (d.0.w(), d.0.h(), d.1, d.2, d.3, d.4) == (key.0.w(), key.0.h(), key.1, key.2, key.3, key.4)
+        };
+        if f.drawn.as_ref().is_some_and(same) {
+            return;
+        }
+        let bits = look.able.iter().fold(look.pressed.map_or(3, |b| b as u32), |v, a| v << 1 | *a as u32);
+        let bits = [look.active, look.hover, look.dark].iter().fold(bits, |v, a| v << 1 | *a as u32);
+        let sprite = self.sprites.entry((bits, (k * 100.0) as u32)).or_insert_with(|| Rc::new(lights(&look, k))).clone();
+        let room = f.at.w() - ((FIRST + PITCH * 2.0 + 18.0) * k * 2.0) as i32;
+        if self.frames[i].label.as_ref().is_none_or(|l| l.0 != room) {
+            let px = (room > 20).then(|| self.font.print(&self.frames[i].title, 13.0 * k, room as f32)).flatten();
+            self.frames[i].label = px.map(|p| (room, p));
+        }
+        let f = &mut self.frames[i];
+        let s = f.spot(round);
+        let strip = Strip {
+            w: f.at.w(),
+            above: s.above,
+            over: s.over,
+            radius: s.radius,
+            native: s.native,
+            margin: s.margin,
+            color,
+            cover: f.cover.as_ref(),
+            lights: &sprite,
+            title: f.label.as_ref().map(|l| &l.1),
+            ink: if dark {
+                Color::WHITE.alpha(if active { 0.90 } else { 0.45 })
+            } else {
+                Color::BLACK.alpha(if active { 0.82 } else { 0.36 })
+            },
+            scale: k,
+            active,
+        };
+        let p = strip.draw();
+        show_pixels(f.art.hwnd, &p, (f.at.l - s.margin, f.at.t - s.above - s.margin));
+        f.drawn = Some(key);
+    }
+
+    // ---- The pointer ----
+
+    fn pointer(&mut self, h: isize, ev: Ev) {
+        let Some(i) = self.frames.iter().position(|f| f.owns(h)) else { return };
+        let (f, s) = (&self.frames[i], self.frames[i].spot(self.want.round));
+        let (k, target) = (f.k, id(f.target));
+        let sizable = f.form.style & WS_THICKFRAME.0 != 0 && !f.form.zoomed;
+        let (w, mid) = (f.at.w(), f.middle(&s));
+        let dip = |x: i32, y: i32| (x as f32 / k, (y as f32 - mid) / k);
+        // The window is made taller by its top edge, and turned by the two corners there.
+        let edge = |x: i32, y: i32| -> Option<u32> {
+            let near = (4.0 * k) as i32;
+            let corner = (12.0 * k) as i32;
+            match y < near && sizable {
+                false => None,
+                true if x < corner => Some(WMSZ_TOPLEFT),
+                true if x >= w - corner => Some(WMSZ_TOPRIGHT),
+                true => Some(WMSZ_TOP),
+            }
+        };
+        match ev {
+            Ev::Move(x, y) => {
+                let (dx, dy) = dip(x, y);
+                let on = (target, button_at(dx, dy), near_buttons(dx, dy));
+                if self.hover != Some(on) {
+                    let was = self.hover.replace(on);
+                    if on.1 == Some(Button::Zoom) && was.is_none_or(|v| v.1 != on.1) && self.press.is_none() {
+                        self.after(0.55, target, Later::Tile);
+                    }
+                    self.draw(i);
+                }
+                set_cursor(
+                    hw(h),
+                    match edge(x, y).filter(|_| on.1.is_none()) {
+                        None => IDC_ARROW,
+                        Some(WMSZ_TOPLEFT) => IDC_SIZENWSE,
+                        Some(WMSZ_TOPRIGHT) => IDC_SIZENESW,
+                        Some(_) => IDC_SIZENS,
+                    },
+                );
+                if let Some(p) = self.press.as_ref().filter(|p| p.target == target && p.button.is_none()) {
+                    let (ax, ay) = cursor();
+                    if (ax - p.at.0).abs().max((ay - p.at.1).abs()) > 3 && left_button_down() {
+                        self.press = None;
+                        self.hand_over(target, SC_MOVE | HTCAPTION);
+                    }
+                }
+            }
+            Ev::Leave => {
+                if self.hover.take().is_some_and(|v| v.0 == target) {
+                    self.draw(i);
+                }
+            }
+            Ev::Down(Btn::Left, x, y) => {
+                let (dx, dy) = dip(x, y);
+                let button = button_at(dx, dy);
+                // A press on a button acts on the window without bringing it forward, as on a Mac.
+                if button.is_none() {
+                    unsafe {
+                        let _ = SetForegroundWindow(hw(target));
+                    }
+                }
+                match edge(x, y).filter(|_| button.is_none()) {
+                    Some(way) => self.hand_over(target, SC_SIZE | way),
+                    None => self.press = Some(Press { target, button, at: cursor() }),
+                }
+                self.draw(i);
+            }
+            Ev::Up(Btn::Left, x, y) => {
+                let Some(p) = self.press.take() else { return };
+                let (dx, dy) = dip(x, y);
+                if let Some(b) = p.button.filter(|b| Some(*b) == button_at(dx, dy)) {
+                    self.act(target, b);
+                }
+                if let Some(i) = self.find(target) {
+                    self.draw(i);
+                }
+            }
+            Ev::Double(x, y) => {
+                let (dx, dy) = dip(x, y);
+                if button_at(dx, dy).is_none() {
+                    self.press = None;
+                    self.act(target, Button::Zoom);
+                }
+            }
+            Ev::Up(Btn::Right, ..) => {
+                // Ask the window to open its own system menu here.
+                const WM_POPUPSYSTEMMENU: u32 = 0x313;
+                let (x, y) = cursor();
+                unsafe {
+                    let _ = SetForegroundWindow(hw(target));
+                    let _ = PostMessageW(Some(hw(target)), WM_POPUPSYSTEMMENU, WPARAM(0), LPARAM(pack(x, y)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Do what the window's own button would have done, by sending what it would have sent.
+    fn act(&mut self, target: isize, b: Button) {
+        let Some(f) = self.find(target).map(|i| &self.frames[i]) else { return };
+        let (need, code) = match b {
+            Button::Close => (WS_SYSMENU, SC_CLOSE),
+            Button::Minimize => (WS_MINIMIZEBOX, SC_MINIMIZE),
+            Button::Zoom if f.form.zoomed => (WS_MAXIMIZEBOX, SC_RESTORE),
+            Button::Zoom => (WS_MAXIMIZEBOX, SC_MAXIMIZE),
+        };
+        if f.form.style & need.0 != 0 {
+            let (x, y) = cursor();
+            unsafe {
+                let _ = PostMessageW(Some(f.target), WM_SYSCOMMAND, WPARAM(code as usize), LPARAM(pack(x, y)));
+            }
+        }
+    }
+
+    /// Let Windows carry on with a drag that began on our strip. From here it is an ordinary drag of
+    /// the window itself, with snapping and everything else that goes with one.
+    fn hand_over(&mut self, target: isize, code: u32) {
+        let (x, y) = cursor();
+        unsafe {
+            let _ = ReleaseCapture();
+            let _ = PostMessageW(Some(hw(target)), WM_SYSCOMMAND, WPARAM(code as usize), LPARAM(pack(x, y)));
+        }
+        self.after(0.08, target, Later::Drag);
+    }
+
+    /// The button may have been let go before the drag began, and then nothing would end it.
+    fn end_stray_drag(&mut self, h: isize) {
+        if left_button_down() {
+            return;
+        }
+        let mut g = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let (_, tid) = window_pid(hw(h));
+        unsafe {
+            if GetGUIThreadInfo(tid, &mut g).is_ok() && g.flags.0 & GUI_INMOVESIZE.0 != 0 && GetKeyState(VK_LBUTTON.0 as i32) >= 0 {
+                let (x, y) = cursor();
+                let _ = PostMessageW(Some(hw(h)), WM_LBUTTONUP, WPARAM(0), LPARAM(pack(x, y)));
+            }
+        }
+    }
+}
+
+fn pack(x: i32, y: i32) -> isize {
+    ((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as isize
+}
+
+/// Whether Windows rounds the corners of ordinary windows here.
+pub fn windows_rounds(software: bool) -> bool {
+    os_build() >= 22000 && !software
+}

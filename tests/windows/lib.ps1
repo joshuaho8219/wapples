@@ -74,6 +74,23 @@ public static class U {
     }
     return true;
   }
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowArranged(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+  public struct POINT { public int X, Y; }
+  public static IntPtr At(int x, int y) { POINT p; p.X = x; p.Y = y; return GetAncestor(WindowFromPoint(p), 2); }
+  // The title strip that belongs to a window: exactly as wide, and meeting its top edge.
+  public static IntPtr Strip(IntPtr w) {
+    RECT f, r; DwmGetWindowAttribute(w, 9, out f, 16); IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", "Title Bar Buttons")) != IntPtr.Zero) {
+      GetWindowRect(h, out r);
+      if (IsWindowVisible(h) && r.L == f.L && r.R == f.R && r.T < f.T && r.B >= f.T) return h;
+    }
+    return IntPtr.Zero;
+  }
+  // How far a strip is from its window at this instant, sideways.
+  public static int Lag(IntPtr w, IntPtr strip) { RECT f, r; GetWindowRect(strip, out r); DwmGetWindowAttribute(w, 9, out f, 16); return Math.Abs(f.L - r.L); }
   public static IntPtr Surface(string name) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "WapplesSurface", name); }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   // Edges of one of our surfaces, or of a given window.
@@ -120,6 +137,25 @@ function Click($x, $y, [switch]$Right) {
   if ($Right) { [U]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [U]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero) }
   else { [U]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
 }
+# Press at one point, move to another in steps, and let go unless told to hold on
+function Drag($x0, $y0, $x1, $y1, $steps = 24, [switch]$Hold, [scriptblock]$Each) {
+  Move-To $x0 $y0; Start-Sleep -Milliseconds 120; [U]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120
+  foreach ($i in 1..$steps) {
+    Move-To ([int]($x0 + ($x1 - $x0) * $i / $steps)) ([int]($y0 + ($y1 - $y0) * $i / $steps)); Start-Sleep -Milliseconds 16
+    if ($Each) { & $Each }
+  }
+  Start-Sleep -Milliseconds 150
+  if (-not $Hold) { [U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150 }
+}
+function Rect($h) { ,([int[]]([U]::Frame($h).Split(","))) }
+# Middle of a round button (0 close, 1 minimise, 2 zoom) on a window's strip
+function Dot($h, $n) {
+  $k = [U]::GetDpiForWindow($h) / 96; $f = Rect $h; $s = [int[]]([U]::Bounds("", [U]::Strip($h)).Split(","))
+  # A strip that stands on top of its window also reaches down over the old buttons, which are further off
+  $deep = if ($s[3] - $f[1] -gt 28 * $k -and [math]::Abs($f[1] - $s[1] - 28 * $k) -le 1) { $f[1] - $s[1] } else { $s[3] - $s[1] }
+  , @([int]($s[0] + (21 + 21 * $n) * $k), [int]($s[1] + $deep / 2))
+}
+function Click-Dot($h, $n) { $d = Dot $h $n; Click $d[0] $d[1] }
 function Key($vk) { [U]::keybd_event($vk, 0, 0, [IntPtr]::Zero); [U]::keybd_event($vk, 0, 2, [IntPtr]::Zero) }
 # Keys pressed together. Arrow and Windows keys carry the "extended" flag, as on a real keyboard.
 function Chord([int[]]$vks) {

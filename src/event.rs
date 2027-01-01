@@ -110,7 +110,6 @@ pub enum Tick {
     PreviewClose,
     WindowsChanged,
     Overlap,
-    BeadsSync,
     TaskbarRecheck,
     Edges,
     SubmenuOpen,

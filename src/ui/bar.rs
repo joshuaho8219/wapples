@@ -4,6 +4,7 @@ use crate::ctx::*;
 use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
+use crate::logic::framing::STRIP;
 use crate::logic::icons;
 use crate::logic::text::duration;
 use crate::sys::appbar::{AppBar, Edge};
@@ -85,7 +86,9 @@ impl Bar {
         let h = (HEIGHT * k).round() as i32;
         let r = irect(m.rect.l, m.rect.t, m.rect.r, m.rect.t + h);
         let win = Window::new(&cx.gpu, Kind::Panel, "Menu Bar", r, k).map_err(|e| crate::log!("menu bar: {e}")).ok()?;
-        let edge = AppBar::new(Edge::Top, m.rect, h).map_err(|e| crate::log!("menu bar edge: {e}")).ok();
+        // Windows keep their title strips just below the bar.
+        let band = if cx.cfg.windows.frames { (STRIP * k).round() as i32 } else { 0 };
+        let edge = AppBar::new(Edge::Top, m.rect, h + band).map_err(|e| crate::log!("menu bar edge: {e}")).ok();
         let tag = TAG + index;
         cx.want_backdrop(tag, m.handle, glass::plate_region(r, (24.0 * k) as i32, m.rect));
         let mut b = Bar {

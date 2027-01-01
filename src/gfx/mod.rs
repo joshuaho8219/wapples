@@ -31,6 +31,7 @@ pub use surface::Surface;
 pub use symbols::Sym;
 
 use crate::settings::FontChoice;
+use crate::sys::caption::Caption;
 
 pub struct Gpu {
     pub d3d: ID3D11Device,
@@ -122,6 +123,13 @@ impl Gpu {
             *self.font.borrow_mut() = f;
             self.formats.borrow_mut().clear();
         }
+    }
+
+    /// The interface typeface, for printing away from the graphics card.
+    pub fn caption(&self) -> Caption {
+        let fonts = self.fonts.clone().filter(|_| *self.font.borrow() == FontChoice::Inter);
+        let family = if fonts.is_some() { HSTRING::from("Inter") } else { self.system_family.clone() };
+        Caption { dwrite: self.dwrite.clone(), family, fonts }
     }
 
     /// True when the GPU was reset or removed and every resource must be rebuilt.

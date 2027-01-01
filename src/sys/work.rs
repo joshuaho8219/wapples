@@ -5,6 +5,7 @@ use super::jumplist::Section;
 use super::services::*;
 use super::shell::{self, IconSource, InstalledApp};
 use super::wall::{WallJob, WallResult};
+use crate::geom::IRect;
 use crate::logic::icons::{finished, Drawn};
 use crate::logic::pixels::Pixels;
 use crate::logic::tile;
@@ -78,6 +79,11 @@ pub enum Reply {
     AudioChanged,
     AudioDeviceChanged,
     NetworkChanged,
+    /// The pointer rested on a window's green button, which is at this place on screen.
+    Tile {
+        hwnd: isize,
+        at: IRect,
+    },
     /// The glass backdrop changed under a live surface.
     LiveFrame,
     /// Screen capture stopped working.

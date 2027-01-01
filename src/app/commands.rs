@@ -80,6 +80,14 @@ impl App {
                     arrange(hw(h), r, w);
                 }
             }
+            Cmd::SnapLayouts(h) => {
+                activate(hw(h));
+                std::thread::spawn(|| {
+                    // The flyout opens for whichever window has the focus by then.
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    send_chord(&[VK_LWIN, VK_Z]);
+                });
+            }
             Cmd::HideApp(k) => {
                 for w in cx.desk.of(&k) {
                     unsafe {

@@ -45,6 +45,18 @@ thread_local! {
     /// Client-pixel strips that drag the window, per window.
     static DRAG: RefCell<HashMap<isize, Vec<IRect>>> = RefCell::new(HashMap::new());
     static TRACKING: Cell<isize> = const { Cell::new(0) };
+    /// Pointer shapes other than the arrow, per window.
+    static CURSOR: RefCell<HashMap<isize, PCWSTR>> = RefCell::new(HashMap::new());
+}
+
+/// Choose the pointer shown over a window from now on.
+pub fn set_cursor(h: HWND, shape: PCWSTR) {
+    let old = CURSOR.with(|c| c.borrow_mut().insert(id(h), shape));
+    if old != Some(shape) {
+        unsafe {
+            SetCursor(LoadCursorW(None, shape).ok());
+        }
+    }
 }
 
 pub fn set_drag_regions(h: HWND, r: Vec<IRect>) {
@@ -173,6 +185,19 @@ impl Window {
         }
     }
 
+    /// An invisible window that only catches the pointer. It may belong to any thread.
+    pub fn catcher(title: &str) -> Option<Window> {
+        unsafe {
+            let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+            let how = Some(Kind::Sensor as u8 as usize as *const _);
+            let hwnd = CreateWindowExW(ex, CLASS, &HSTRING::from(title), WS_POPUP, 0, 0, 1, 1, None, None, Some(instance()), how).ok()?;
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA).ok()?;
+            let off = 1i32;
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
+            Some(Window { hwnd, kind: Kind::Sensor, rect: IRect::default(), scale: 1.0, surface: None, visible: false })
+        }
+    }
+
     pub fn id(&self) -> isize {
         id(self.hwnd)
     }
@@ -249,6 +274,7 @@ impl Drop for Window {
     fn drop(&mut self) {
         self.surface = None;
         DRAG.with(|d| d.borrow_mut().remove(&self.id()));
+        CURSOR.with(|c| c.borrow_mut().remove(&self.id()));
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
@@ -269,6 +295,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             SetWindowLongPtrW(h, GWLP_USERDATA, cs.lpCreateParams as isize);
         }
         WM_MOUSEACTIVATE if !is(Kind::Focus) && !is(Kind::App) => return LRESULT(MA_NOACTIVATE as isize),
+        WM_SETCURSOR if lp.0 as u32 & 0xffff == HTCLIENT => {
+            if let Some(c) = CURSOR.with(|c| c.borrow().get(&hid).copied()) {
+                SetCursor(LoadCursorW(None, c).ok());
+                return LRESULT(1);
+            }
+        }
         WM_ERASEBKGND if !is(Kind::Sensor) => return LRESULT(1),
         WM_PAINT if !is(Kind::Sensor) => {
             let _ = ValidateRect(Some(h), None);

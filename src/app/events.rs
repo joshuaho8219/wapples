@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::logic::taskbutton::Change;
+use crate::ui::menu::{Item, MenuRequest, Place};
 
 impl App {
     pub(super) fn replies(&mut self) {
@@ -102,6 +103,11 @@ impl App {
                         let path = self.peeking.as_ref().unwrap().0.clone();
                         let first = self.peek.take().is_none();
                         self.peek = Peek::new(cx, path, content, first);
+                    }
+                }
+                Reply::Tile { hwnd, at } => {
+                    if !self.menu.is_open() {
+                        cx.cmd(Cmd::Menu(MenuRequest { items: tile_menu(hwnd), anchor: at, place: Place::Below, owner: 5 }));
                     }
                 }
                 Reply::LiveFailed => {
@@ -209,6 +215,7 @@ impl App {
                     for b in self.bars.iter_mut().filter(|b| b.appbar_code() == Some(which)) {
                         b.reconsider();
                     }
+                    self.bands.iter_mut().filter(|b| b.code() == which).for_each(AppBar::reconsider);
                     self.settle_edges();
                 } else if code == FULLSCREEN {
                     self.check_fullscreen();
@@ -303,7 +310,6 @@ impl App {
             }
             EVENT_OBJECT_FOCUS => self.check_space(),
             EVENT_OBJECT_LOCATIONCHANGE if hwnd == self.cx.desk.active => {
-                self.beads.follow(&self.cx, hwnd);
                 if !self.cx.timers.pending(Tick::Overlap) {
                     self.cx.after(Tick::Overlap, 0.15);
                 }
@@ -407,7 +413,6 @@ impl App {
             Tick::Overlap => {
                 self.check_fullscreen();
                 self.update_live(true);
-                self.beads.sync(&mut self.cx);
             }
             Tick::TaskbarRecheck => {
                 let Some(tray) = taskbar::explorer_tray() else {
@@ -445,13 +450,14 @@ impl App {
                 }
                 self.dock.register_bar();
                 self.bars.iter_mut().for_each(Bar::register);
+                self.bands.iter_mut().for_each(AppBar::register);
                 self.cx.after(Tick::Edges, 1.0);
                 self.refresh_windows();
             }
-            Tick::BeadsSync => self.beads.sync(cx),
             Tick::Edges => {
                 if self.shell_tray != 0 {
                     let again = self.bars.iter_mut().fold(self.dock.check_bar(), |l, b| b.check_edge() || l);
+                    let again = self.bands.iter_mut().fold(again, |l, b| b.check() || l);
                     self.settle_edges();
                     if again {
                         self.cx.after(Tick::Edges, 1.5);
@@ -471,4 +477,33 @@ impl App {
             }
         }
     }
+}
+
+/// What resting on a window's green button offers.
+fn tile_menu(h: isize) -> Vec<Item> {
+    let to = |n: &str, r: Region| Item::new(n, Cmd::Arrange(h, r));
+    let mut v = vec![
+        Item::header("Move & Resize"),
+        to("Left Half", Region::Left),
+        to("Right Half", Region::Right),
+        to("Top Half", Region::Top),
+        to("Bottom Half", Region::Bottom),
+        Item::sub(
+            "Quarters",
+            vec![
+                to("Top Left", Region::TopLeft),
+                to("Top Right", Region::TopRight),
+                to("Bottom Left", Region::BottomLeft),
+                to("Bottom Right", Region::BottomRight),
+            ],
+        ),
+        Item::separator(),
+        Item::header("Fill & Arrange"),
+        to("Fill", Region::Fill),
+        to("Center", Region::Center),
+    ];
+    if os_build() >= 22000 {
+        v.extend([Item::separator(), Item::new("Snap Layouts…", Cmd::SnapLayouts(h))]);
+    }
+    v
 }

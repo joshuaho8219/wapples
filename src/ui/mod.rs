@@ -1,11 +1,11 @@
 //! On-screen components.
 
 pub mod bar;
-pub mod beads;
 pub mod calendar;
 pub mod control;
 pub mod dock;
 pub mod field;
+pub mod frames;
 pub mod library;
 pub mod menu;
 pub mod overview;

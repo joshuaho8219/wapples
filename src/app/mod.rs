@@ -7,17 +7,19 @@ use crate::ctx::*;
 use crate::event::{self, Ev, Tick, Timers};
 use crate::geom::*;
 use crate::gfx::{image, live::Live, wallpaper, Gpu};
+use crate::logic::framing::STRIP;
 use crate::settings::*;
+use crate::sys::appbar::AppBar;
 use crate::sys::core::EventHooks;
 use crate::sys::tray::TrayHost;
 use crate::sys::win::*;
 use crate::sys::work::{Job, Reply, Workers};
 use crate::sys::*;
 use crate::ui::bar::Bar;
-use crate::ui::beads::Beads;
 use crate::ui::calendar::Calendar;
 use crate::ui::control::Control;
 use crate::ui::dock::{covered, Dock};
+use crate::ui::frames::{windows_rounds, Frames, Wanted};
 use crate::ui::library::Library;
 use crate::ui::menu::Menu;
 use crate::ui::overview::Overview;
@@ -61,7 +63,9 @@ pub struct App {
     /// File being loaded for Peek, and the request number expected back.
     peeking: Option<(String, u32)>,
     prefs: Option<Prefs>,
-    beads: Beads,
+    frames: Option<Frames>,
+    /// Room for title strips at the top of displays that have no menu bar.
+    bands: Vec<AppBar>,
     corners: Vec<(Window, CornerAction)>,
     /// Settings as last applied, to work out what an edit actually changed.
     applied: Settings,
@@ -135,7 +139,8 @@ impl App {
             peek: None,
             peeking: None,
             prefs: None,
-            beads: Beads::default(),
+            frames: None,
+            bands: vec![],
             corners: vec![],
             applied: Settings::default(),
             space_key: false,
@@ -166,7 +171,7 @@ impl App {
         app.cx.after(Tick::Edges, 1.0);
         app.setup_corners();
         app.register_keys();
-        app.beads.sync(&mut app.cx);
+        app.sync_frames();
         app.cx.after(Tick::IndexApps, 1.5);
         app.cx.after(Tick::Trim, 6.0);
         if !app.cx.cfg.wallpaper.theme.is_empty() {
@@ -264,7 +269,8 @@ impl App {
         self.corners.clear();
         self.unregister_keys();
         self.stop_live();
-        self.beads.clear();
+        self.frames = None;
+        self.bands.clear();
         wall::restore(&self.cx.cfg.wallpaper);
         self.bars.clear();
         self.dock.close(&mut self.cx);
@@ -334,6 +340,27 @@ impl App {
             cx.back.forget(b.tag());
         }
         self.bars = want.iter().enumerate().filter_map(|(i, m)| Bar::new(cx, m, i as u32)).collect();
+        // A maximised window needs somewhere for its strip to go, menu bar or not.
+        let bare = cx.monitors.iter().filter(|m| cx.cfg.windows.frames && !want.iter().any(|w| w.handle == m.handle));
+        self.bands = bare.filter_map(|m| AppBar::new(appbar::Edge::Top, m.rect, (STRIP * m.scale).round() as i32).ok()).collect();
+    }
+
+    /// Tell the thread that draws title strips which windows there are, and how things look.
+    fn sync_frames(&mut self) {
+        let cx = &self.cx;
+        if !cx.cfg.windows.frames {
+            self.frames = None;
+            return;
+        }
+        let f = self.frames.get_or_insert_with(|| Frames::start(cx.gpu.caption(), cx.work.tx.clone(), id(cx.core)));
+        f.want(Wanted {
+            on: true,
+            wins: cx.desk.wins.iter().filter(|w| w.key != apps::SETTINGS).map(|w| (w.hwnd, w.title.clone())).collect(),
+            active: cx.desk.active,
+            dark: cx.dark,
+            calm: status::wants_less_motion(),
+            round: windows_rounds(cx.gpu.software),
+        });
     }
 
     fn relayout_bars(&mut self) {
@@ -547,7 +574,11 @@ impl App {
             self.setup_corners();
         }
         if new.windows != old.windows {
-            self.beads.sync(&mut self.cx);
+            // The bars also keep room for title strips, so they have to ask for a different amount.
+            self.bars.clear();
+            self.setup_bars();
+            self.sync_frames();
+            self.cx.after(Tick::Edges, 1.0);
         }
         self.check_space();
         self.applied = self.cx.cfg.clone();
@@ -592,8 +623,7 @@ impl App {
             self.dock.redraw();
             self.relayout_bars();
         }
-        // Coming to the front lifts a window above its own beads even when nothing else changed.
-        self.beads.sync(&mut self.cx);
+        self.sync_frames();
         self.check_fullscreen();
         self.update_live(false);
         self.check_space();
@@ -661,7 +691,10 @@ impl App {
         if let Some(p) = &mut self.prefs {
             p.theme_changed();
         }
-        self.beads.sync(&mut self.cx);
+        self.sync_frames();
+        if let Some(f) = &self.frames {
+            f.font(self.cx.gpu.caption());
+        }
         self.status_changed();
     }
 

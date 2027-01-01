@@ -3,6 +3,7 @@
 pub mod appbar;
 pub mod apps;
 pub mod autostart;
+pub mod caption;
 pub mod clock;
 pub mod core;
 pub mod desk;

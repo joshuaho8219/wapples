@@ -4,7 +4,7 @@ use crate::ctx::*;
 use crate::event::{Btn, Ev};
 use crate::geom::*;
 use crate::gfx::*;
-use crate::logic::beadart::{render as render_beads, Button};
+use crate::logic::framing::{button_at, lights, near_buttons, Button, Lights, FIRST, LIGHTS};
 use crate::logic::icons;
 use crate::settings::*;
 use crate::sys::{autostart, reg};
@@ -20,6 +20,9 @@ const TALL: f32 = 640.0;
 const EDGE: f32 = 34.0;
 const SIDE: f32 = 208.0;
 const HEAD: f32 = 54.0;
+/// The round buttons sit on this row, and the name below them.
+const ROW: f32 = 22.0;
+const NAME: f32 = 40.0;
 const LABEL: Style = Style::new(13.0).medium();
 
 type S = Settings;
@@ -311,18 +314,11 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
             vec![
                 g(
                     "Title bars",
-                    vec![
-                        row(
-                            "Colored window buttons",
-                            "Drawn over the real ones, which keep working, Snap Layouts included.",
-                            Ctl::Toggle(|s| s.windows.beads, |s, v| s.windows.beads = v),
-                        ),
-                        row(
-                            "Translucent title bars",
-                            "For classic windows, on Windows 11.",
-                            Ctl::Toggle(|s| s.windows.glass_titles, |s, v| s.windows.glass_titles = v),
-                        ),
-                    ],
+                    vec![row(
+                        "Mac-style window frames",
+                        "Round buttons on the left and rounder corners, for every app. Rest on the green one to tile.",
+                        Ctl::Toggle(|s| s.windows.frames, |s, v| s.windows.frames = v),
+                    )],
                 ),
                 g(
                     "Files",
@@ -426,13 +422,16 @@ pub struct Prefs {
     /// Hit areas from the last draw.
     hits: Vec<(Hit, Rect)>,
     hover: Option<Hit>,
+    /// The pointer is over the round buttons.
+    near: bool,
     press: Option<Hit>,
     rebinding: Option<(usize, usize)>,
     scroll: f32,
     total: f32,
     thumbs: Vec<ID2D1Bitmap1>,
     fruit: Option<(u32, ID2D1Bitmap1)>,
-    beads: Option<(bool, bool, ID2D1Bitmap1)>,
+    /// The round buttons, and what they were drawn for.
+    lights: Option<(Lights, ID2D1Bitmap1)>,
     active: bool,
     dirty: bool,
 }
@@ -455,13 +454,14 @@ impl Prefs {
             groups: vec![],
             hits: vec![],
             hover: None,
+            near: false,
             press: None,
             rebinding: None,
             scroll: 0.0,
             total: 0.0,
             thumbs: vec![],
             fruit: None,
-            beads: None,
+            lights: None,
             active: true,
             dirty: true,
         };
@@ -476,7 +476,8 @@ impl Prefs {
     /// Drag by the header, leaving the window buttons clickable.
     fn set_drag(&self) {
         let s = |v: f32| (v * self.win.scale) as i32;
-        set_drag_regions(self.win.hwnd, vec![irect(s(EDGE), s(EDGE), s(EDGE + W - 110.0), s(EDGE + HEAD - 6.0))]);
+        let strips = [(FIRST + LIGHTS.0, 0.0, W, 42.0), (0.0, 42.0, W, HEAD - 6.0)];
+        set_drag_regions(self.win.hwnd, strips.iter().map(|r| irect(s(EDGE + r.0), s(EDGE + r.1), s(EDGE + r.2), s(EDGE + r.3))).collect());
     }
 
     pub fn front(&self) {
@@ -515,12 +516,17 @@ impl Prefs {
 
     pub fn theme_changed(&mut self) {
         self.thumbs.clear();
-        self.beads = None;
+        self.lights = None;
         self.stamp = u32::MAX;
         self.dirty = true;
     }
 
     fn at(&self, x: f32, y: f32) -> Option<Hit> {
+        match button_at(x - EDGE, y - EDGE - ROW) {
+            Some(Button::Close) => return Some(Hit::Close),
+            Some(Button::Minimize) => return Some(Hit::Minimize),
+            _ => {}
+        }
         self.hits.iter().rev().find(|h| h.1.contains(x, y)).map(|h| h.0)
     }
 
@@ -534,14 +540,15 @@ impl Prefs {
                         return false;
                     }
                 }
-                let h = self.at(x, y);
-                if h != self.hover {
-                    self.hover = h;
+                let (h, near) = (self.at(x, y), near_buttons(x - EDGE, y - EDGE - ROW));
+                if h != self.hover || near != self.near {
+                    (self.hover, self.near) = (h, near);
                     self.dirty = true;
                 }
             }
             Ev::Leave => {
                 self.hover = None;
+                self.near = false;
                 self.dirty = true;
             }
             Ev::Down(Btn::Left, x, y) => {
@@ -588,7 +595,7 @@ impl Prefs {
                 if let Err(e) = self.win.move_to(&cx.gpu, irect(o.l, o.t, o.l + w, o.t + h), k) {
                     crate::log!("settings resize: {e}");
                 }
-                self.beads = None;
+                self.lights = None;
                 self.set_drag();
                 self.dirty = true;
             }
@@ -738,7 +745,7 @@ impl Prefs {
 
         // Sidebar runs edge to edge; the page floats over it as one solid sheet.
         for (i, (name, sym, col)) in PAGES.iter().enumerate() {
-            let r = rect(EDGE + 10.0, EDGE + HEAD + 4.0 + i as f32 * 36.0, SIDE - 20.0, 33.0);
+            let r = rect(EDGE + 10.0, EDGE + NAME + 44.0 + i as f32 * 36.0, SIDE - 20.0, 33.0);
             let on = *name == self.page;
             if on || self.hover == Some(Hit::Page(i)) {
                 c.fill_round(r, 11.0, if on { cx.accent } else { side_ink.alpha(0.08) });
@@ -759,9 +766,9 @@ impl Prefs {
             self.fruit = image::to_bitmap(&icons::orange(px), &gpu).ok().map(|b| (px, b));
         }
         if let Some((_, b)) = &self.fruit {
-            c.bitmap(b, rect(EDGE + 16.0, EDGE + 12.0, 30.0, 30.0).snap(k), 1.0);
+            c.bitmap(b, rect(EDGE + 15.0, EDGE + NAME, 30.0, 30.0).snap(k), 1.0);
         }
-        c.text("Wapples", rect(EDGE + 53.0, EDGE + 14.0, 120.0, 28.0), Style::new(15.0).semi(), side_ink);
+        c.text("Wapples", rect(EDGE + 52.0, EDGE + NAME + 2.0, 120.0, 28.0), Style::new(15.0).semi(), side_ink);
 
         let sheet = rect(EDGE + SIDE, EDGE + 7.0, W - SIDE - 7.0, self.h - 14.0);
         c.fill_round(sheet, 18.0, page_bg);
@@ -769,21 +776,22 @@ impl Prefs {
         c.text(title, rect(sheet.x + 24.0, sheet.y, 340.0, HEAD - 4.0), Style::new(18.0).semi(), ink);
 
         // Window buttons, matching the ones on every other window.
-        let (bw, bh) = (84.0, 30.0);
-        let br = rect(sheet.right() - bw - 8.0, sheet.y + 10.0, bw, bh);
-        if self.beads.as_ref().is_none_or(|b| (b.0, b.1) != (self.active, cx.dark)) {
-            let px = render_beads(
-                (bw * k) as u32,
-                (bh * k) as u32,
-                &[(Button::Minimize, 24.0 * k), (Button::Close, 60.0 * k)],
-                k,
-                self.active,
-                cx.dark,
-            );
-            self.beads = image::to_bitmap(&px, &gpu).ok().map(|b| (self.active, cx.dark, b));
+        let look = Lights {
+            active: self.active,
+            hover: self.near,
+            pressed: match self.press {
+                Some(Hit::Close) => Some(Button::Close),
+                Some(Hit::Minimize) => Some(Button::Minimize),
+                _ => None,
+            },
+            able: [true, true, false],
+            dark: cx.dark,
+        };
+        if self.lights.as_ref().is_none_or(|l| l.0 != look) {
+            self.lights = image::to_bitmap(&lights(&look, k), &gpu).ok().map(|b| (look, b));
         }
-        if let Some(b) = &self.beads {
-            c.bitmap(&b.2, br.snap(k), 1.0);
+        if let Some((_, b)) = &self.lights {
+            c.bitmap(b, rect(EDGE + FIRST - LIGHTS.1 * 0.5, EDGE + ROW - LIGHTS.1 * 0.5, LIGHTS.0, LIGHTS.1).snap(k), 1.0);
         }
 
         let view = rect(sheet.x, sheet.y + HEAD - 6.0, sheet.w, sheet.h - HEAD + 6.0);
@@ -821,8 +829,6 @@ impl Prefs {
             );
         }
         self.scroll = self.scroll.min(max);
-        hits.push((Hit::Minimize, rect(br.x + 6.0, br.y, 36.0, bh)));
-        hits.push((Hit::Close, rect(br.x + 42.0, br.y, 36.0, bh)));
         let _ = c.end();
         let _ = s.present(&gpu);
         self.hits = hits;

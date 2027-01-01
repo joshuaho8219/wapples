@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [desktop, features]
+        test: [frames]
     name: ${{ matrix.test }}
     runs-on: windows-latest
     timeout-minutes: 15

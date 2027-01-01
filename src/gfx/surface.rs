@@ -184,6 +184,17 @@ impl Dib {
         }
     }
 
+    /// The same, moving the window as well. Contents, size and place all change in one step.
+    pub fn push_at(&self, hwnd: HWND, at: (i32, i32)) -> Result<()> {
+        unsafe {
+            let (size, src) = (SIZE { cx: self.w, cy: self.h }, POINT::default());
+            let to = POINT { x: at.0, y: at.1 };
+            let blend =
+                BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            UpdateLayeredWindow(hwnd, None, Some(&to), Some(&size), Some(self.dc), Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA)
+        }
+    }
+
     /// Copy a rectangle of the composited screen into this bitmap.
     pub fn grab_screen(&self, r: IRect) -> Result<()> {
         unsafe {

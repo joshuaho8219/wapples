@@ -2,10 +2,10 @@
 
 pub mod appid;
 pub mod art;
-pub mod beadart;
 pub mod cal;
 pub mod calc;
 pub mod docklayout;
+pub mod framing;
 pub mod fuzzy;
 pub mod grid;
 pub mod icons;

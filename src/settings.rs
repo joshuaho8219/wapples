@@ -234,15 +234,14 @@ impl Default for Bar {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Windows {
-    /// Coloured beads drawn over the native minimise, maximise and close buttons.
-    pub beads: bool,
-    /// Ask the compositor for translucent title bars on classic windows.
-    pub glass_titles: bool,
+    /// Mac-style title bars: round buttons on the left, a centred title, and rounder corners.
+    #[serde(alias = "beads")]
+    pub frames: bool,
 }
 
 impl Default for Windows {
     fn default() -> Self {
-        Windows { beads: true, glass_titles: true }
+        Windows { frames: true }
     }
 }
 
