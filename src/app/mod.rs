@@ -387,6 +387,8 @@ impl App {
         // A maximised window needs somewhere for its strip to go, menu bar or not.
         let bare = cx.monitors.iter().filter(|m| cx.cfg.windows.frames && !want.iter().any(|w| w.handle == m.handle));
         self.bands = bare.filter_map(|m| AppBar::new(appbar::Edge::Top, m.rect, (STRIP * m.scale).round() as i32).ok()).collect();
+        // New ones do not know of a game that has been there before them.
+        self.check_fullscreen();
     }
 
     /// Tell the thread that draws title strips which windows there are, and how things look.

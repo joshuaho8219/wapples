@@ -3,6 +3,9 @@
 name: more machines
 on:
   workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/more-machines.yml"]
 permissions:
   contents: read
 jobs:

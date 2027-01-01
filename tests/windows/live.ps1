@@ -23,11 +23,13 @@ foreach ($pr in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.P
 $code = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Game'; `$f.FormBorderStyle = 'None'; `$f.StartPosition = 'Manual'; `$f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; `$f.BackColor = 'Black'; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)"
 $game = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru -WindowStyle Hidden
 $null = Until { [U]::Titled("Game") -ne [IntPtr]::Zero } 15; Start-Sleep 1; "in front: $([U]::Class([U]::GetForegroundWindow()))"
+# Nobody is welcomed twice; the welcome would come up in front of the game
+$sf = "$env:APPDATA/Wapples/settings.json"; New-Item -ItemType Directory -Force (Split-Path $sf) | Out-Null; '{ "welcomed": true }' | Set-Content $sf -Encoding utf8
 $p = Start-Process $Exe -PassThru; Start-Sleep 8; $c0 = Spent $p; Start-Sleep 3; $t = Since $p $c0
-"started behind a full screen: $t ms of CPU in 3 s, dock shown: $([U]::Shown('Dock')); $(Memory $p)"
-Check "stays out of the way of something that fills the screen" (-not [U]::Shown("Dock"))
+"started behind a full screen: $t ms of CPU in 3 s, dock $([U]::Shown('Dock')), menu bar $([U]::Shown('Menu Bar')); $(Memory $p)"; Shot "00-game"
+Check "stays out of the way of something that fills the screen" (-not ([U]::Shown("Dock") -or [U]::Shown("Menu Bar")))
 Check "and quiet" ($t -lt 600)
-Stop-Process $game -Force; Check "comes up once that has gone" (Until { [U]::Shown("Dock") } 10)
+Stop-Process $game -Force; Check "comes up once that has gone" (Until { [U]::Shown("Dock") -and [U]::Shown("Menu Bar") } 10)
 & $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; if (-not $p.HasExited) { Check "exits when asked, the first time" $false; Stop-Process $p -Force }
 Close-Settings
 
