@@ -282,7 +282,11 @@ impl Mirror {
         }
         let held = button_down();
         let now = Instant::now();
-        let soon = self.watched.iter().filter(|w| w.spot.pending).filter_map(|w| w.spot.due(held)).min();
+        // Older versions of Windows send pictures all the time, and then it is better not to hear of every one.
+        for w in &self.watched {
+            w.view.iter().for_each(|v| v.asleep.store(w.spot.bored(held), Release));
+        }
+        let soon = self.watched.iter().filter(|w| w.spot.pending || w.spot.bored(held)).filter_map(|w| w.spot.due(held)).min();
         let round = self.round + if held { DRAG } else { ROUND };
         let wait = soon.map_or(round, |t| t.min(round)).saturating_duration_since(now);
         if !self.watched.iter().any(|w| w.spot.pending && w.spot.due(held).is_none()) {
@@ -292,9 +296,21 @@ impl Mirror {
         let mut news = false;
         for w in &mut self.watched {
             let Some(v) = &mut w.view else { continue };
+            let due = w.spot.due(held).is_none_or(|t| t <= now);
+            let asleep = v.asleep.load(Acquire);
+            if asleep && !due {
+                continue;
+            }
+            v.asleep.store(false, Release);
             if v.fresh(s) {
                 self.looks += 1;
                 w.spot.pending = true;
+            } else if asleep {
+                // It has come to an end, perhaps with pictures that were not sent because nobody collected the
+                // ones before. Asking for the same windows again brings a new one.
+                w.spot.dull = 0;
+                v.without = None;
+                s.sort(v)?;
             }
             if !v.seen && now.duration_since(v.since) > PATIENCE {
                 // While the display sleeps there is nothing to be had.
@@ -303,7 +319,7 @@ impl Mirror {
                 }
                 v.since = now;
             }
-            if !w.spot.pending || w.spot.due(held).is_some_and(|t| t > now) {
+            if !w.spot.pending || !due {
                 continue;
             }
             w.spot.pending = false;
@@ -485,6 +501,8 @@ struct View {
     desks: Vec<isize>,
     since: Instant,
     seen: bool,
+    /// Nobody needs to hear of every new picture.
+    asleep: Arc<AtomicBool>,
 }
 
 impl Studio {
@@ -568,9 +586,12 @@ impl Studio {
             let session = pool.CreateCaptureSession(&item)?;
             let _ = session.SetIsCursorCaptureEnabled(false);
             let _ = session.SetIsBorderRequired(false);
-            let theirs = inbox.clone();
+            let asleep = Arc::new(AtomicBool::new(false));
+            let (theirs, quiet) = (inbox.clone(), asleep.clone());
             let token = pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
-                theirs.bell.ring();
+                if !quiet.load(Acquire) {
+                    theirs.bell.ring();
+                }
                 Ok(())
             }))?;
             session.StartCapture()?;
@@ -589,6 +610,7 @@ impl Studio {
                 desks,
                 since: Instant::now(),
                 seen: false,
+                asleep,
             };
             self.sort(&mut v)?;
             Ok(v)
@@ -626,19 +648,18 @@ impl View {
     /// Keep the newest picture, if there is one since the last time. Windows stops sending any once a few
     /// have not been collected.
     fn fresh(&mut self, s: &Studio) -> bool {
-        let mut any = false;
+        let mut last = None;
         while let Ok(f) = self.pool.TryGetNextFrame() {
-            let tex = || -> Result<ID3D11Texture2D> {
-                unsafe { f.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface() }
-            };
-            if let Ok(t) = tex() {
-                self.still.keep(&s.ctx, &t, &self.whole);
-                any = true;
+            if let Some(old) = last.replace(f) {
+                let _ = old.Close();
             }
-            let _ = f.Close();
         }
-        self.seen |= any;
-        any
+        let Some(f) = last else { return false };
+        let tex = || -> Result<ID3D11Texture2D> { unsafe { f.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface() } };
+        let good = tex().map(|t| self.still.keep(&s.ctx, &t, &self.whole)).is_ok();
+        let _ = f.Close();
+        self.seen |= good;
+        good
     }
 
     fn read(&self, s: &Studio) -> Result<Vec<u8>> {

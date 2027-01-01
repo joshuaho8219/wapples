@@ -253,9 +253,18 @@ const LINGER: Duration = Duration::from_secs(10);
 /// Once something has been moving without a pause for a while, half as many pictures do.
 const LONG: Duration = Duration::from_millis(1500);
 const STEADY: Duration = Duration::from_millis(32);
-/// After so many looks that showed nothing new, the next one can wait a little.
+/// After this many looks in a row that showed nothing new, the next one can wait.
 const DULL: u32 = 10;
-const LATER: Duration = Duration::from_millis(50);
+
+/// For how long, in milliseconds.
+fn yawn(dull: u32) -> u64 {
+    match dull {
+        0..=DULL => 0,
+        11..=40 => 50,
+        41..=100 => 100,
+        _ => 200,
+    }
+}
 
 /// One place that is being watched.
 struct Spot {
@@ -284,7 +293,11 @@ impl Spot {
     fn due(&self, held: bool) -> Option<Instant> {
         let long = self.run.is_some_and(|r| r.elapsed() > LONG) && !held;
         let next = self.last.map(|l| l + if long { self.place.every.max(STEADY) } else { self.place.every });
-        next.max(self.looked.filter(|_| self.dull > DULL && !held).map(|l| l + LATER))
+        next.max(self.looked.filter(|_| self.bored(held)).map(|l| l + Duration::from_millis(yawn(self.dull))))
+    }
+
+    fn bored(&self, held: bool) -> bool {
+        self.dull > DULL && !held
     }
 
     /// Take a picture as it has come, and hand it over if it shows something new.
@@ -404,5 +417,52 @@ impl Still {
         }
         // Four halves make a pixel twice as wide.
         map_rows(ctx, &self.staging, self.w * if self.light { 2 } else { 1 }, self.h, row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::irect;
+
+    const EVERY: Duration = Duration::from_millis(15);
+
+    fn spot(have: Option<[u8; 3]>) -> Spot {
+        Spot::new((1, Place { region: irect(0, 0, 4, 1), halve: 0, have, every: EVERY }, Arc::default()))
+    }
+
+    #[test]
+    fn only_pictures_that_show_something_new_are_handed_over() {
+        let now = Instant::now();
+        let mut s = spot(None);
+        assert!(s.offer(4, 1, vec![100; 16], now));
+        assert!(!s.offer(4, 1, vec![100; 16], now));
+        assert!(s.offer(4, 1, vec![101; 16], now));
+        // Where there is a still picture already, the first one only counts if it looks different.
+        let mut s = spot(Some([100; 3]));
+        assert!(!s.offer(4, 1, vec![103; 16], now));
+        assert!(s.offer(4, 1, vec![104; 16], now));
+        assert!(spot(Some([100; 3])).offer(4, 1, vec![140; 16], now));
+    }
+
+    #[test]
+    fn looks_become_rarer_while_they_show_nothing_new() {
+        let now = Instant::now();
+        let mut s = spot(None);
+        assert_eq!(s.due(false), None);
+        s.offer(4, 1, vec![1; 16], now);
+        assert_eq!(s.due(false), Some(now + EVERY));
+        for _ in 0..=DULL {
+            s.offer(4, 1, vec![1; 16], now);
+        }
+        assert_eq!(s.due(false), Some(now + Duration::from_millis(50)));
+        // Whoever is moving something looks closely.
+        assert_eq!(s.due(true), Some(now + EVERY));
+        for _ in 0..100 {
+            s.offer(4, 1, vec![1; 16], now);
+        }
+        assert_eq!(s.due(false), Some(now + Duration::from_millis(200)));
+        s.offer(4, 1, vec![2; 16], now);
+        assert_eq!(s.due(false), Some(now + EVERY));
     }
 }

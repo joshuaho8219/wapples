@@ -115,7 +115,7 @@ cargo build --release
 
 From Linux, install `mingw-w64` and add `--target x86_64-pc-windows-gnu`.
 
-`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, `apps.ps1` uses each of the apps and checks that what System Settings says and changes is so, `frames.ps1`, `finder.ps1` and `icons.ps1` cover window frames, files and the desktop, `live.ps1` puts moving things behind the glass, and `features.ps1` checks that Windows' own features keep working beside it. They are meant for a throwaway machine, because they change files, display, language and theme settings and restart Explorer. GitHub Actions runs them on every push; the *more machines* workflow adds several displays and the older Windows shell.
+`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, `apps.ps1` uses each of the apps and checks that what System Settings says and changes is so, `frames.ps1`, `finder.ps1` and `icons.ps1` cover window frames, files and the desktop, `live.ps1` puts moving things behind the glass and records the screen (with the program from `cargo build --release --example recorder` beside Wapples), and `features.ps1` checks that Windows' own features keep working beside it. They are meant for a throwaway machine, because they change files, display, language and theme settings and restart Explorer. GitHub Actions runs them on every push; the *more machines* workflow adds several displays and the older Windows shell.
 
 ## Credits
 

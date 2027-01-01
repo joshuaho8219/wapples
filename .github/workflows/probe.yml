@@ -42,8 +42,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: live, on: windows-latest }
-          - { name: live-old, on: windows-2022 }
+          - { name: live, on: windows-latest, args: "" }
+          - { name: live-old, on: windows-2022, args: "-Quick" }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 12
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: wapples }
       - shell: pwsh
-        run: ./tests/windows/live.ps1 -Exe wapples.exe -Out shots -Quick
+        run: ./tests/windows/live.ps1 -Exe wapples.exe -Out shots ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

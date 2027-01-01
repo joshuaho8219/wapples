@@ -153,7 +153,7 @@ if (Test-Path $r) {
 # ---- The other way, for where the compositor does not play along
 Wall $red; $env:WAPPLES_NO_MIRROR = "1"; $p = Start-Process $Exe -PassThru; $env:WAPPLES_NO_MIRROR = $null; $null = Until { [U]::Shown("Dock") } 20; Start-Sleep 5; Close-Settings
 $d = Window-Mid "Dock"; Check "the dock also follows it without the compositor's help" (Follows "dock" ([int](($d[0] + $d[2]) / 2)) ($d[1] + 92))
-& $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; Check "exits when asked, the last time" $p.HasExited
+Wall $red; Start-Sleep 1; & $Exe --quit | Out-Null; $null = Until { $p.HasExited } 10; Check "exits when asked, the last time" $p.HasExited
 Check "the live wallpaper stays when Wapples goes" (Is-Red (Pixel 1000 700)); Shot "14-after"
 Stop-Process $live -Force; Get-Process wapples -ErrorAction SilentlyContinue | Stop-Process -Force
 Get-Content $Log | Select-String "live glass:", "view from the compositor", "no more views", "cannot be watched" | Select-Object -Last 12 | ForEach-Object { "$_" }
