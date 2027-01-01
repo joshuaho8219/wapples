@@ -17,6 +17,8 @@ public static class U {
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte sc, uint f, IntPtr e);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool SetWindowText(IntPtr h, string s);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool r);
@@ -101,12 +103,12 @@ public static class U {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
   public struct POINT { public int X, Y; }
   public static IntPtr At(int x, int y) { POINT p; p.X = x; p.Y = y; return GetAncestor(WindowFromPoint(p), 2); }
-  // The title strip that belongs to a window: exactly as wide, and meeting its top edge.
+  // The title strip that belongs to a window: exactly as wide, and meeting its top edge or beginning there.
   public static IntPtr Strip(IntPtr w) {
     RECT f, r; DwmGetWindowAttribute(w, 9, out f, 16); IntPtr h = IntPtr.Zero;
     while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", "Title Bar Buttons")) != IntPtr.Zero) {
       GetWindowRect(h, out r);
-      if (IsWindowVisible(h) && r.L == f.L && r.R == f.R && r.T < f.T && r.B >= f.T) return h;
+      if (IsWindowVisible(h) && r.L == f.L && r.R == f.R && r.T <= f.T && r.B >= f.T) return h;
     }
     return IntPtr.Zero;
   }
@@ -223,9 +225,13 @@ function Drag($x0, $y0, $x1, $y1, $steps = 24, [switch]$Hold, [scriptblock]$Each
   if (-not $Hold) { [U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150 }
 }
 function Rect($h) { ,([int[]]([U]::Frame($h).Split(","))) }
+# Where windows may begin, which is right below the menu bar
+$Top = 30
 # Middle of a round button (0 close, 1 minimise, 2 zoom) on a window's strip
 function Dot($h, $n) {
-  $k = [U]::GetDpiForWindow($h) / 96; $f = Rect $h; $s = [int[]]([U]::Bounds("", [U]::Strip($h)).Split(","))
+  $k = [U]::GetDpiForWindow($h) / 96; $f = Rect $h; $p = [U]::Strip($h); $s = [int[]]([U]::Bounds("", $p).Split(",")); $y = [int](($s[1] + $s[3]) / 2)
+  # In the window's own title row they can be at the right, in the opposite order. Then there is no strip at the left
+  if ($s[1] -eq $f[1] -and [U]::At([int]($s[0] + 21 * $k), $y) -ne $p) { return , @([int]($s[2] - (21 + 21 * $n) * $k), $y) }
   # A strip that stands on top of its window also reaches down over the old buttons, which are further off
   $deep = if ($s[3] - $f[1] -gt 28 * $k -and [math]::Abs($f[1] - $s[1] - 28 * $k) -le 1) { $f[1] - $s[1] } else { $s[3] - $s[1] }
   , @([int]($s[0] + (21 + 21 * $n) * $k), [int]($s[1] + $deep / 2))

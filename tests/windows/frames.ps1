@@ -1,5 +1,5 @@
-# Mac-style window frames around real programs: that the buttons work, that dragging and snapping are
-# still Windows' own, and that a strip stays with its window.
+# Mac-style window frames around real programs: that the buttons are where they belong and work, that dragging
+# and snapping are still Windows' own, and that a strip stays with its window.
 param([string]$Exe, [string]$Out = "shots")
 . "$PSScriptRoot/lib.ps1"
 $env:WAPPLES_MOTION = "1"
@@ -17,7 +17,7 @@ $wins = [ordered]@{}
 $np = Start-Process notepad.exe -PassThru; $rg = Start-Process regedit.exe -PassThru
 foreach ($app in $web) { if (Test-Path $app.exe) { Start-Process $app.exe -ArgumentList ($app.args | ForEach-Object { if ($_ -match " ") { "`"$_`"" } else { $_ } }) } else { "no $($app.n) here" } }
 Start-Process explorer.exe $env:USERPROFILE; Start-Process "ms-settings:about"
-$null = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$PSScriptRoot\own-buttons.ps1" -WindowStyle Hidden
+foreach ($k in "chatter", "roomy", "named") { $null = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$PSScriptRoot\own-buttons.ps1", $k -WindowStyle Hidden }
 Start-Sleep 16
 $wins["Notepad"] = Window-Of $np; $wins["Registry Editor"] = Window-Of $rg
 # Browsers can take a while to open on a busy machine, and a while more to answer
@@ -25,9 +25,9 @@ function Seen($app) { $own = [IO.Path]::GetFileNameWithoutExtension($app.exe); $
 foreach ($app in $web) { if (Test-Path $app.exe) { $null = Until { (Seen $app) -ne [IntPtr]::Zero } 45; $x = Seen $app; Check "$($app.n) opens" ($x -ne [IntPtr]::Zero); if ($x -ne [IntPtr]::Zero) { $wins[$app.n] = $x } } }
 $x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { $wins["Explorer"] = $x }
 $x = [U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "ApplicationFrameWindow", "Settings"); if ($x -ne [IntPtr]::Zero -and [U]::IsWindowVisible($x)) { $wins["Settings"] = $x } else { "no Settings window here" }
-$null = Until { [U]::Titled("Own Buttons") -ne [IntPtr]::Zero } 10; $x = [U]::Titled("Own Buttons"); if ($x -ne [IntPtr]::Zero) { $wins["Chatter"] = $x }
+foreach ($t in @("Chatter", "Own Buttons"), @("Roomy", "Roomy"), @("Named", "Good Shop")) { $null = Until { [U]::Titled($t[1]) -ne [IntPtr]::Zero } 15; $x = [U]::Titled($t[1]); if ($x -ne [IntPtr]::Zero) { $wins[$t[0]] = $x } else { "no $($t[0]) here" } }
 $wins.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value) $([U]::Class($_.Value)) '$([U]::Text($_.Value))'" }
-$i = 0; foreach ($win in $wins.Values) { [U]::ShowWindow($win, 9) | Out-Null; [U]::MoveWindow($win, 40 + 190 * $i, 110 + 95 * $i, 900, 520, $true) | Out-Null; $i++ }
+$i = 0; foreach ($win in $wins.Values) { [U]::ShowWindow($win, 9) | Out-Null; [U]::MoveWindow($win, 40 + 100 * $i, 90 + 52 * $i, 900, 520, $true) | Out-Null; $i++ }
 Start-Sleep 1; Shot "00-before"
 # One browser fills the screen already, all the way to the top
 if ($wins.Contains("Edge")) { [U]::ShowWindow($wins["Edge"], 3) | Out-Null; Start-Sleep 1; "Edge fills the screen: $([U]::Frame($wins["Edge"]))" }
@@ -37,38 +37,61 @@ Check "still running" (-not $p.HasExited)
 "work area $([U]::Work())"; [U]::Ours()
 # How many colours there are along a line, which tells whether anything is written there
 function Colours($x0, $x1, $y) { $b = New-Object System.Drawing.Bitmap ($x1 - $x0), 1; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x0, $y, 0, 0, $b.Size); $g.Dispose(); $s = @{}; foreach ($i in 0..($b.Width - 1)) { $s[$b.GetPixel($i, 0).ToArgb()] = 1 }; $b.Dispose(); $s.Count }
+# Red, yellow and green, where the three are on a window
+function Lit($h) { $c = 0..2 | ForEach-Object { $d = Dot $h $_; Pixel $d[0] $d[1] }; $v = $c | ForEach-Object { , [int[]]$_.Split(",") }; "  round buttons: $($c -join ' ')" | Write-Host
+  $v[0][0] -gt 200 -and $v[0][1] -lt 140 -and $v[1][0] -gt 200 -and $v[1][1] -gt 140 -and $v[1][2] -lt 120 -and $v[2][0] -lt 110 -and $v[2][1] -gt 150 }
+# How many colours there are at most where a window had its own buttons, next to the round ones
+function Traces($h, $wide, $to = 72) { $f = Rect $h; (8, 12, 15, 18, 22 | ForEach-Object { Colours ($f[2] - $wide) ($f[2] - $to) ($f[1] + $_) } | Measure-Object -Maximum).Maximum }
+$wide = @{ Chrome = 136; Edge = 136; Firefox = 136; Explorer = 136; Chatter = 82; Roomy = 136; Named = 136 }
 if ($wins.Contains("Edge")) {
-  $e = $wins["Edge"]; $null = Until { (Rect $e)[1] -eq 58 -and [U]::Strip($e) -ne [IntPtr]::Zero } 10; [U]::SetForegroundWindow($e) | Out-Null; Start-Sleep 1
+  $e = $wins["Edge"]; $null = Until { (Rect $e)[1] -eq $Top -and [U]::Strip($e) -ne [IntPtr]::Zero } 10; [U]::SetForegroundWindow($e) | Out-Null; Start-Sleep 1
   "Edge, which filled the screen first: $([U]::Frame($e)) strip $([U]::Bounds('', [U]::Strip($e)))"; Shot "01b-edge-zoomed"
-  Check "a browser that filled the screen before makes room" ((Rect $e)[1] -eq 58 -and [U]::Strip($e) -ne [IntPtr]::Zero)
-  Check "and its own buttons are covered there" ([U]::At($W - 20, 70) -ne $e)
+  Check "a browser that filled the screen before makes room for the menu bar, and for nothing else" ([U]::Frame($e) -eq "0,$Top,$W,$($H - 81)" -and [U]::Strip($e) -ne [IntPtr]::Zero)
+  Check "and its own buttons are covered there" ([U]::At($W - 20, $Top + 12) -ne $e -and (Lit $e))
   [U]::ShowWindow($e, 9) | Out-Null; Start-Sleep 2
   # It covered everything else when Wapples first looked at the others, which have not been touched since
-  $all = @($wins.Values) + @([U]::Find("CASCADIA_HOSTING_WINDOW_CLASS")) | Where-Object { $_ -ne [IntPtr]::Zero -and $_ -ne $e }
-  $bare = @(foreach ($x in $all) {
-    $f = Rect $x; if ([U]::Strip($x) -eq [IntPtr]::Zero -or [U]::At($f[2] - 20, $f[1] + 12) -ne [U]::Strip($x)) { continue }
-    $n = foreach ($y in 12, 16, 20) { Colours ($f[2] - 120) ($f[2] - 4) ($f[1] + $y) }
-    "$([U]::Class($x)): $(($n | Measure-Object -Maximum).Maximum)"
-  })
-  "windows that were behind it, and the colours where their buttons were: $($bare -join '; ')"; Shot "01c-uncovered"
-  Check "windows that were hidden at first show none of their own buttons either" ($bare.Count -gt 0 -and @($bare | Where-Object { [int]($_ -split ": ")[1] -gt 2 }).Count -eq 0)
+  $n = foreach ($n in $wins.Keys) { $x = $wins[$n]; $f = Rect $x; if ($n -in "Edge", "Notepad", "Registry Editor", "Settings" -or [U]::At($f[2] - 20, $f[1] + 12) -ne [U]::Strip($x)) { continue }; "${n}: $(Traces $x $wide[$n])" }
+  "windows that were behind it, and the colours where their buttons were: $($n -join '; ')"; Shot "01c-uncovered"
+  Check "windows that were hidden at first show none of their own buttons either" (@($n).Count -gt 0 -and @($n | Where-Object { [int]($_ -split ": ")[1] -gt 2 }).Count -eq 0)
 }
 foreach ($n in $wins.Keys) {
   $null = Until { [U]::Strip($wins[$n]) -ne [IntPtr]::Zero } 20; $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"
   Check "a strip for $n" ($s -ne [IntPtr]::Zero)
 }
-# Windows that keep tabs up there are left whole: the strip goes on top, so their tabs stay clickable
-foreach ($n in "Chrome", "Edge", "Firefox", "Explorer", "Chatter") {
+# ---- Windows that keep tabs or tools in their title row have the round buttons in there as well: at the right,
+# where their own were, or at the left if nothing is there to click on
+foreach ($n in "Chrome", "Edge", "Firefox", "Explorer", "Chatter", "Roomy", "Named") {
   if (-not $wins.Contains($n)) { continue }
-  $f = Rect $wins[$n]; [U]::SetForegroundWindow($wins[$n]) | Out-Null; Start-Sleep -Milliseconds 700
-  Check "${n}: its own tabs are not covered" ([U]::At($f[0] + 200, $f[1] + 20) -eq $wins[$n])
-  Check "${n}: its own buttons are" ([U]::At($f[2] - 20, $f[1] + 12) -ne $wins[$n])
-  $c = foreach ($y in 8, 12, 15, 18, 22) { Colours ($f[2] - 92) ($f[2] - 4) ($f[1] + $y) }; $t = foreach ($y in -19, -14, -9) { Colours ($f[0] + 120) ($f[2] - 40) ($f[1] + $y) }
-  "${n}: colours where its buttons were: $($c -join ' '), and along the strip: $($t -join ' ')"
-  Check "${n}: nothing of them shows" (($c | Measure-Object -Maximum).Maximum -le 2)
-  Check "${n}: no title above its tabs" (($t | Measure-Object -Maximum).Maximum -le 2)
+  $h = $wins[$n]; [U]::SetForegroundWindow($h) | Out-Null; Move-To 960 1060; Start-Sleep -Milliseconds 900
+  $f = Rect $h; $s = [int[]]([U]::Bounds('', [U]::Strip($h)).Split(",")); $left = $n -in "Roomy", "Named"; $d = Dot $h 0; $mid = [int](($f[0] + $f[2]) / 2)
+  Check "${n}: no bar on top of it" ($s[1] -eq $f[1])
+  Check "${n}: what is in its title row can still be clicked" ([U]::At($(if ($left) { $mid } else { $f[0] + 200 }), $f[1] + 20) -eq $h)
+  Check "${n}: its own buttons cannot" ([U]::At($f[2] - 20, $f[1] + 12) -ne $h)
+  $c = Traces $h $wide[$n] $(if ($left) { 4 } else { 72 }); "${n}: $c colours where its buttons were"; Check "${n}: nothing of them shows" ($c -le 2)
+  Check "${n}: the round ones are at the $(if ($left) { 'left' } else { 'right' }), and lit" ((Lit $h) -and $(if ($left) { $d[0] -eq $f[0] + 21 } else { [math]::Abs($d[0] - $f[2] + 21) -le 2 }))
   Shot "02-$($n.ToLower())"
 }
+if ($wins.Contains("Named")) {
+  $h = $wins["Named"]; $f = Rect $h; function Name-Seen { (12, 16, 20, 24 | ForEach-Object { Colours ($f[0] + 72) ($f[0] + 330) ($f[1] + $_) } | Measure-Object -Maximum).Maximum }
+  Check "an icon and a name make way for them" ((Name-Seen) -le 2); [U]::SetWindowText($h, "A Good Shop with a longer name") | Out-Null; Start-Sleep 2; "after it got a longer name: $(Name-Seen) colours"; Shot "02b-longer-name"
+  Check "and so does a longer name later on" ((Name-Seen) -le 2)
+}
+# The same buttons do the same things there
+function Wait-Here($ms) { foreach ($i in 1..($ms / 50)) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 } }
+if ($wins.Contains("Chrome")) {
+  $c = $wins["Chrome"]; [U]::SetForegroundWindow($c) | Out-Null; [U]::MoveWindow($c, 300, 200, 900, 560, $true) | Out-Null; Start-Sleep 1.5
+  $d = Dot $c 2; Move-To $d[0] $d[1]; Start-Sleep 1.5; Shot "06-chrome-tile"; Check "Chrome: resting on green offers places to go" ([U]::Shown("Menu")); Key 0x1B; Start-Sleep 0.6; Move-To 960 1060; Start-Sleep 0.5
+  # The blank part beside them moves the window, and so does what is left of the row
+  $f = Rect $c; Drag ($f[2] - 100) ($f[1] + 20) ($f[2] - 20) ($f[1] + 80) 30; Start-Sleep 1; $g = Rect $c; "Chrome dragged from $($f -join ',') to $($g -join ',')"; Shot "06b-chrome-dragged"
+  Check "Chrome: the blank part beside them moves it" ([math]::Abs($g[0] - $f[0] - 80) -le 6 -and [math]::Abs($g[1] - $f[1] - 60) -le 6)
+  # Its upper corners are as round as the lower ones
+  $back = New-Object System.Windows.Forms.Form; $back.FormBorderStyle = "None"; $back.StartPosition = "Manual"; $back.ShowInTaskbar = $false; $back.BackColor = "Lime"
+  $f = Rect $c; $back.SetBounds($f[0] - 200, $f[1] - 100, 1300, 300); $back.Show(); Wait-Here 300; [U]::SetForegroundWindow($c) | Out-Null; Wait-Here 1600
+  $a = Pixel ($f[0] + 2) ($f[1] + 2); $b = Pixel ($f[2] - 3) ($f[1] + 2); "its upper corners over green: $a, $b"; Shot "06c-chrome-corners"; $back.Close(); Wait-Here 200
+  Check "Chrome: its upper corners are round" (@($a, $b | Where-Object { $v = [int[]]$_.Split(","); $v[1] -gt 130 -and $v[0] -lt 90 }).Count -eq 2)
+  Click-Dot $c 1; Start-Sleep 1; Check "Chrome: yellow minimises" ([U]::IsIconic($c)); [U]::ShowWindow($c, 9) | Out-Null; [U]::SetForegroundWindow($c) | Out-Null; Start-Sleep 1.5
+}
+if ($wins.Contains("Roomy")) { $h = $wins["Roomy"]; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1; Click-Dot $h 0; Check "red closes, at the left of a row as well" (Until { -not [U]::IsWindow($h) } 5); $wins.Remove("Roomy") }
 
 # ---- Buttons
 $n1 = $wins["Notepad"]; [U]::SetForegroundWindow($n1) | Out-Null; Start-Sleep 1
@@ -81,7 +104,6 @@ Check "and takes the strip away" ([U]::Strip($n1) -eq [IntPtr]::Zero)
 [U]::ShowWindow($n1, 9) | Out-Null; [U]::SetForegroundWindow($n1) | Out-Null; Start-Sleep 1.5
 Check "which comes back with the window" ([U]::Strip($n1) -ne [IntPtr]::Zero)
 # What is behind a rounded corner shows there, and keeps up when that changes by itself
-function Wait-Here($ms) { foreach ($i in 1..($ms / 50)) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 } }
 $back = New-Object System.Windows.Forms.Form; $back.FormBorderStyle = "None"; $back.StartPosition = "Manual"; $back.ShowInTaskbar = $false; $back.BackColor = "White"
 $f = Rect $n1; $back.SetBounds($f[0] + 300, $f[3] - 150, 800, 300); $back.Show(); Wait-Here 300; [U]::SetForegroundWindow($n1) | Out-Null; Wait-Here 1500
 $light = Pixel ($f[2] - 2) ($f[3] - 2); $back.BackColor = "Black"; Wait-Here 5500; $dark = Pixel ($f[2] - 2) ($f[3] - 2); "behind the corner: $light, then $dark"; Shot "03b-corner"
@@ -90,7 +112,7 @@ $was = [U]::Frame($n1)
 Click-Dot $n1 2; Move-To 900 900; Start-Sleep 1.5
 "zoomed: $([U]::Frame($n1)) strip $([U]::Bounds('', [U]::Strip($n1)))"
 Check "green zooms" ([U]::IsZoomed($n1))
-Check "the strip sits under the menu bar" ([U]::Bounds('', [U]::Strip($n1)).StartsWith("0,30,$W,"))
+Check "the strip sits under the menu bar" ([U]::Bounds('', [U]::Strip($n1)).StartsWith("0,$Top,$W,"))
 Shot "04-zoomed"
 Click-Dot $n1 2; Move-To 900 900; Start-Sleep 1.5
 Check "green again puts it back" ((-not [U]::IsZoomed($n1)) -and [U]::Frame($n1) -eq $was)
@@ -101,9 +123,9 @@ Move-To $d[0] $d[1]; Start-Sleep 1.5; $open = [U]::Shown("Menu"); $f = Rect $n1;
 Check "a press on a title bar closes an open menu" ($open -and -not [U]::Shown("Menu")); Move-To 900 900; Start-Sleep -Milliseconds 300
 if ($wins.Contains("Chrome")) {
   $c = $wins["Chrome"]; [U]::SetForegroundWindow($c) | Out-Null; Start-Sleep 1; Click-Dot $c 2; Move-To 900 900; Start-Sleep 2
-  "chrome zoomed: $([U]::Frame($c)) strip $([U]::Bounds('', [U]::Strip($c)))"; Shot "06-chrome-zoomed"
-  Check "a zoomed browser leaves its strip room" ([U]::IsZoomed($c) -and (Rect $c)[1] -eq 58 -and [U]::Strip($c) -ne [IntPtr]::Zero)
-  Click-Dot $c 2; Start-Sleep 1.5
+  "chrome zoomed: $([U]::Frame($c)) strip $([U]::Bounds('', [U]::Strip($c)))"; Shot "06d-chrome-zoomed"
+  Check "a zoomed browser has all the room below the menu bar" ([U]::IsZoomed($c) -and [U]::Frame($c) -eq "0,$Top,$W,$($H - 81)" -and (Lit $c))
+  Click-Dot $c 2; Start-Sleep 1.5; Check "and goes back to its size" (-not [U]::IsZoomed($c))
 }
 
 # ---- Moving, which Windows does itself once the drag has begun
@@ -157,6 +179,24 @@ Set-Theme 0; Start-Sleep 2; Shot "12-dark"; Set-Theme 1; Start-Sleep 1
 Move-To 960 900; Start-Sleep 3; $b0 = By-Thread $p; $c0 = Spent $p; Start-Sleep 10; $t = Since $p $c0
 "idle with $($wins.Count) windows: $t ms CPU in 10 s; by thread: $(Who-Since $p $b0); $(Memory $p)"
 Check "idle CPU under 0.5% of a core" ($t -lt 50)
+
+# ---- The other way, by choice in System Settings: those windows get a bar on top, and all others below the menu bar
+# leave room for one
+Start-Process $Exe -ArgumentList "--app", "settings", "desktop"; $null = Until { [U]::Find("WapplesApp.settings") -ne [IntPtr]::Zero } 12; Start-Sleep 2
+$at = Row "Windows with tabs or tools at the top"; Click $at[0] $at[1]; Start-Sleep 0.6; Shot "14-choice"; Key 0x28; Start-Sleep 0.1; Key 0x0D
+Check "with bars, windows are kept that much lower" (Until { [U]::Work() -eq "0,58,$W,$($H - 81)" } 8); "work area $([U]::Work())"; Close-Settings; Start-Sleep 2
+foreach ($n in "Chrome", "Edge", "Firefox", "Chatter", "Named") {
+  if (-not $wins.Contains($n)) { continue }
+  $h = $wins[$n]; [U]::SetForegroundWindow($h) | Out-Null; Move-To 960 1060; Start-Sleep -Milliseconds 900; $f = Rect $h; $s = [int[]]([U]::Bounds('', [U]::Strip($h)).Split(","))
+  $c = Traces $h $wide[$n] 4; $t = (-19, -14, -9 | ForEach-Object { Colours ($f[0] + 120) ($f[2] - 40) ($f[1] + $_) } | Measure-Object -Maximum).Maximum
+  "${n}: window $($f -join ',') strip $($s -join ','); colours where its buttons were: $c, and along the bar: $t"; Shot "15-bar-$($n.ToLower())"
+  Check "with bars, ${n}: one on top, with the round buttons at the left" ($s[1] -eq $f[1] - 28 -and (Dot $h 0)[0] -eq $f[0] + 21 -and (Lit $h))
+  Check "with bars, ${n}: its tabs are free, its own buttons hidden, and there is no title" ([U]::At($f[0] + 200, $f[1] + 20) -eq $h -and [U]::At($f[2] - 20, $f[1] + 12) -ne $h -and $c -le 2 -and $t -le 2)
+}
+if ($wins.Contains("Chrome")) { $c = $wins["Chrome"]; [U]::SetForegroundWindow($c) | Out-Null; Start-Sleep 0.6; Click-Dot $c 2; Move-To 960 1060; Start-Sleep 2; "chrome zoomed below its bar: $([U]::Frame($c))"; Shot "16-bar-zoomed"; Check "with bars, a zoomed browser leaves it room" ((Rect $c)[1] -eq 58 -and [U]::Strip($c) -ne [IntPtr]::Zero); Click-Dot $c 2; Start-Sleep 1.5 }
+& $Exe --files $env:USERPROFILE | Out-Null; $null = Until { [U]::Find("WapplesFinder") -ne [IntPtr]::Zero } 15; Start-Sleep 1.5; $x = [U]::Find("WapplesFinder")
+if ($x -ne [IntPtr]::Zero) { [U]::ShowWindow($x, 3) | Out-Null; Start-Sleep 2; $s = [U]::At(300, 44); "the Finder zoomed: above it '$([U]::Text($s))' $([U]::Bounds('', $s))"; Shot "17-bar-finder"; Check "with bars, the Finder's buttons are on one too when it fills the screen" ([U]::Text($s) -eq "Title Bar Buttons" -and [U]::Bounds("", $s) -eq "0,30,$W,58"); Close-It $x }
+
 & $Exe --quit | Out-Null; Start-Sleep 3
 Check "nothing is left behind" ($p.HasExited -and [U]::Strip($n1) -eq [IntPtr]::Zero); Shot "13-after"
 Get-Process chrome, msedge, firefox, notepad, powershell -ErrorAction SilentlyContinue | Stop-Process -Force

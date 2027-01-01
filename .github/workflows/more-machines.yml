@@ -3,6 +3,9 @@
 name: more machines
 on:
   workflow_dispatch:
+  # For now.
+  push:
+    branches: ["claude/**"]
 permissions:
   contents: read
 jobs:
@@ -94,3 +97,22 @@ jobs:
           name: wapples
       - shell: pwsh
         run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
+  # Somebody who is no administrator, in a session of their own, as on most computers.
+  user:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: user, on: windows-latest }
+          - { name: older-user, on: windows-2022 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/user.ps1 -Exe wapples.exe -Out shots

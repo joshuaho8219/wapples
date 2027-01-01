@@ -64,7 +64,7 @@ $t = Place "desktop icons:" "traveller.zz9"; $icons = [U]::Surfaces("Icon"); "an
 Check "displays: an icon can go to another" ((On $s0 $t) -and (Test-Path $file)); [U]::ShowWindow($nh, 9) | Out-Null; Start-Sleep 1
 $now = Screens | Where-Object DeviceName -eq $side.DeviceName
 "side display work area: $($now.WorkingArea)"
-Check "displays: the bar on the scaled one is scaled" ($now.WorkingArea.Y - $now.Bounds.Y -eq [int](30 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96) + [int](28 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96))
+Check "displays: the bar on the scaled one is scaled" ($now.WorkingArea.Y - $now.Bounds.Y -eq [int](30 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96))
 
 [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
 $k = [U]::GetDpiForWindow($nh) / 96; $f = [U]::Frame($nh).Split(","); "notepad on the side display: $([U]::Frame($nh)) at $k"
@@ -85,7 +85,7 @@ Click ($s0.X + 60) ($s0.Y + 20); Start-Sleep 1.2; Shot-All "54-menu"; Key 0x1B; 
 Stop-Process -Id $plugged.Id -Force; Start-Sleep 7; $p.Refresh(); "unplugged:"; Describe; Shot "55-unplugged"
 Check "displays: unplugging is survived" (-not $p.HasExited)
 Check "displays: one bar left" ([U]::Surfaces("Menu Bar") -eq 1)
-Check "displays: edges are right" ([U]::Work() -eq "0,58,$W,$($H - 81)")
+Check "displays: edges are right" ([U]::Work() -eq "0,$Top,$W,$($H - 81)")
 $t = Place "desktop icons:" "traveller.zz9"; "the icon is at $($t -join ',')"
 Check "displays: its icons move to the main one" ((On ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds) $t) -and [U]::Surfaces("Icon") -eq $icons -and (Sheets) -eq 1)
 Plug-In; "plugged in again:"; Describe; Shot-All "56-again"; $p.Refresh()

@@ -81,7 +81,7 @@ $k = "Software/Microsoft/Windows/CurrentVersion/Themes/Personalize"; Go "appeara
 function Idle { (powercfg /query SCHEME_CURRENT SUB_VIDEO VIDEOIDLE | Select-String "AC Power Setting Index: (0x\w+)").Matches[0].Groups[1].Value }
 Go "energy" "Turn display off"; $e0 = Idle; Hit "System Settings" "Turn display off"; Start-Sleep 0.6; Shot "06-energy"; Key 0x26; Start-Sleep 0.1; Key 0x0D; Start-Sleep 1.5; "display off after $e0, then $(Idle)"
 Check "when the display turns off" ((Idle) -ne $e0)
-Go "desktop" "Hide until needed"; $w0 = [U]::Work(); Hit "System Settings" "Hide until needed"; Check "our own settings reach the dock" (Until { [U]::Work() -eq "0,58,$W,$H" } 5); "work area $w0, then $([U]::Work())"; Hit "System Settings" "Hide until needed"; Check "and back" (Until { [U]::Work() -eq $w0 } 5)
+Go "desktop" "Hide until needed"; $w0 = [U]::Work(); Hit "System Settings" "Hide until needed"; Check "our own settings reach the dock" (Until { [U]::Work() -eq "0,$Top,$W,$H" } 5); "work area $w0, then $([U]::Work())"; Hit "System Settings" "Hide until needed"; Check "and back" (Until { [U]::Work() -eq $w0 } 5)
 $run = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run"; if (-not (Test-Path $run)) { New-Item $run -Force | Out-Null }; Set-ItemProperty $run "WapplesTest" "`"$env:SystemRoot\System32\charmap.exe`""
 Go "login" "Character Map"; Hit "System Settings" "Character Map"; Start-Sleep 1.2; $b = Reg "Software/Microsoft/Windows/CurrentVersion/Explorer/StartupApproved/Run" "WapplesTest"; "marked $b"; Shot "07-login"
 Check "what opens at login" ($b -and $b[0] -eq 3); Remove-ItemProperty $run "WapplesTest"; Remove-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/StartupApproved/Run" "WapplesTest" -ErrorAction SilentlyContinue
