@@ -174,6 +174,13 @@ impl Apps {
 
     /// Work out which app a window belongs to.
     pub fn identify(&mut self, h: HWND, pid: u32, work: &Workers) -> String {
+        // Our own file windows and File Explorer's are one app, as far as the dock is concerned.
+        if class_name(h) == "WapplesFinder" {
+            let path = super::shell::explorer_path();
+            let key = exe_key(&path);
+            self.register(&key, App { name: "Finder".into(), path, window: id(h), ..Default::default() });
+            return key;
+        }
         let explicit = super::shell::window_aumid(h);
         // A pinned shortcut may start this app through a launcher; its identity ties the two together.
         if let Some(k) = explicit.as_ref().and_then(|a| self.alias.get(&a.to_lowercase())).cloned() {

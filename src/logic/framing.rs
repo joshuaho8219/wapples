@@ -113,6 +113,8 @@ pub struct Strip<'a> {
     pub color: Color,
     pub cover: Option<&'a Cover>,
     pub lights: &'a Pixels,
+    /// Hide the hairline along the window's own top edge.
+    pub seam: bool,
     /// The title as an opacity mask, already cut to fit.
     pub title: Option<&'a Pixels>,
     pub ink: Color,
@@ -123,7 +125,7 @@ pub struct Strip<'a> {
 impl Strip<'_> {
     /// Size of the finished picture. The window's top-left corner is at (margin, margin + above).
     pub fn size(&self) -> (i32, i32) {
-        let below = self.over.max(self.cover.map_or(0, |c| c.rows.len() as i32)).max(self.native.ceil() as i32);
+        let below = self.over.max(self.cover.map_or(0, |c| c.rows.len() as i32)).max(self.native.ceil() as i32).max(self.seam as i32);
         (self.w + self.margin * 2, self.margin + self.above + below)
     }
 
@@ -202,6 +204,10 @@ impl Strip<'_> {
                     }
                 }
             }
+        }
+        if self.seam {
+            let i = (((m + self.above) * w + m) * 4) as usize;
+            out.data[i..i + self.w as usize * 4].chunks_exact_mut(4).for_each(|p| put(p, fill, 1.0));
         }
         if let Some(c) = self.cover {
             for (y, row) in c.rows.iter().enumerate() {
@@ -290,6 +296,21 @@ pub fn patch(around: &Pixels, r: i32, left: bool, rim: Color) -> Pixels {
     out
 }
 
+/// A pane of light with a bright edge, to show where a window will go.
+pub fn pane(w: i32, h: i32, r: f32, k: f32) -> Pixels {
+    let mut out = Pixels::new(w.max(1) as u32, h.max(1) as u32);
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = ((x as f32 + 0.5).min(w as f32 - x as f32 - 0.5), (y as f32 + 0.5).min(h as f32 - y as f32 - 0.5));
+            let d = if dx < r && dy < r { ((r - dx).powi(2) + (r - dy).powi(2)).sqrt() - r } else { -dx.min(dy) };
+            let (inside, rim) = (clamp01(0.5 - d), clamp01(1.0 - (d + 1.2 * k).abs() / (1.1 * k)));
+            let i = ((y * w + x) * 4) as usize;
+            put(&mut out.data[i..i + 4], [1.0; 3], inside * (0.26 + 0.44 * rim));
+        }
+    }
+    out
+}
+
 /// The colour most of a row of pixels shares, if there is one.
 pub fn prevailing(bgra: &[u8]) -> Option<Color> {
     let px: Vec<[i32; 3]> = bgra.chunks_exact(4).map(|p| [p[2] as i32, p[1] as i32, p[0] as i32]).collect();
@@ -315,6 +336,7 @@ mod tests {
             color: hex(0xf0f2f5),
             cover,
             lights: &l,
+            seam: false,
             title: None,
             ink: Color::BLACK,
             scale: 1.0,

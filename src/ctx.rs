@@ -1,6 +1,7 @@
 //! State shared by every component, and the commands they use to ask for things.
 
 use crate::event::{Tick, Timers};
+use crate::finder::FileCmd;
 use crate::geom::*;
 use crate::gfx::surface::Dib;
 use crate::gfx::*;
@@ -11,7 +12,7 @@ use crate::sys::apps::Apps;
 use crate::sys::desk::Desk;
 use crate::sys::jumplist::Entry;
 use crate::sys::services::{Media, Radios};
-use crate::sys::status::{Audio, Battery, Network};
+use crate::sys::status::{self, Audio, Battery, Network};
 use crate::sys::tray::TrayHost;
 use crate::sys::wall::{WallJob, WallResult};
 use crate::sys::win::{Monitor, *};
@@ -48,6 +49,8 @@ pub enum Cmd {
     OpenWith(String, Vec<String>),
     /// Something from an app's jump list.
     Jump(String, Entry),
+    /// Something to do in the Finder.
+    File(FileCmd),
     Reveal(String),
     WebSearch(String),
     TrashFiles(Vec<String>),
@@ -178,6 +181,47 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    pub fn new(gpu: Rc<Gpu>, cfg: Settings, core: HWND) -> Ctx {
+        Ctx {
+            gpu,
+            cfg,
+            core,
+            now: now(),
+            timers: Timers::default(),
+            cmds: vec![],
+            work: Workers::new(id(core)),
+            monitors: monitors(),
+            apps: Default::default(),
+            desk: Default::default(),
+            buttons: Default::default(),
+            status: Default::default(),
+            back: Default::default(),
+            tray: None,
+            dark: false,
+            accent: hex(0x3b82f6),
+            calm: false,
+        }
+    }
+
+    /// Work out light or dark, the accent colour and whether to move. Returns true if any changed.
+    pub fn read_theme(&mut self) -> bool {
+        let dark = match self.cfg.appearance {
+            Appearance::Auto => status::system_dark(),
+            Appearance::Light => false,
+            Appearance::Dark => true,
+        };
+        let accent = self.cfg.accent.or_else(status::system_accent).map_or(hex(0x3b82f6), hex);
+        // Without a graphics card, each frame of an animation is work for the processor.
+        let slow = self.gpu.software && std::env::var_os("WAPPLES_MOTION").is_none();
+        let calm = self.cfg.glass.reduce_motion || status::wants_less_motion() || slow;
+        let changed = (dark, accent, calm) != (self.dark, self.accent, self.calm);
+        if dark != self.dark {
+            self.apps.drop_icons();
+        }
+        (self.dark, self.accent, self.calm) = (dark, accent, calm);
+        changed
+    }
+
     pub fn cmd(&mut self, c: Cmd) {
         self.cmds.push(c);
     }

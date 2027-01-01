@@ -310,6 +310,34 @@ pub fn open_app(id: &str) {
     open(&format!(r"shell:AppsFolder\{id}"), None, None);
 }
 
+/// A command line in a folder: Windows Terminal, or plain PowerShell where there is none.
+pub fn terminal(dir: &str) {
+    let dir = dir.trim_end_matches('\\').to_string() + "\\";
+    std::thread::spawn(move || {
+        let started = std::process::Command::new("wt.exe").args(["-d", &format!("{dir}.")]).spawn();
+        if started.is_err() {
+            open_in("powershell.exe", None, None, Some(&dir));
+        }
+    });
+}
+
+/// Pack files into a zip archive beside them, with the tool that comes with Windows.
+pub fn compress(dir: &str, paths: &[String], name: &str, done: impl FnOnce(bool) + Send + 'static) {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let tar = format!(r"{}\System32\tar.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let mut c = std::process::Command::new(tar);
+    c.creation_flags(NO_WINDOW).args(["-a", "-c", "-f"]).arg(Path::new(dir).join(name)).arg("-C").arg(dir).arg("--");
+    c.args(paths.iter().map(|p| crate::logic::files::file_name(p)));
+    std::thread::spawn(move || {
+        let r = c.status();
+        if !r.as_ref().is_ok_and(|s| s.success()) {
+            crate::log!("could not make an archive: {r:?}");
+        }
+        done(r.is_ok_and(|s| s.success()));
+    });
+}
+
 /// Show a file in its folder.
 pub fn reveal(path: &str) {
     open("explorer.exe", Some(&format!("/select,\"{path}\"")), None);

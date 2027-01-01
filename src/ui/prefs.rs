@@ -322,7 +322,14 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
                 ),
                 g(
                     "Files",
-                    vec![row("Peek with Space", "Preview the selected file in File Explorer.", Ctl::Toggle(|s| s.peek, |s, v| s.peek = v))],
+                    vec![
+                        row(
+                            "Open folders in Finder",
+                            "From the dock, the menu bar and Search. File Explorer stays available.",
+                            Ctl::Toggle(|s| s.finder, |s, v| s.finder = v),
+                        ),
+                        row("Peek with Space", "Preview the selected file in File Explorer.", Ctl::Toggle(|s| s.peek, |s, v| s.peek = v)),
+                    ],
                 ),
                 g("Hot corners", vec![corner("Top left", 0), corner("Top right", 1), corner("Bottom left", 2), corner("Bottom right", 3)]),
             ]

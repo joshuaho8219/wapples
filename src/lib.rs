@@ -16,6 +16,8 @@ pub mod cli;
 #[cfg(windows)]
 pub mod ctx;
 #[cfg(windows)]
+pub mod finder;
+#[cfg(windows)]
 pub mod gfx;
 #[cfg(windows)]
 pub mod shots;

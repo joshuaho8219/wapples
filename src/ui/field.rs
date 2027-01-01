@@ -28,6 +28,13 @@ impl Field {
         self.anchor = self.caret;
     }
 
+    /// Select part of the text, given as byte offsets.
+    pub fn select(&mut self, from: usize, to: usize) {
+        if self.text.is_char_boundary(from) && self.text.is_char_boundary(to) {
+            (self.anchor, self.caret) = (from, to);
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
     }

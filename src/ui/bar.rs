@@ -581,7 +581,10 @@ impl Bar {
             What::File => {
                 let explorer = !any || key.ends_with(r"\explorer.exe");
                 let mut v = if explorer {
-                    vec![keys("New Window", "Win+E", &[VK_LWIN, VK_E]), keys("New Folder", "Ctrl+Shift+N", &[VK_LCONTROL, VK_LSHIFT, VK_N])]
+                    vec![
+                        Item::new("New Window", Cmd::Open("shell:UsersFilesFolder".into())).key("Win+E"),
+                        keys("New Folder", "Ctrl+Shift+N", &[VK_LCONTROL, VK_LSHIFT, VK_N]),
+                    ]
                 } else {
                     vec![Item::new("New Window", Cmd::NewWindow(key.clone())), ctrl("New", "Ctrl+N", VK_N), ctrl("Open…", "Ctrl+O", VK_O)]
                 };

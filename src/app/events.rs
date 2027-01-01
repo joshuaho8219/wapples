@@ -325,7 +325,7 @@ impl App {
 
     pub(super) fn setting_changed(&mut self, what: &str) {
         let wallpaper = what == format!("#{}", SPI_SETDESKWALLPAPER.0) || what.eq_ignore_ascii_case("Policy") || what.contains("Wallpaper");
-        if matches!(what, "ImmersiveColorSet" | "Accent" | "WindowsThemeElement") && self.read_theme() {
+        if matches!(what, "ImmersiveColorSet" | "Accent" | "WindowsThemeElement") && self.cx.read_theme() {
             self.theme_changed();
             // Built-in wallpapers have a version for each mode.
             let t = self.cx.cfg.wallpaper.theme.clone();

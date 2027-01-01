@@ -12,13 +12,13 @@ use crate::logic::files::*;
 use crate::logic::framing::{button_at, near_buttons, Button};
 use crate::sys::folder::{self, About, Change, Watch};
 use crate::sys::shell;
-use crate::sys::win::{cursor, hw, key_down};
+use crate::sys::win::{cursor, key_down};
 use crate::ui::field::Field;
 use crate::ui::menu::{Item, MenuRequest, Place as At};
 use crate::ui::shadow::Shadow;
 use crate::ui::window::{set_drag_regions, Kind, Window, WM_CHANGED};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -103,7 +103,10 @@ pub struct FileWindow {
     pub free: Option<u64>,
     pub active: bool,
     pub zoomed: bool,
-    pub labels: HashMap<String, (String, String)>,
+    /// Size of the pictures in the icon view.
+    pub icon: f32,
+    /// Names as split over two lines, for the width of the current view.
+    pub labels: RefCell<HashMap<String, (String, String)>>,
     pub dirty: bool,
     pub closing: bool,
     gens: u32,
@@ -119,8 +122,11 @@ impl FileWindow {
             Some(r) => (r.l + (28.0 * k) as i32, r.t + (28.0 * k) as i32),
             None => (m.work.l + (m.work.w() - w) / 2, m.work.t + (m.work.h() - h) / 3),
         };
-        let (x, y) = if x + w > m.work.r || y + h > m.work.b { (m.work.l + (40.0 * k) as i32, m.work.t + (30.0 * k) as i32) } else { (x, y) };
-        let win = Window::new(&cx.gpu, Kind::Frame, "Finder", irect(x, y, x + w, y + h), k).map_err(|e| crate::log!("finder window: {e}")).ok()?;
+        let (x, y) =
+            if x + w > m.work.r || y + h > m.work.b { (m.work.l + (40.0 * k) as i32, m.work.t + (30.0 * k) as i32) } else { (x, y) };
+        let win = Window::new(&cx.gpu, Kind::Frame, "Finder", irect(x, y, x + w, y + h), k)
+            .map_err(|e| crate::log!("finder window: {e}"))
+            .ok()?;
         let menu = super::menu::build();
         unsafe {
             let _ = SetMenu(win.hwnd, Some(menu));
@@ -152,7 +158,8 @@ impl FileWindow {
             free: None,
             active: true,
             zoomed: false,
-            labels: HashMap::new(),
+            icon: sh.prefs.icon,
+            labels: RefCell::default(),
             dirty: true,
             closing: false,
             gens: 0,
@@ -202,6 +209,11 @@ impl FileWindow {
         self.found.is_some()
     }
 
+    /// A mouse button is being held down somewhere in the window.
+    pub fn pressing(&self) -> bool {
+        self.press.is_some()
+    }
+
     pub fn can(&self) -> (bool, bool) {
         (!self.back.is_empty(), !self.ahead.is_empty())
     }
@@ -238,7 +250,7 @@ impl FileWindow {
         self.cols.push(c);
         self.at = 0;
         self.slide.snap(0.0);
-        self.labels.clear();
+        self.labels.borrow_mut().clear();
         self.free = None;
         if folder::is_path(place) {
             sh.work.ask(Ask::Free(self.win.id(), place.into()));
@@ -299,7 +311,7 @@ impl FileWindow {
         }
     }
 
-    pub fn listed(&mut self, cx: &mut Ctx, sh: &mut Shared, col: usize, gen: u32, r: Result<folder::Listing, String>) {
+    pub fn listed(&mut self, cx: &mut Ctx, sh: &mut Shared, col: usize, gen: u32, r: std::result::Result<folder::Listing, String>) {
         let Some(c) = self.cols.get_mut(col).filter(|c| c.gen == gen) else { return };
         let fresh = std::mem::take(&mut c.loading);
         match r {
@@ -340,7 +352,7 @@ impl FileWindow {
             // Just made, and not there yet: look for it next time.
             self.cols[col].wanted = wanted;
         }
-        self.labels.clear();
+        self.labels.borrow_mut().clear();
         self.retitle();
         self.dirty = true;
     }
@@ -370,7 +382,7 @@ impl FileWindow {
             self.slide.snap(0.0);
             self.cols[0].scroll.snap(0.0);
             (self.rename, self.slow) = (None, None);
-            self.labels.clear();
+            self.labels.borrow_mut().clear();
             if let Some(i) = self.col().picks.at.or(self.col().picks.set.first().copied()) {
                 self.reveal(cx, i);
             } else if v == View::Gallery && !self.col().files.is_empty() {
@@ -419,7 +431,7 @@ impl FileWindow {
         c.scroll.snap(0.0);
         (c.error, c.loading) = (None, true);
         self.found = Some((text.clone(), gen));
-        self.labels.clear();
+        self.labels.borrow_mut().clear();
         sh.work.find(self.win.id(), gen, place, text);
         self.dirty = true;
     }
@@ -454,7 +466,11 @@ impl FileWindow {
                 cx.cmd(Cmd::File(FileCmd::NewWindowAt(e.path)));
             } else if e.path.starts_with("shell:") || std::path::Path::new(&e.path).exists() {
                 // A shortcut to a folder leads there, rather than to a window of File Explorer.
-                let to = if e.extension() == ".lnk" { shell::read_shortcut(&e.path).map(|s| s.target).unwrap_or_default() } else { String::new() };
+                let to = if e.extension() == ".lnk" {
+                    shell::read_shortcut(&e.path).map(|s| s.target).unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 if !to.is_empty() && std::path::Path::new(&to).is_dir() {
                     self.go(cx, sh, &to);
                 } else {
@@ -648,7 +664,12 @@ impl FileWindow {
             return v;
         }
         if place == folder::BIN {
-            return vec![f("Put Back", FileCmd::PutBack), f("Delete Immediately…", FileCmd::Trash), Item::separator(), f("Get Info", FileCmd::Info)];
+            return vec![
+                f("Put Back", FileCmd::PutBack),
+                f("Delete Immediately…", FileCmd::Trash),
+                Item::separator(),
+                f("Get Info", FileCmd::Info),
+            ];
         }
         let mut v = vec![f("Open", FileCmd::Open)];
         match one {
@@ -658,7 +679,9 @@ impl FileWindow {
                 let items = with.iter().map(|(n, p)| f(n, FileCmd::OpenWith(p.clone()))).collect::<Vec<_>>();
                 v.push(Item::sub("Open With", items));
             }
-            Some(e) if e.extension() == ".exe" => v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", e.path), vec![]))),
+            Some(e) if e.extension() == ".exe" => {
+                v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", e.path), vec![])))
+            }
             _ => {}
         }
         if place == folder::APPS {
@@ -795,7 +818,7 @@ impl FileWindow {
                 if let Err(e) = self.win.fit(&cx.gpu, k) {
                     crate::log!("finder resize: {e}");
                 }
-                self.labels.clear();
+                self.labels.borrow_mut().clear();
                 self.clamp();
                 self.placed();
                 self.dirty = true;
@@ -876,7 +899,9 @@ impl FileWindow {
                 if key_down(VK_CONTROL) && self.view == View::Icons {
                     sh.prefs.icon = (sh.prefs.icon + d.signum() * 16.0).clamp(32.0, 160.0);
                     sh.prefs.save();
-                    self.labels.clear();
+                    self.icon = sh.prefs.icon;
+                    self.labels.borrow_mut().clear();
+                    self.clamp();
                 } else if x < SIDE {
                     self.side_scroll = (self.side_scroll - d * 50.0).max(0.0);
                 } else {
@@ -1242,8 +1267,8 @@ impl FileWindow {
             }
         }
         let k = self.win.scale;
-        let v = self.handles().iter().map(|r| irect((r.x * k) as i32, (r.y * k) as i32, (r.right() * k) as i32, (r.bottom() * k) as i32));
-        set_drag_regions(self.win.hwnd, v.collect());
+        let px = |r: Rect| irect((r.x * k) as i32, (r.y * k) as i32, (r.right() * k) as i32, (r.bottom() * k) as i32);
+        set_drag_regions(self.win.hwnd, self.handles().into_iter().map(px).collect());
     }
 
     pub fn frame(&mut self, cx: &mut Ctx, sh: &mut Shared, dt: f32) -> bool {
@@ -1306,9 +1331,4 @@ pub fn sorts(sh: &Shared) -> Vec<Item> {
     v.push(Item::new("Reverse Order", Cmd::File(FileCmd::Reverse)).checked(sh.prefs.down));
     v.push(Item::new("Show Hidden Files", Cmd::File(FileCmd::Hidden)).key("Ctrl+H").checked(sh.prefs.hidden));
     v
-}
-
-#[allow(unused)]
-fn _unused(_: HWND) -> HWND {
-    hw(0)
 }

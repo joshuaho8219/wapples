@@ -16,7 +16,26 @@ impl App {
         }
     }
 
+    /// Whether an app is File Explorer, and the Finder stands in for it.
+    fn is_finder(&self, key: &str) -> bool {
+        self.cx.cfg.finder && key == apps::exe_key(&shell::explorer_path())
+    }
+
+    /// Open a folder in the Finder. Returns false for anything that is not one.
+    fn open_folder(&self, t: &str) -> bool {
+        let own = t.starts_with("shell:") && !t.contains(r"AppsFolder\");
+        let folder = self.cx.cfg.finder && (own || folder::is_path(t) && std::path::Path::new(t).is_dir());
+        if folder {
+            crate::finder::show(t, false);
+        }
+        folder
+    }
+
     pub(super) fn launch(&mut self, key: &str) {
+        if self.is_finder(key) {
+            crate::finder::show("", false);
+            return;
+        }
         let Some(a) = self.cx.apps.get(key) else { return };
         if key.starts_with("id:") {
             shell::open_app(&a.aumid);
@@ -139,7 +158,11 @@ impl App {
                     self.dock.sync(cx);
                 }
             }
-            Cmd::Open(t) => shell::open(&t, None, None),
+            Cmd::Open(t) => {
+                if !self.open_folder(&t) {
+                    shell::open(&t, None, None);
+                }
+            }
             Cmd::OpenWith(k, files) => {
                 if let Some(p) = k.strip_prefix("runas:") {
                     shell::open(p, None, Some("runas"));
@@ -149,6 +172,7 @@ impl App {
                     shell::open(&target, Some(&args), None);
                 }
             }
+            Cmd::Jump(_, e) if e.file && self.open_folder(&e.target) => {}
             Cmd::Jump(key, e) => {
                 // Recent files open with the app they are listed under, if it is a plain program.
                 let plain = cx.apps.get(&key).is_some_and(|a| !a.path.is_empty() && !a.aumid.contains('!'));
@@ -159,7 +183,10 @@ impl App {
                     shell::open_in(&e.target, args, None, (!e.dir.is_empty()).then_some(e.dir.as_str()));
                 }
             }
+            Cmd::Reveal(p) if cx.cfg.finder => crate::finder::show(&p, true),
             Cmd::Reveal(p) => shell::reveal(&p),
+            // Only the Finder itself sends these, and it deals with them too.
+            Cmd::File(_) => {}
             Cmd::WebSearch(q) => shell::open(&cx.cfg.web_engine.url(&q), None, None),
             Cmd::TrashFiles(v) => {
                 shell::move_to_trash(v);

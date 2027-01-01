@@ -7,6 +7,7 @@ pub mod caption;
 pub mod clock;
 pub mod core;
 pub mod desk;
+pub mod dnd;
 pub mod drop;
 pub mod explorer;
 pub mod folder;

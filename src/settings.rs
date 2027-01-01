@@ -326,6 +326,8 @@ pub struct Settings {
     pub dock: Dock,
     pub bar: Bar,
     pub windows: Windows,
+    /// Open folders in the Finder rather than in File Explorer.
+    pub finder: bool,
     pub search_files: bool,
     pub web_engine: WebEngine,
     /// Press Space in File Explorer to preview the selected file.
@@ -349,6 +351,7 @@ impl Default for Settings {
             dock: Dock::default(),
             bar: Bar::default(),
             windows: Windows::default(),
+            finder: true,
             search_files: true,
             web_engine: WebEngine::default(),
             peek: true,

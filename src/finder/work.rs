@@ -1,7 +1,6 @@
 //! The Finder's background work, on three threads: one reads folders, one draws pictures, and one
 //! searches. A slow disk or thumbnail then only ever holds up its own kind.
 
-use crate::geom::IRect;
 use crate::gfx::{image, Gpu};
 use crate::logic::files::*;
 use crate::logic::pixels::Pixels;
@@ -246,21 +245,7 @@ impl Pictures {
 
 /// Something that runs a loop of its own, left until nothing else is in the middle of anything.
 pub enum Todo {
-    Drag {
-        win: isize,
-        paths: Vec<String>,
-    },
-    Menu {
-        win: isize,
-        about: folder::About,
-        at: (i32, i32),
-    },
-    Verb {
-        win: isize,
-        about: folder::About,
-        verb: &'static str,
-    },
+    Drag { win: isize, paths: Vec<String> },
+    Menu { win: isize, about: folder::About, at: (i32, i32) },
+    Verb { win: isize, about: folder::About, verb: &'static str },
 }
-
-/// Where a glass menu hangs from.
-pub type Anchor = IRect;

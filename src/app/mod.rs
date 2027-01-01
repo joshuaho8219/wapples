@@ -4,7 +4,7 @@ mod commands;
 mod events;
 
 use crate::ctx::*;
-use crate::event::{self, Ev, Tick, Timers};
+use crate::event::{self, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::{image, live::Live, wallpaper, Gpu};
 use crate::logic::framing::STRIP;
@@ -13,7 +13,7 @@ use crate::sys::appbar::AppBar;
 use crate::sys::core::EventHooks;
 use crate::sys::tray::TrayHost;
 use crate::sys::win::*;
-use crate::sys::work::{Job, Reply, Workers};
+use crate::sys::work::{Job, Reply};
 use crate::sys::*;
 use crate::ui::bar::Bar;
 use crate::ui::calendar::Calendar;
@@ -97,26 +97,7 @@ impl App {
         appbar::register(core);
         let gpu = Gpu::new(cfg.font)?;
         crate::log!("started on {} ({}{})", status::os_name(), gpu.adapter, if gpu.software { ", software" } else { "" });
-        let work = Workers::new(id(core));
-        let mut cx = Ctx {
-            gpu,
-            cfg,
-            core,
-            now: now(),
-            timers: Timers::default(),
-            cmds: vec![],
-            work,
-            monitors: monitors(),
-            apps: Default::default(),
-            desk: Default::default(),
-            buttons: Default::default(),
-            status: Default::default(),
-            back: Default::default(),
-            tray: None,
-            dark: false,
-            accent: hex(0x3b82f6),
-            calm: false,
-        };
+        let mut cx = Ctx::new(gpu, cfg, core);
         if cx.monitors.is_empty() {
             return Err(Error::new(E_FAIL, "no display"));
         }
@@ -158,7 +139,7 @@ impl App {
             wall_set: -10.0,
             settings_file: settings_path(),
         };
-        app.read_theme();
+        app.cx.read_theme();
         app.take_over();
         app.start_tray();
         app.refresh_windows();
@@ -261,6 +242,7 @@ impl App {
     }
 
     fn shutdown(&mut self) {
+        crate::finder::quit();
         self.close_panels();
         self.search = None;
         self.library = None;
@@ -288,25 +270,6 @@ impl App {
     }
 
     // ---- State ----
-
-    fn read_theme(&mut self) -> bool {
-        let c = &mut self.cx;
-        let dark = match c.cfg.appearance {
-            Appearance::Auto => status::system_dark(),
-            Appearance::Light => false,
-            Appearance::Dark => true,
-        };
-        let accent = c.cfg.accent.or_else(status::system_accent).map_or(hex(0x3b82f6), hex);
-        // Without a graphics card, each frame of an animation is work for the processor.
-        let slow = c.gpu.software && std::env::var_os("WAPPLES_MOTION").is_none();
-        let calm = c.cfg.glass.reduce_motion || status::wants_less_motion() || slow;
-        let changed = (dark, accent, calm) != (c.dark, c.accent, c.calm);
-        if dark != c.dark {
-            c.apps.drop_icons();
-        }
-        (c.dark, c.accent, c.calm) = (dark, accent, calm);
-        changed
-    }
 
     fn setup_all(&mut self) {
         self.setup_bars();
@@ -544,7 +507,7 @@ impl App {
         self.cx.save_soon();
         self.cx.gpu.set_font(new.font);
         let was_dark = self.cx.dark;
-        let theme = self.read_theme();
+        let theme = self.cx.read_theme();
         if new.dock.icons != old.dock.icons || self.cx.dark != was_dark {
             self.cx.apps.drop_icons();
         }

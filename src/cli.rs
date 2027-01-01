@@ -20,6 +20,7 @@ Wapples - a liquid-glass desktop for Windows
   wapples --search     open Search
   wapples --library    open the app Library
   wapples --overview   show all windows
+  wapples --files DIR  open a folder in the Finder
 ";
 
 pub fn main() -> i32 {
@@ -64,6 +65,12 @@ pub fn main() -> i32 {
             return 0;
         }
         "--quit" => return !core::command(ipc::QUIT) as i32,
+        "--files" | "--select" => {
+            unsafe {
+                let _ = OleInitialize(None);
+            }
+            return crate::finder::main(&args);
+        }
         _ => {}
     }
     if first == "--after" {

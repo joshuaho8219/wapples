@@ -351,7 +351,7 @@ fn border(h: HWND) -> i32 {
     }
 }
 
-fn pump() {
+pub fn pump() {
     if let Some(f) = PUMP.get() {
         f();
     }

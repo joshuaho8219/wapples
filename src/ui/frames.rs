@@ -339,6 +339,17 @@ impl Frame {
         }
     }
 
+    /// Take away the corner patches, which only suit a window at rest.
+    fn drop_feet(&mut self) {
+        if std::mem::take(&mut self.feet_on) {
+            for w in &self.feet {
+                unsafe {
+                    let _ = ShowWindow(w.hwnd, SW_HIDE);
+                }
+            }
+        }
+    }
+
     /// Put the companions where they belong: around the window, and directly above it in the pile.
     fn place(&mut self, round: bool) {
         let s = self.spot(round);
@@ -507,14 +518,53 @@ enum Later {
     Feet,
     /// The pointer has rested on the green button.
     Tile,
-    /// See that a drag did not outlive the press that began it.
-    Drag,
+    /// The order of windows may have changed since it was last looked at.
+    Order,
 }
 
 struct Press {
     target: isize,
     button: Option<Button>,
     at: (i32, i32),
+}
+
+/// A window being moved or made taller by its strip.
+struct Drag {
+    target: isize,
+    /// Where the pointer was, and the whole window, when it began.
+    from: (i32, i32),
+    rect: IRect,
+    /// The top edge or one of its corners, or nothing when the window is moving.
+    edge: Option<u32>,
+    /// The part of the screen it would fill if let go now.
+    zone: Option<(Zone, IRect)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Zone {
+    Fill,
+    Half(bool),
+    /// On the left, and at the top.
+    Quarter(bool, bool),
+}
+
+/// What a window dropped at the edge of the screen should fill.
+fn zone_at(m: &Monitor, x: i32, y: i32) -> Option<(Zone, IRect)> {
+    let (w, r) = (m.work, m.rect);
+    let (mx, my) = (w.l + w.w() / 2, w.t + w.h() / 2);
+    let (left, right, near) = (x <= r.l + 1, x >= r.r - 2, r.h() / 5);
+    if left || right {
+        let (l, e) = if left { (w.l, mx) } else { (mx, w.r) };
+        return Some(if y < r.t + near {
+            (Zone::Quarter(left, true), irect(l, w.t, e, my))
+        } else if y > r.b - near {
+            (Zone::Quarter(left, false), irect(l, my, e, w.b))
+        } else {
+            (Zone::Half(left), irect(l, w.t, e, w.b))
+        });
+    }
+    // Anywhere on the menu bar, or right at the top where there is none.
+    (y < r.t + ((w.t - r.t) / 2).max(2)).then_some((Zone::Fill, w))
 }
 
 struct Deck {
@@ -533,6 +583,9 @@ struct Deck {
     moving: isize,
     hover: Option<(isize, Option<Button>, bool)>,
     press: Option<Press>,
+    drag: Option<Drag>,
+    /// Shows where a dragged window would go.
+    ghost: Option<Window>,
     later: Vec<(f64, isize, Later)>,
     sprites: HashMap<(u32, u32), Rc<Pixels>>,
     quit: bool,
@@ -582,6 +635,8 @@ impl Deck {
             moving: 0,
             hover: None,
             press: None,
+            drag: None,
+            ghost: None,
             later: vec![],
             sprites: HashMap::new(),
             quit: false,
@@ -660,7 +715,7 @@ impl Deck {
         self.frames.retain(|f| listed(id(f.target)));
         self.plain.retain(|h, _| listed(*h));
         self.tries.retain(|h, _| listed(*h));
-        self.later.retain(|l| listed(l.1));
+        self.later.retain(|l| listed(l.1) || l.2 == Later::Order);
         if !want.on {
             self.hover = None;
             self.press = None;
@@ -690,10 +745,8 @@ impl Deck {
                 self.after(0.6, h, Later::Sample);
             }
         }
-        if old.active != want.active {
-            self.activated(old.active);
-            self.activated(want.active);
-        }
+        self.want.active = old.active;
+        self.refocus();
         self.rewatch();
         self.draw_all();
         for f in self.frames.iter_mut().filter(|f| f.shown) {
@@ -725,22 +778,13 @@ impl Deck {
     fn win_event(&mut self, event: u32, h: isize) {
         match event {
             EVENT_SYSTEM_FOREGROUND => {
-                // Bringing a dialog forward brings the window it belongs to along with it.
-                let root = unsafe { id(GetAncestor(hw(h), GA_ROOTOWNER)) };
-                let Some(i) = self.find(h).or_else(|| self.find(root)) else { return };
-                let (new, old) = (id(self.frames[i].target), self.want.active);
-                if self.frames[i].shown {
-                    self.frames[i].place(self.want.round);
-                }
-                if new != old {
-                    self.want.active = new;
-                    self.activated(old);
-                    self.activated(new);
-                }
+                self.refocus();
+                // Windows says so before it has finished bringing the window to the front.
+                self.after(0.03, 0, Later::Order);
+                self.after(0.20, 1, Later::Order);
             }
             EVENT_SYSTEM_MOVESIZESTART => {
                 self.moving = h;
-                self.end_stray_drag(h);
             }
             EVENT_SYSTEM_MOVESIZEEND => {
                 self.moving = 0;
@@ -754,6 +798,28 @@ impl Deck {
             }
             EVENT_SYSTEM_MINIMIZEEND | EVENT_OBJECT_SHOW => self.settle(h),
             _ => {}
+        }
+    }
+
+    /// See which window has the focus, and put every strip back directly above its own window.
+    fn refocus(&mut self) {
+        let fg = unsafe { GetForegroundWindow() };
+        // Bringing a dialog forward brings the window it belongs to along with it.
+        let root = unsafe { id(GetAncestor(fg, GA_ROOTOWNER)) };
+        let old = self.want.active;
+        let new = match self.find(id(fg)).or_else(|| self.find(root)) {
+            Some(i) => id(self.frames[i].target),
+            // One of our own panels: whatever was in use still is.
+            None if window_pid(fg).0 == std::process::id() => old,
+            None => 0,
+        };
+        for f in self.frames.iter_mut().filter(|f| f.shown) {
+            f.place(self.want.round);
+        }
+        if new != old {
+            self.want.active = new;
+            self.activated(old);
+            self.activated(new);
         }
     }
 
@@ -776,6 +842,10 @@ impl Deck {
     fn follow(&mut self, h: isize) {
         let Some(i) = self.find(h) else { return };
         let t = self.frames[i].target;
+        if self.drag.as_ref().is_some_and(|d| d.target == h) {
+            // Every step was ours, and the strip has been moved already.
+            return;
+        }
         if unsafe { IsIconic(t).as_bool() } {
             self.frames[i].hide();
             return;
@@ -796,14 +866,7 @@ impl Deck {
         }
         let resized = r.w() != f.at.w();
         f.at = r;
-        if f.feet_on {
-            f.feet_on = false;
-            for w in &f.feet {
-                unsafe {
-                    let _ = ShowWindow(w.hwnd, SW_HIDE);
-                }
-            }
-        }
+        f.drop_feet();
         if resized {
             self.draw(i);
         }
@@ -839,7 +902,7 @@ impl Deck {
                 }
             }
             Later::Feet => self.feet(),
-            Later::Drag => self.end_stray_drag(h),
+            Later::Order => self.refocus(),
             Later::Tile => {
                 if let Some((t, Some(Button::Zoom), _)) = self.hover.filter(|v| v.0 == h) {
                     if let Some(i) = self.find(t) {
@@ -909,7 +972,11 @@ impl Deck {
     /// just been moved, so they are all done together.
     fn feet(&mut self) {
         let round = self.want.round;
-        for f in self.frames.iter_mut().filter(|f| f.shown && id(f.target) != self.moving) {
+        for f in self
+            .frames
+            .iter_mut()
+            .filter(|f| f.shown && id(f.target) != self.moving && self.drag.as_ref().is_none_or(|d| d.target != id(f.target)))
+        {
             f.feet_on = f.round_feet(round);
             f.place(round);
         }
@@ -972,6 +1039,7 @@ impl Deck {
             cover: f.cover.as_ref(),
             lights: &sprite,
             title: f.label.as_ref().map(|l| &l.1),
+            seam: matches!(f.kind, Kind::Above(_)) && !f.form.zoomed,
             ink: if dark {
                 Color::WHITE.alpha(if active { 0.90 } else { 0.45 })
             } else {
@@ -1025,11 +1093,18 @@ impl Deck {
                         Some(_) => IDC_SIZENS,
                     },
                 );
-                if let Some(p) = self.press.as_ref().filter(|p| p.target == target && p.button.is_none()) {
-                    let (ax, ay) = cursor();
-                    if (ax - p.at.0).abs().max((ay - p.at.1).abs()) > 3 && left_button_down() {
+                if self.drag.is_some() {
+                    if left_button_down() {
+                        self.drag_on();
+                    } else {
+                        self.drag_end();
+                    }
+                } else if let Some(p) = self.press.as_ref().filter(|p| p.target == target && p.button.is_none()) {
+                    let ((ax, ay), from) = (cursor(), p.at);
+                    if (ax - from.0).abs().max((ay - from.1).abs()) > 3 && left_button_down() {
                         self.press = None;
-                        self.hand_over(target, SC_MOVE | HTCAPTION);
+                        self.drag_start(target, from, None);
+                        self.drag_on();
                     }
                 }
             }
@@ -1048,12 +1123,17 @@ impl Deck {
                     }
                 }
                 match edge(x, y).filter(|_| button.is_none()) {
-                    Some(way) => self.hand_over(target, SC_SIZE | way),
+                    Some(way) => self.drag_start(target, cursor(), Some(way)),
                     None => self.press = Some(Press { target, button, at: cursor() }),
                 }
                 self.draw(i);
             }
             Ev::Up(Btn::Left, x, y) => {
+                if self.drag.is_some() {
+                    self.drag_on();
+                    self.drag_end();
+                    return;
+                }
                 let Some(p) = self.press.take() else { return };
                 let (dx, dy) = dip(x, y);
                 if let Some(b) = p.button.filter(|b| Some(*b) == button_at(dx, dy)) {
@@ -1100,30 +1180,157 @@ impl Deck {
         }
     }
 
-    /// Let Windows carry on with a drag that began on our strip. From here it is an ordinary drag of
-    /// the window itself, with snapping and everything else that goes with one.
-    fn hand_over(&mut self, target: isize, code: u32) {
-        let (x, y) = cursor();
-        unsafe {
-            let _ = ReleaseCapture();
-            let _ = PostMessageW(Some(hw(target)), WM_SYSCOMMAND, WPARAM(code as usize), LPARAM(pack(x, y)));
-        }
-        self.after(0.08, target, Later::Drag);
-    }
+    // ---- Dragging ----
 
-    /// The button may have been let go before the drag began, and then nothing would end it.
-    fn end_stray_drag(&mut self, h: isize) {
-        if left_button_down() {
+    fn drag_start(&mut self, target: isize, from: (i32, i32), edge: Option<u32>) {
+        let (h, Some(i)) = (hw(target), self.find(target)) else { return };
+        if unsafe { IsHungAppWindow(h).as_bool() } {
             return;
         }
-        let mut g = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-        let (_, tid) = window_pid(hw(h));
+        let was = frame_rect(h);
+        if edge.is_none() && (self.frames[i].form.zoomed || is_arranged(h)) {
+            // Pulled away from where it was filling the screen, a window goes back to its own size,
+            // with the pointer as far along it as before.
+            let mut p = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            unsafe {
+                let _ = GetWindowPlacement(h, &mut p);
+                animate(h, false);
+                if self.frames[i].form.zoomed {
+                    let _ = ShowWindow(h, SW_RESTORE);
+                }
+                let n = p.rcNormalPosition;
+                let (w, t) = (n.right - n.left, n.bottom - n.top);
+                let along = (from.0 - was.l) as f32 / was.w().max(1) as f32;
+                let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+                let _ = SetWindowPos(h, None, from.0 - (w as f32 * along) as i32, window_rect(h).t.max(was.t), w, t, flags);
+                animate(h, true);
+            }
+            self.reform(i);
+        }
+        self.drag = Some(Drag { target, from, rect: window_rect(h), edge, zone: None });
+        self.frames[i].drop_feet();
+    }
+
+    /// Take in a window's new state at once, without waiting for it to settle.
+    fn reform(&mut self, i: usize) {
+        let h = self.frames[i].target;
+        let form = Form::of(h);
+        if let Ok(Some(kind)) = examine(h, &form, self.frames[i].k) {
+            let f = &mut self.frames[i];
+            (f.form, f.kind, f.at) = (form, kind, frame_rect(h));
+            f.cover = None;
+            f.stamp += 1;
+            f.sample();
+            self.draw(i);
+            self.frames[i].place(self.want.round);
+        }
+    }
+
+    /// Follow the pointer with the window and everything around it.
+    fn drag_on(&mut self) {
+        let Some(d) = &self.drag else { return };
+        let (h, (x, y), from, start, edge) = (d.target, cursor(), d.from, d.rect, d.edge);
+        let Some(i) = self.find(h) else { return };
+        let t = self.frames[i].target;
+        let (dx, dy) = (x - from.0, y - from.1);
+        let mut to = start.offset(dx, dy);
+        if let Some(e) = edge {
+            to = irect(
+                if e == WMSZ_TOPLEFT { start.l + dx } else { start.l },
+                (start.t + dy).min(start.b - 60),
+                if e == WMSZ_TOPRIGHT { start.r + dx } else { start.r },
+                start.b,
+            );
+        }
         unsafe {
-            if GetGUIThreadInfo(tid, &mut g).is_ok() && g.flags.0 & GUI_INMOVESIZE.0 != 0 && GetKeyState(VK_LBUTTON.0 as i32) >= 0 {
-                let (x, y) = cursor();
-                let _ = PostMessageW(Some(hw(h)), WM_LBUTTONUP, WPARAM(0), LPARAM(pack(x, y)));
+            let size = if edge.is_some() { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOSIZE };
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | size;
+            // Moving is left to the window's own thread; while sizing, the strip has to fit the result.
+            let _ = SetWindowPos(t, None, to.l, to.t, to.w(), to.h(), if edge.is_some() { flags } else { flags | SWP_ASYNCWINDOWPOS });
+        }
+        let now = frame_rect(t);
+        let f = &mut self.frames[i];
+        if edge.is_some() {
+            f.at = now;
+            self.draw(i);
+        } else {
+            let (o, size) = (window_rect(t), (now.w(), now.h()));
+            // Its size can change under way, on a display with another scale.
+            let l = to.l + now.l - o.l;
+            let t = to.t + now.t - o.t;
+            f.at = irect(l, t, l + size.0, t + size.1);
+            if let Some(d) = &mut self.drag {
+                let zone = monitors().iter().find(|m| m.rect.contains(x, y)).and_then(|m| zone_at(m, x, y));
+                if d.zone != zone {
+                    d.zone = zone;
+                    self.show_ghost(zone.map(|z| z.1), hw(h));
+                }
             }
         }
+        self.frames[i].place(self.want.round);
+    }
+
+    /// Draw a pane of light where the window would go.
+    fn show_ghost(&mut self, r: Option<IRect>, under: HWND) {
+        let Some(r) = r else {
+            self.ghost = None;
+            return;
+        };
+        if self.ghost.is_none() {
+            self.ghost = Window::layered("Tile Preview");
+        }
+        let Some(g) = &self.ghost else { return };
+        let k = self.find(id(under)).map_or(1.0, |i| self.frames[i].k);
+        let r = r.inflate((-8.0 * k) as i32);
+        show_pixels(g.hwnd, &pane(r.w(), r.h(), 16.0 * k, k), (r.l, r.t));
+        unsafe {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
+            let _ = SetWindowPos(g.hwnd, Some(under), 0, 0, 0, 0, flags);
+        }
+    }
+
+    fn drag_end(&mut self) {
+        let Some(d) = self.drag.take() else { return };
+        self.ghost = None;
+        let h = hw(d.target);
+        match d.zone {
+            Some((Zone::Fill, _)) => unsafe {
+                let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_MAXIMIZE as usize), LPARAM(0));
+            },
+            // Windows' own snapping, which then offers to fill the other half.
+            Some((Zone::Half(left), _)) => send_chord(&[VK_LWIN, if left { VK_LEFT } else { VK_RIGHT }]),
+            Some((Zone::Quarter(..), r)) => unsafe {
+                let (o, f) = (window_rect(h), frame_rect(h));
+                let (l, t) = (r.l - (f.l - o.l), r.t - (f.t - o.t));
+                let (w, b) = (r.w() + (f.l - o.l) + (o.r - f.r), r.h() + (f.t - o.t) + (o.b - f.b));
+                let _ = SetWindowPos(h, None, l, t, w, b, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            },
+            None => {
+                self.keep_clear(d.target);
+                self.after(0.02, d.target, Later::Examine);
+            }
+        }
+        self.after(0.16, d.target, Later::Feet);
+    }
+}
+
+/// Whether Windows has a window snapped into place. Nothing older than 2019 can say.
+fn is_arranged(h: HWND) -> bool {
+    type Ask = unsafe extern "system" fn(HWND) -> i32;
+    static F: std::sync::OnceLock<Option<Ask>> = std::sync::OnceLock::new();
+    let f = F.get_or_init(|| {
+        system_fn(windows::core::w!("user32.dll"), windows::core::s!("IsWindowArranged"))
+            .map(|f| unsafe { std::mem::transmute::<_, Ask>(f) })
+    });
+    f.is_some_and(|f| unsafe { f(h) != 0 })
+}
+
+/// Let Windows animate a window's changes of state, or keep it from doing so for a moment.
+fn animate(h: HWND, on: bool) {
+    use windows::Win32::Graphics::Dwm::*;
+    let off = !on as i32;
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
     }
 }
 

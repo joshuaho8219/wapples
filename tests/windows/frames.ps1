@@ -78,13 +78,16 @@ Shot "07-dragged"
 $x0 = $g[0] + 450; $y0 = $g[1] + 4; Drag $x0 $y0 ($x0 + 14) $y0 2; Start-Sleep -Milliseconds 400; $a = [U]::Frame($n1); Move-To 300 900; Start-Sleep -Milliseconds 500
 Check "a short drag ends when the button is let go" ([U]::Frame($n1) -eq $a)
 # To the edge: Windows' own snapping
-$f = Rect $n1; Drag ($f[0] + 450) ($f[1] + 4) 0 500 40 -Hold; Start-Sleep -Milliseconds 600; Shot "08-snap-preview"
+$f = Rect $n1; $wide = $f[2] - $f[0]; Drag ($f[0] + 450) ($f[1] + 4) 0 500 40 -Hold; Start-Sleep -Milliseconds 600; Shot "08-snap-preview"
 [U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1.5; Key 0x1B; Start-Sleep 1
 "snapped: $([U]::Frame($n1)) arranged $([U]::IsWindowArranged($n1))"; Shot "09-snapped"
 Check "dragging to the edge snaps" ((Rect $n1)[2] -eq $W / 2)
 Check "a snapped window keeps its strip" ([U]::Strip($n1) -ne [IntPtr]::Zero)
 $f = Rect $n1; Drag ($f[0] + 300) ($f[1] + 4) 800 400 30; Start-Sleep 1; "pulled away: $([U]::Frame($n1))"
-Check "pulling it away restores its size" ((Rect $n1)[2] - (Rect $n1)[0] -eq 900)
+Check "pulling it away restores its size" ((Rect $n1)[2] - (Rect $n1)[0] -eq $wide)
+$f = Rect $n1; Drag ($f[0] + 300) ($f[1] + 4) 900 2 30; Start-Sleep 1.5; Check "dragging to the top fills the screen" ([U]::IsZoomed($n1))
+$f = Rect $n1; Drag 900 50 1000 420 30; Start-Sleep 1; "pulled down: $([U]::Frame($n1))"
+Check "pulling a zoomed window down restores it" ((-not [U]::IsZoomed($n1)) -and (Rect $n1)[2] - (Rect $n1)[0] -eq $wide)
 # Keyboard and double click
 Chord 0x5B, 0x27; Start-Sleep 1.5; Key 0x1B; Start-Sleep 1; Check "Win+Right still snaps" ((Rect $n1)[0] -eq $W / 2)
 Check "with the strip along" ([U]::Strip($n1) -ne [IntPtr]::Zero)
