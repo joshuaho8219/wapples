@@ -1,0 +1,116 @@
+# Qwen: fetched for real, asked by keyboard and by voice, and what it does looked up afterwards. Nobody speaks here, so
+# one of Windows' voices does, into a file that takes the place of the microphone.
+param([string]$Exe, [string]$Out = "shots", [string]$Mind = "qwen-2b")
+. "$PSScriptRoot/lib.ps1"
+$env:WAPPLES_MOTION = "1"; Add-Type -AssemblyName System.Speech
+$cfg = "$env:APPDATA/Wapples/settings.json"; New-Item (Split-Path $cfg) -ItemType Directory -Force | Out-Null
+$ai = "$env:LOCALAPPDATA/Wapples/ai"; $tmp = "$env:TEMP/qwen-test"; New-Item $tmp -ItemType Directory -Force | Out-Null
+function App($id) { [U]::Find("WapplesApp.$id") }
+function Ask-For($id, $what = "") { $a = @("--app", $id); if ($what) { $a += "`"$what`"" }; Start-Process $Exe -ArgumentList $a }
+function Start-With($more) {
+  Get-Process wapples, llama-server -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+  ('{"welcomed":true,"desktop":{"icons":false},"assistant":{"mind":"' + $Mind + '"' + $more + '}}') | Set-Content $cfg
+  $script:p = Start-Process $Exe -PassThru; $null = Until { [U]::Shown("Menu Bar") } 20; Start-Sleep 3
+}
+function Lines { @(Get-Content $Log -ErrorAction SilentlyContinue).Count }
+# Everything in the log after this many lines that has one of these words in it
+function After($n, $what) { @(Get-Content $Log -ErrorAction SilentlyContinue | Select-Object -Skip $n | Select-String $what) }
+function Panel { "$(Last-Log 'window Qwen:')" }
+# Click on something in the panel, by the beginning of its name
+function Tap($name) {
+  if ((Panel) -notmatch "(?:: |; )$name[^=;]*=(-?\d+),(-?\d+)") { Write-Host "no $name in: $(Panel)"; return $false }
+  Click ([int]$Matches[1]) ([int]$Matches[2]); Start-Sleep -Milliseconds 400; $true
+}
+# Ask something by keyboard, and wait until it is done. Returns what it said and did
+function Ask($text, $secs = 150, [switch]$Keep) {
+  $null = Until { (Panel) -match "Ask Qwen=" } 60
+  if (-not $Keep -and (Panel) -match "New Conversation=") { $null = Tap "New Conversation" }
+  $n = Lines; $null = Tap "Ask Qwen"; Write-Keys $text; Start-Sleep -Milliseconds 300; $t = [Diagnostics.Stopwatch]::StartNew(); Write-Keys "{ENTER}"
+  $null = Until { (After $n " Qwen: ").Count -gt 0 } $secs; Start-Sleep -Milliseconds 700
+  $a = "$(After $n ' Qwen: ' | Select-Object -Last 1)" -replace "^.*? Qwen: ", ""
+  Write-Host "asked: $text -- after $([math]::Round($t.Elapsed.TotalSeconds - 0.7, 1)) s: $a"; $a
+}
+function Say($text, $file, $quiet = 2) {
+  $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+  $f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo 16000, ([System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen), ([System.Speech.AudioFormat.AudioChannel]::Mono)
+  $s.SetOutputToWaveFile($file, $f); $b = New-Object System.Speech.Synthesis.PromptBuilder
+  $b.AppendBreak([TimeSpan]::FromSeconds($quiet)); $b.AppendText($text); $b.AppendBreak([TimeSpan]::FromSeconds(4)); $s.Speak($b); $s.Dispose()
+}
+# The main window of whatever has this in its title, and the end of Qwen's process, not only of its panel
+function Titled($t) { $q = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match $t } | Select-Object -First 1; if ($q) { $q.MainWindowHandle } else { [IntPtr]::Zero } }
+function End-Qwen { $h = [U]::Find("WapplesApp.qwen.Core"); if ($h -ne [IntPtr]::Zero) { Close-It $h }; $null = Until { [U]::Find("WapplesApp.qwen.Core") -eq [IntPtr]::Zero } 10 }
+function Kept($name) { Get-Content "$env:APPDATA/Wapples/$name.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue }
+function Engines { @(Get-Process llama-server -ErrorAction SilentlyContinue) }
+function Cam($name) { Shot $name }
+
+# ---- The first time
+Start-With ""
+Chord 0x12, 0x10, 0x20; $null = Until { (App "qwen") -ne [IntPtr]::Zero -and (Panel) } 15; Start-Sleep 1; Cam "01-first"
+Check "its shortcut opens the panel" ((App "qwen") -ne [IntPtr]::Zero)
+Check "and that says what has to be fetched, before anything is" ((Panel) -match "Download [\d.]+ GB=" -and -not (Test-Path $ai))
+$t = [Diagnostics.Stopwatch]::StartNew(); $null = Tap "Download"; Start-Sleep 8; Cam "02-fetching"
+$ok = Until { (Test-Path "$ai/hey-qwen-3m/complete.txt") -and (Panel) -match "Ask Qwen=" } 420; "fetched after $([int]$t.Elapsed.TotalSeconds) s: $(Get-ChildItem $ai -Directory | ForEach-Object { "$($_.Name) $([int]((Get-ChildItem $_.FullName -Recurse | Measure-Object Length -Sum).Sum / 1MB)) MB" })"
+After 0 "could not fetch", "damaged" | ForEach-Object { "$_" }
+Check "everything arrives, and is what it should be" $ok
+$ok = Until { (After 0 "read how to begin", "remembered how").Count -gt 0 } 120; After 0 "is ready after", "how to begin" | ForEach-Object { "$_" }
+Check "the model is ready without anybody asking" $ok; Cam "03-ready"
+$null = Until { Test-Path "$ai/warm/*.bin" } 10; Check "and does not have to read its instructions again" (Test-Path "$ai/warm/*.bin")
+"the engine: $(Engines | ForEach-Object { Memory $_ })"
+
+# ---- What needs no thought
+$a = Ask "set a timer for 3 minutes" 20; Check "it sets a timer" ((Kept "clock").timers.length -contains 180000)
+$a = Ask "volume 30" 20; $b = Ask "what is 17.5 percent of 1280" 20; Check "it calculates" ($b -match "224")
+$a = Ask "turn on dark mode" 20; $d = (Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize").AppsUseLightTheme; Check "it switches to dark mode" ($d -eq 0); Start-Sleep 1; Cam "04-dark"
+$null = Ask "light mode" 20; $a = Ask "open calculator" 30; Check "it opens an app" (Until { (App "calculator") -ne [IntPtr]::Zero } 10); if ((App "calculator") -ne [IntPtr]::Zero) { Close-It (App "calculator") }
+$a = Ask "note: water the plants" 30; $ok = Until { (Get-Content "$env:APPDATA/Wapples/stickies*", "$env:APPDATA/Wapples/stickies/*" -ErrorAction SilentlyContinue) -match "ater the plants" } 10; Check "it writes a note" $ok; if ((App "stickies") -ne [IntPtr]::Zero) { Close-It (App "stickies") }
+
+# ---- What does
+if ((App "qwen") -eq [IntPtr]::Zero) { Ask-For "qwen"; Start-Sleep 2 }
+$a = Ask "who wrote Romeo and Juliet"; Check "it answers a question" ($a -match "Shakespeare"); Cam "05-answer"
+$day = [int]([DateTime]::Today - [DateTime]"1970-01-01").TotalDays; $tue = $day + ((2 - [int][DateTime]::Today.DayOfWeek + 7) % 7); if ($tue -eq $day) { $tue += 7 }
+$a = Ask "dentist appointment next Tuesday at 3 pm"; $e = (Kept "calendar").events | Where-Object { $_.title -match "entist" } | Select-Object -First 1; "in the calendar: day $($e.day), which should be $tue, at $($e.start)"
+Check "it puts an appointment into the calendar, on the right day" ($e.day -eq $tue -and $e.start -eq 900)
+$a = Ask "what do I have on Tuesday" -Keep; Check "and finds it there" ($a -match "entist" -and $a -match "3")
+Ask-For "calendar" "day:$tue"; $null = Until { (App "calendar") -ne [IntPtr]::Zero } 10; Start-Sleep 2; Cam "06-calendar"; if ((App "calendar") -ne [IntPtr]::Zero) { Close-It (App "calendar") }
+
+# ---- A page in a browser
+$html = "<title>The Norbury lighthouse</title><nav><a href=#>Home</a> <a href=#>Politics</a> <a href=#>Sport</a> <a href=#>Subscribe now</a></nav><h1>Norbury lighthouse opens as a museum</h1><p>After eleven years of repairs, the lighthouse of Norbury opens its doors again this Saturday, this time as a museum. It was built in 1871 by the engineer Ada Fenwick, and its lamp guided ships past the cliffs until 2009, when it was switched off for good.</p><p>The town bought the tower for one pound and raised nearly two million for the work. Visitors can climb the 212 steps to the lamp room, where the original lens has been polished by volunteers. Tickets cost six pounds, and children get in free of charge.</p><p>The mayor, Tom Hale, hopes for thirty thousand visitors in the first year. The old keeper's cottage next to the tower will become a small cafe in the spring.</p><footer>Cookie settings - Imprint - Contact</footer>"
+Set-Content "$tmp/page.html" $html; $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+Start-Process $edge -ArgumentList "--no-first-run", "--user-data-dir=$tmp/edge", "--new-window", "file:///$($tmp -replace '\\', '/')/page.html"; $null = Until { (Titled "Norbury") -ne [IntPtr]::Zero } 20; Start-Sleep 3
+Ask-For "qwen"; Start-Sleep 1; $n = Lines; $a = Ask "summarize this page"; Cam "07-page"; After $n "the model took" | ForEach-Object { "$_" }
+Check "it reads a page in a browser, and says what is in it" ($a -match "Read" -and $a -match "lighthouse" -and $a -match "museum")
+$a = Ask "how much is a ticket" -Keep; Check "and answers questions about it" ($a -match "six|6")
+$n = Lines; $a = Ask "what is on my screen"; Cam "08-screen"; After $n "the model took" | ForEach-Object { "$_" }
+Check "it looks at the screen, and says what is there" ($a -match "Looked at the screen" -and $a -match "lighthouse|Norbury|museum|browser|Edge")
+Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+
+# ---- Text that is selected
+"Their going to the libary tomorow, becuase the book is do back." | Set-Content "$tmp/text.txt"; $np = Start-Process notepad "$tmp/text.txt" -PassThru; $h = Window-Of $np; if (-not $h -or $h -eq [IntPtr]::Zero) { $h = Titled "text" }; Start-Sleep 2
+[U]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 500; Write-Keys "^a"; Start-Sleep -Milliseconds 400; Ask-For "qwen"; $ok = Until { (Panel) -match "Proofread=" } 8; Cam "09-tools"; Check "it offers to work on text that is selected" $ok
+if ($ok) {
+  $n = Lines; $null = Tap "Proofread"; $null = Until { (After $n " Qwen: ").Count -gt 0 } 90; $a = "$(After $n ' Qwen: ' | Select-Object -Last 1)"; $a; Check "corrects it" ($a -match "library" -and $a -match "tomorrow" -and $a -match "because")
+  $null = Tap "Replace"; Start-Sleep 2; [U]::SetForegroundWindow($h) | Out-Null; Write-Keys "^s"; Start-Sleep 1; $now = Get-Content "$tmp/text.txt" -Raw; "in the file: $now"; Cam "10-replaced"; Check "and puts it where it was" ($now -match "library" -and $now -notmatch "libary")
+}
+Stop-Process $np -Force -ErrorAction SilentlyContinue
+
+# ---- By voice
+Say "What is the capital of France?" "$tmp/france.wav" 1; Say "Hello there. This is a test of dictation." "$tmp/hello.wav" 1; Say "Hey Qwen, set a timer for five minutes." "$tmp/hey.wav" 6
+End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; Check "closing it for good gives the memory back" ((Engines).Count -eq 0 -and (App "qwen") -eq [IntPtr]::Zero)
+$env:WAPPLES_MIC = "$tmp/france.wav"; $n = Lines; Ask-For "qwen" "listen"; Start-Sleep 3; Cam "11-listening"; $null = Until { (After $n " Qwen: ").Count -gt 0 } 120; Start-Sleep 4; $a = "$(After $n ' Qwen: ' | Select-Object -Last 1)"; $a; After $n "of speech took", "says something", "speaking:", "listening:" | ForEach-Object { "$_" }; Cam "12-heard"
+Check "it understands a question that is spoken" ($a -match "Paris"); Check "and speaks the answer" ((After $n "says something").Count -gt 0)
+End-Qwen
+"" | Set-Content "$tmp/dictated.txt"; $np = Start-Process notepad "$tmp/dictated.txt" -PassThru; $h = Window-Of $np; if (-not $h -or $h -eq [IntPtr]::Zero) { $h = Titled "dictated" }; Start-Sleep 2; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1
+$env:WAPPLES_MIC = "$tmp/hello.wav"; $n = Lines; Ask-For "qwen" "dictate"; Start-Sleep 4; Cam "13-dictating"; $null = Until { (After $n "of speech took").Count -gt 0 } 60; Start-Sleep 2; Ask-For "qwen" "dictate"; Start-Sleep 1
+[U]::SetForegroundWindow($h) | Out-Null; Write-Keys "^s"; Start-Sleep 1; $now = Get-Content "$tmp/dictated.txt" -Raw; "dictated: $now"; Cam "14-dictated"; Check "it types what is dictated into another program" ($now -match "(?i)hello" -and $now -match "(?i)dictation"); Stop-Process $np -Force -ErrorAction SilentlyContinue
+$env:WAPPLES_MIC = "$tmp/hey.wav"; $n = Lines; Start-With ',"wake":true'; $ear = Until { @(Get-CimInstance Win32_Process -Filter "Name='wapples.exe'" | Where-Object { $_.CommandLine -match "--ear" }).Count -eq 1 } 15
+Check "a small process waits for its name" $ear; $null = Until { (After $n "called by name").Count -gt 0 } 40; Start-Sleep 1; Cam "15-called"; $ok = Until { (Kept "clock").timers.length -contains 300000 } 60; After $n "listening for", "called by name", "of speech took", " Qwen: " | ForEach-Object { "$_" }
+Check "it is called by its name" ((After $n "called by name").Count -gt 0); Check "and does what was said after that" $ok
+$e = Get-CimInstance Win32_Process -Filter "Name='wapples.exe'" | Where-Object { $_.CommandLine -match "--ear" } | Select-Object -First 1
+if ($e) { $q = Get-Process -Id $e.ProcessId; $s0 = $q.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $q.Refresh(); "waiting for the name takes $([math]::Round(($q.TotalProcessorTime.TotalMilliseconds - $s0) / 100, 1))% of a core, and $(Memory $q)" }
+
+# ---- The end
+& $Exe --quit | Out-Null; $null = Until { @(Get-Process wapples, llama-server -ErrorAction SilentlyContinue).Count -eq 0 } 15; Get-Process wapples, llama-server -ErrorAction SilentlyContinue | ForEach-Object { "still there: $($_.Name) $($_.Id)" }
+Check "all of it ends with Wapples" (@(Get-Process wapples, llama-server -ErrorAction SilentlyContinue).Count -eq 0)
+foreach ($f in Get-ChildItem "$ai/*.log" -ErrorAction SilentlyContinue) { "---- $($f.Name)"; Get-Content $f | Select-Object -Last 12 }
+Finish
+exit $script:fail

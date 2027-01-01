@@ -98,6 +98,30 @@ jobs:
           name: wapples
       - shell: pwsh
         run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
+  # Qwen, with its models fetched from where everybody gets them, which is several gigabytes.
+  assistant:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: assistant, on: windows-latest }
+          - { name: older-assistant, on: windows-2022 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/assistant.ps1 -Exe wapples.exe -Out shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: shots
   # Somebody who is no administrator, in a session of their own, as on most computers.
   user:
     needs: build

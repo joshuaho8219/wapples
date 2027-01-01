@@ -424,6 +424,9 @@ impl Mouth {
 /// Play a sound for as long as it is wanted.
 fn play(file: &[u8], wanted: &dyn Fn() -> bool) -> Result<()> {
     let Some((sound, rate)) = ears::heard(file) else { return Err(Error::new(E_FAIL, "no sound in it")) };
+    if crate::log::verbose() {
+        crate::log!("says something that takes {:.1} s", sound.len() as f32 / rate.max(1) as f32);
+    }
     if std::env::var_os("WAPPLES_MUTE").is_some() || sound.is_empty() {
         // For tests, where nobody listens and there is nothing to play it with.
         std::thread::sleep(Duration::from_millis(50));

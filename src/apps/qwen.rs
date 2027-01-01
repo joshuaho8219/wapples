@@ -267,6 +267,10 @@ impl Home {
             Some(Turn::Answer(_, done, _)) => *done = true,
             _ => {}
         }
+        if crate::log::verbose() {
+            let last = self.turns.iter().rev().take_while(|t| !matches!(t, Turn::User(_))).collect::<Vec<_>>();
+            crate::log!("Qwen: {}", format!("{last:?}").chars().take(900).collect::<String>());
+        }
         for t in &mut self.turns {
             if let Turn::Wants(_, said @ None) = t {
                 *said = Some(false);
