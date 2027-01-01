@@ -7,23 +7,24 @@ on:
 permissions:
   contents: read
 jobs:
-  list:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 tests/probe.py list
-  ears:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - run: python tests/probe.py ears
-        env: { PYTHONIOENCODING: utf-8 }
   wake:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: python tests/probe.py wake
+        env: { PYTHONIOENCODING: utf-8 }
+  voice:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tests/probe.py voice
+        env: { PYTHONIOENCODING: utf-8 }
+  chat:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tests/probe.py chat
         env: { PYTHONIOENCODING: utf-8 }
