@@ -613,7 +613,7 @@ impl Host {
             Tick::Backdrop => cx.reload_backdrops(),
             Tick::FilesReload => {
                 sh.pics.forget("trash");
-                self.wins.iter_mut().for_each(|w| w.reload(sh));
+                self.wins.iter_mut().for_each(|w| w.freshen(cx, sh));
             }
             Tick::FilesFind => {
                 if let Some(w) = self.wins.iter_mut().find(|w| w.active) {

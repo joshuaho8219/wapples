@@ -652,7 +652,7 @@ impl App {
     fn refresh_windows(&mut self) {
         self.check_shell();
         let Ctx { desk, apps, work, buttons, .. } = &mut self.cx;
-        let changed = desk.refresh(apps, work);
+        let seen = desk.refresh(apps, work);
         buttons.retain(|h| unsafe { IsWindow(Some(hw(h))).as_bool() });
         let fg = unsafe { id(GetForegroundWindow()) };
         let active = desk.set_active(fg);
@@ -660,13 +660,16 @@ impl App {
             // On the desktop there is no active window, but its icons can still be peeked at.
             self.hooks.follow(hw(if self.cx.desk.active != 0 { self.cx.desk.active } else { fg }));
         }
-        if changed || active {
+        if seen == desk::Seen::Windows || active {
             self.dock.sync(&mut self.cx);
             if self.dock.outgrown() {
                 self.stop_live();
                 self.dock.setup(&mut self.cx);
             }
             self.dock.redraw();
+            self.relayout_bars();
+        } else if seen == desk::Seen::Titles && self.bars.first().is_some_and(|b| b.outdated(&self.cx)) {
+            // Opening a document can bring other menus along with the new title.
             self.relayout_bars();
         }
         self.sync_frames();

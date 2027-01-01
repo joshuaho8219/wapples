@@ -10,9 +10,10 @@ use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::files::*;
 use crate::logic::framing::{button_at, near_buttons, Button, STRIP};
+use crate::logic::pace::Pace;
 use crate::sys::folder::{self, About, Change, Watch};
 use crate::sys::shell;
-use crate::sys::win::{cursor, has_headroom, key_down};
+use crate::sys::win::{cursor, has_headroom, key_down, now};
 use crate::ui::field::Field;
 use crate::ui::menu::{Item, MenuRequest, Place as At};
 use crate::ui::shadow::Shadow;
@@ -54,6 +55,8 @@ pub struct Column {
     pub error: Option<String>,
     pub loading: bool,
     gen: u32,
+    /// It is being read, for the first time or again.
+    reading: bool,
     _watch: Option<Watch>,
     /// Files to pick once the folder has been read, and whether to start renaming the first.
     wanted: (Vec<String>, bool),
@@ -112,6 +115,7 @@ pub struct FileWindow {
     pub dirty: bool,
     pub closing: bool,
     gens: u32,
+    pace: Pace,
     /// Where everything was when last written to the log.
     told: String,
 }
@@ -168,6 +172,7 @@ impl FileWindow {
             dirty: true,
             closing: false,
             gens: 0,
+            pace: Pace::default(),
             told: String::new(),
         };
         let _ = f.win.fit(&cx.gpu, k);
@@ -239,6 +244,7 @@ impl FileWindow {
     fn column(&mut self, cx: &Ctx, sh: &Shared, place: &str, wanted: (Vec<String>, bool)) -> Column {
         self.gens += 1;
         let (col, gen) = (self.cols.len(), self.gens);
+        self.pace.asked(now());
         sh.work.ask(Ask::List { win: self.win.id(), col, gen, place: place.into(), hidden: sh.prefs.hidden });
         let mut scroll = Spring::new(0.0, 0.20, 1.0).eps(0.3);
         scroll.snap(0.0);
@@ -252,6 +258,7 @@ impl FileWindow {
             error: None,
             loading: true,
             gen,
+            reading: true,
             _watch: if place == folder::RECENTS { None } else { Watch::new(self.win.hwnd, WM_CHANGED, place) },
             wanted,
         }
@@ -320,15 +327,45 @@ impl FileWindow {
         if self.finding() {
             return;
         }
+        self.pace.asked(now());
         for (i, c) in self.cols.iter_mut().enumerate() {
             self.gens += 1;
-            c.gen = self.gens;
+            (c.gen, c.reading) = (self.gens, true);
             sh.work.ask(Ask::List { win: self.win.id(), col: i, gen: c.gen, place: c.place.clone(), hidden: sh.prefs.hidden });
+        }
+    }
+
+    /// The folder may have changed since it was last read. Read it again when it is time to.
+    pub fn freshen(&mut self, cx: &mut Ctx, sh: &Shared) {
+        if self.stale_for() == Some(0.0) {
+            self.reload(sh);
+        } else {
+            self.keep_up(cx);
+        }
+    }
+
+    fn stale_for(&self) -> Option<f64> {
+        self.pace.due(now(), self.cols.iter().any(|c| c.reading))
+    }
+
+    fn keep_up(&mut self, cx: &mut Ctx) {
+        if let Some(s) = self.stale_for().filter(|s| cx.timers.at(Tick::FilesReload).is_none_or(|t| t > cx.now + s)) {
+            cx.after(Tick::FilesReload, s);
         }
     }
 
     pub fn listed(&mut self, cx: &mut Ctx, sh: &mut Shared, col: usize, gen: u32, r: std::result::Result<folder::Listing, String>) {
         let Some(c) = self.cols.get_mut(col).filter(|c| c.gen == gen) else { return };
+        let first = c.loading;
+        c.reading = false;
+        if !self.cols.iter().any(|c| c.reading) {
+            // Going somewhere is not keeping up.
+            if !first {
+                self.pace.answered(now());
+            }
+            self.keep_up(cx);
+        }
+        let c = &mut self.cols[col];
         let fresh = std::mem::take(&mut c.loading);
         match r {
             Ok(mut l) => {
@@ -849,8 +886,10 @@ impl FileWindow {
                 }
                 self.dirty = true;
             }
-            // Changes can come without a pause, as while a file is being downloaded.
-            Ev::Changed if !cx.timers.pending(Tick::FilesReload) => cx.after(Tick::FilesReload, 0.15),
+            Ev::Changed => {
+                self.pace.changed(now());
+                self.keep_up(cx);
+            }
             Ev::Command(id) => {
                 if let Some(c) = super::menu::command(id) {
                     cx.cmd(Cmd::File(c));

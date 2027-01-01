@@ -625,6 +625,8 @@ fn zone_at(m: &Monitor, x: i32, y: i32) -> Option<(Zone, IRect)> {
 
 struct Deck {
     want: Wanted,
+    /// The window in use according to the main thread, which may be one without a strip.
+    told: isize,
     frames: Vec<Frame>,
     /// Windows left alone, with what they looked like when that was decided.
     plain: HashMap<isize, Form>,
@@ -685,6 +687,7 @@ impl Deck {
         ];
         Deck {
             want: Wanted::default(),
+            told: 0,
             frames: vec![],
             plain: HashMap::new(),
             tries: HashMap::new(),
@@ -772,6 +775,8 @@ impl Deck {
 
     /// The main thread has a new idea of which windows there are.
     fn sync(&mut self, w: Wanted) {
+        let steady = self.told == w.active;
+        self.told = w.active;
         let old = std::mem::replace(&mut self.want, w);
         let want = self.want.clone();
         let listed = |h: isize| want.on && want.wins.iter().any(|w| w.0 == h);
@@ -802,6 +807,13 @@ impl Deck {
                     }
                 }
             }
+        }
+        let look = |w: &Wanted| (w.on, w.dark, w.calm, w.round);
+        if steady && look(&old) == look(&want) && old.wins.iter().map(|w| w.0).eq(want.wins.iter().map(|w| w.0)) {
+            // Nothing new but titles.
+            self.want.active = old.active;
+            self.draw_all();
+            return;
         }
         if old.dark != want.dark || old.round != want.round {
             for h in self.frames.iter().map(|f| id(f.target)).collect::<Vec<_>>() {

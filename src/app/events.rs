@@ -175,6 +175,7 @@ impl App {
         match ev {
             Ev::Wake => self.replies(),
             Ev::Shell { code, hwnd } => {
+                const REDRAW: u32 = 6;
                 const FLASH: u32 = 0x8006;
                 const LANGUAGE: u32 = 8;
                 if code == LANGUAGE {
@@ -185,8 +186,10 @@ impl App {
                         self.dock.bounce(&self.cx, &k, 3);
                     }
                 }
-                if !self.cx.timers.pending(Tick::WindowsChanged) {
-                    self.cx.after(Tick::WindowsChanged, 0.04);
+                // A new title is in no hurry, and there may be another right behind it.
+                let (t, secs) = if code == REDRAW { (Tick::Titles, 0.25) } else { (Tick::WindowsChanged, 0.04) };
+                if !self.cx.timers.pending(t) {
+                    self.cx.after(t, secs);
                 }
             }
             Ev::WinEvent { event, hwnd } => self.win_event(event, hwnd),
@@ -365,7 +368,7 @@ impl App {
     pub(super) fn timer(&mut self, t: Tick) {
         let cx = &mut self.cx;
         match t {
-            Tick::WindowsChanged => self.refresh_windows(),
+            Tick::WindowsChanged | Tick::Titles => self.refresh_windows(),
             Tick::Clock => {
                 let st = clock::local();
                 cx.after(Tick::Clock, clock::until_next(&st, cx.cfg.bar.seconds));

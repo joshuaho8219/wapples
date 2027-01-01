@@ -82,6 +82,15 @@ Chord 0x5B, 0x25; Start-Sleep 1.5; Key 0x1B; Start-Sleep 1; Shot "15-snapped"; "
 Check "Win+Left snaps" ([U]::IsWindowArranged($f)); [U]::SetForegroundWindow($f) | Out-Null; Chord 0x5B, 0x28; Start-Sleep 1
 Set-Theme 0; Start-Sleep 3; Shot "16-dark"; Set-Theme 1; Start-Sleep 2
 
+# ---- A large folder that never stops changing, as when an archive is being unpacked into it
+$big = "$docs/Big"; New-Item -ItemType Directory -Force $big | Out-Null; foreach ($i in 1..3000) { [IO.File]::WriteAllText("$big/file $i.txt", "") }
+$f = Open-Here $big; Start-Sleep 1; $fp.Refresh(); $t0 = $fp.TotalProcessorTime; $seen = $false
+foreach ($i in 1..100) { [IO.File]::WriteAllText("$big/a new one $i.txt", "$i"); if ($i -eq 75) { $seen = "$(Last-Log 'finder at Big')" -match "a new one"; Shot "18-busy" }; Start-Sleep -Milliseconds 75 }
+$fp.Refresh(); $t = ($fp.TotalProcessorTime - $t0).TotalMilliseconds; [IO.File]::WriteAllText("$big/a last one.txt", ""); "3000 files and counting: $t ms CPU in 8 s"
+Check "a busy folder shows what is new meanwhile" $seen; Check "without taking up half a core" ($t -lt 4000)
+Check "and the last of it in the end" (Until { "$(Last-Log 'finder at Big')" -match "a last one" } 8)
+$f = Open-Here $docs; Remove-Item -Recurse -Force $big; Start-Sleep 4
+
 # ---- Apart from the rest
 Move-To 960 20; Start-Sleep 5; $q = Get-Process -Id $fp.Id -ErrorAction SilentlyContinue; if (-not $q) { $q = Get-Process wapples | Where-Object { $_.Id -ne $p.Id -and $_.MainWindowHandle -ne 0 } }
 $t0 = $q.TotalProcessorTime; Start-Sleep 10; $q.Refresh(); $t = ($q.TotalProcessorTime - $t0).TotalMilliseconds

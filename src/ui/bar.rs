@@ -69,6 +69,8 @@ pub struct Bar {
     /// Text colours for the left and right halves, which may sit over different parts of the wallpaper.
     ink: (Color, Color),
     cells: Vec<Cell>,
+    /// The menus of the program in use, as of the last layout.
+    native: Vec<(String, u32)>,
     /// Menus that did not fit, and are listed under one at the end instead.
     folded: Vec<(What, String)>,
     hover: Option<usize>,
@@ -107,6 +109,7 @@ impl Bar {
             stamp: u32::MAX,
             ink: (Color::WHITE, Color::WHITE),
             cells: vec![],
+            native: vec![],
             folded: vec![],
             hover: None,
             lit: None,
@@ -238,6 +241,7 @@ impl Bar {
             if native.is_empty() && !ours {
                 put(&mut x, What::Help, "Help".into(), TEXT, 10.0, 0.0);
             }
+            self.native = native;
         }
         let mut left_end = x;
 
@@ -309,6 +313,11 @@ impl Bar {
         self.hover = under.and_then(|w| self.cells.iter().position(|c| c.what == w));
         self.dirty = true;
         self.sync_tray_images(cx);
+    }
+
+    /// Whether the program in use has other menus by now.
+    pub fn outdated(&self, cx: &Ctx) -> bool {
+        cx.cfg.bar.app_menus && cx.desk.active_win().is_some_and(|a| menus::titles(a.hwnd) != self.native)
     }
 
     /// Some of the other programs' icons look different, but they are all where they were.

@@ -11,6 +11,7 @@ pub mod framing;
 pub mod fuzzy;
 pub mod grid;
 pub mod icons;
+pub mod pace;
 pub mod pixels;
 pub mod svgpath;
 pub mod symbols;

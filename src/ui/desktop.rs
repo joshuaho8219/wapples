@@ -15,6 +15,7 @@ use crate::finder::{self, file_items, openers_of, Ask, Errand, FileCmd, Tell};
 use crate::geom::*;
 use crate::logic::desk::*;
 use crate::logic::files::*;
+use crate::logic::pace::Pace;
 use crate::logic::pixels::Pixels;
 use crate::sys::caption::Caption;
 use crate::sys::dnd::{self, Onto};
@@ -180,6 +181,8 @@ struct Layer {
     /// Where everything was left, by lower-case path.
     spots: HashMap<String, Spot>,
     gen: u32,
+    pace: Pace,
+    reading: bool,
     /// What is on the desktop has been read at least once.
     known: bool,
     press: Option<(Press, (i32, i32), bool)>,
@@ -300,6 +303,8 @@ impl Layer {
             hooks: vec![],
             spots: std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             gen: 0,
+            pace: Pace::default(),
+            reading: false,
             known: false,
             press: None,
             frame: None,
@@ -359,7 +364,14 @@ impl Layer {
         }
         while let Some(t) = self.work.as_ref().and_then(|w| w.poll()) {
             match t {
-                Tell::Listed { gen, result: Ok(l), .. } if gen == self.gen => self.listed(l.entries),
+                Tell::Listed { gen, result, .. } if gen == self.gen => {
+                    self.reading = false;
+                    self.pace.answered(now());
+                    self.keep_up();
+                    if let Ok(l) = result {
+                        self.listed(l.entries);
+                    }
+                }
                 Tell::Picture { key, size, px } => {
                     for i in 0..self.icons.len() {
                         if self.icons[i].key == key && self.grids[self.icons[i].spot.screen].icon == size as i32 {
@@ -449,6 +461,18 @@ impl Layer {
         self.gen += 1;
         if let (Some(w), Some(s)) = (&self.work, self.sheets.first()) {
             w.ask(Ask::List { win: s.id(), col: 0, gen: self.gen, place: folder::DESKTOP.into(), hidden: false });
+            self.pace.asked(now());
+            self.reading = true;
+        }
+    }
+
+    /// Read the desktop again when it is time to, if it has changed.
+    fn keep_up(&mut self) {
+        if let Some(s) = self.pace.due(now(), self.reading) {
+            let t = now() + s;
+            if !self.later.iter().any(|l| l.1 == Later::Read && l.0 <= t) {
+                self.after(s, Later::Read);
+            }
         }
     }
 
@@ -784,12 +808,9 @@ impl Layer {
         let Some(o) = self.sheets.iter().find(|s| s.id() == h).map(|s| s.rect) else { return };
         match ev {
             Ev::Active(_) => self.say(Reply::Focus),
-            // Changes can come without a pause, as while a file is being downloaded.
             Ev::Changed => {
-                let soon = now() + 0.15;
-                if !self.later.iter().any(|l| l.1 == Later::Read && l.0 <= soon) {
-                    self.after(0.15, Later::Read);
-                }
+                self.pace.changed(now());
+                self.keep_up();
             }
             Ev::Down(Btn::Left, x, y) => self.pressed(x + o.l, y + o.t),
             Ev::Move(..) => self.moved(),

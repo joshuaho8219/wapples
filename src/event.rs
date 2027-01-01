@@ -146,6 +146,7 @@ pub enum Tick {
     HotCorner,
     TrayIcons,
     TrayPictures,
+    Titles,
     BarTip,
     Apply,
     Peek,
@@ -167,6 +168,10 @@ impl Timers {
     }
     pub fn cancel(&mut self, t: Tick) {
         self.list.retain(|(_, x)| *x != t);
+    }
+    /// The time `t` is set to fire at.
+    pub fn at(&self, t: Tick) -> Option<f64> {
+        self.list.iter().find(|(_, x)| *x == t).map(|(a, _)| *a)
     }
     pub fn pending(&self, t: Tick) -> bool {
         self.list.iter().any(|(_, x)| *x == t)

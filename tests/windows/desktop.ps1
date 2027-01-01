@@ -44,6 +44,11 @@ Check "idle CPU under 0.5% of a core" (($c1 - $c0).TotalMilliseconds -lt 50)
 # Task Manager sends a new tray icon every second, which must not disturb anything else up there
 $x = Cell "File"; $p0 = Pixel $x 6; Move-To $x 14; Start-Sleep -Milliseconds 500; $p1 = Pixel $x 6; Start-Sleep 3; $p2 = Pixel $x 6; "a menu title: $p0, under the pointer: $p1, 3 s later: $p2"
 Check "a menu title stays lit while icons change" ($p1 -ne $p0 -and $p2 -eq $p1); Move-To ([int]($W / 2)) ([int]($H / 2)); Start-Sleep -Milliseconds 500
+# A title that never stops changing, like that of a terminal at work
+$tf = New-Object System.Windows.Forms.Form; $tf.Text = "Working"; $tf.StartPosition = "Manual"; $tf.SetBounds(1100, 150, 500, 200); $tf.Show()
+function Wait-Busy($n, $ms) { foreach ($i in 1..$n) { if ($ms -gt 60) { $tf.Text = "Working $i" }; [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds $ms } }
+Wait-Busy 60 50; $p.Refresh(); $c0 = $p.TotalProcessorTime; Wait-Busy 100 95; Shot "01b-busy-title"; $p.Refresh(); $t = [math]::Round(($p.TotalProcessorTime - $c0).TotalMilliseconds, 1)
+"a title changing ten times a second: $t ms CPU in 10 s"; Check "a busy title costs under 3% of a core" ($t -lt 300); $tf.Close(); Wait-Busy 10 50
 
 # ---- Does it behave? Outcomes, not pixels.
 $np = $apps[2]; $nh = Window-Of $np; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1

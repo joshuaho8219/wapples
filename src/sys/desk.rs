@@ -28,9 +28,18 @@ pub struct Desk {
     unlisted: HashSet<isize>,
 }
 
+/// How the open windows differ from the last time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seen {
+    Nothing,
+    /// Only in what they are called, which some programs change many times a second.
+    Titles,
+    Windows,
+}
+
 impl Desk {
-    /// Re-read the window list. Returns true if anything the UI shows has changed.
-    pub fn refresh(&mut self, apps: &mut Apps, work: &Workers) -> bool {
+    /// Re-read the window list, and say what is different.
+    pub fn refresh(&mut self, apps: &mut Apps, work: &Workers) -> Seen {
         unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
             if is_app_window(h) {
                 (*(lp.0 as *mut Vec<isize>)).push(id(h));
@@ -61,9 +70,16 @@ impl Desk {
             wins.push(Win { hwnd: h, pid, key, title: window_text(hw(h)), minimized: unsafe { IsIconic(hw(h)).as_bool() } });
         }
         self.known.retain(|h, _| wins.iter().any(|w| w.hwnd == *h));
-        let changed = wins != self.wins;
+        let same = |(a, b): (&Win, &Win)| (a.hwnd, a.pid, &a.key, a.minimized) == (b.hwnd, b.pid, &b.key, b.minimized);
+        let seen = if wins.len() != self.wins.len() || !wins.iter().zip(&self.wins).all(same) {
+            Seen::Windows
+        } else if wins != self.wins {
+            Seen::Titles
+        } else {
+            Seen::Nothing
+        };
         self.wins = wins;
-        changed
+        seen
     }
 
     /// A program added or removed a window's taskbar button itself.
