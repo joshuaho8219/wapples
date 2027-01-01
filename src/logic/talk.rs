@@ -90,7 +90,8 @@ impl Talk {
             "stream": true,
             "cache_prompt": true,
             "temperature": 0.4,
-            "max_tokens": if thinking { 4096 } else { 1024 },
+            // Small models run on without end now and then.
+            "max_tokens": if thinking { 4096 } else if small { 700 } else { 1500 },
             "chat_template_kwargs": {"enable_thinking": thinking},
         })
         .to_string()

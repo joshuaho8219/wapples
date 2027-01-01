@@ -5,6 +5,7 @@ pub mod alarms;
 pub mod appid;
 pub mod arrange;
 pub mod art;
+pub mod article;
 pub mod cal;
 pub mod calc;
 pub mod desk;
