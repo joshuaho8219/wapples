@@ -496,7 +496,7 @@ impl App {
                 }
             }
             // These belong to the Finder.
-            Tick::FilesReload | Tick::FilesFind | Tick::FilesRename | Tick::FilesSpring => {}
+            Tick::FilesReload | Tick::FilesFind | Tick::FilesRename => {}
         }
     }
 }

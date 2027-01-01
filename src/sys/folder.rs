@@ -445,8 +445,11 @@ pub fn change(owner: isize, c: Change, done: impl FnOnce(bool) + Send + 'static)
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         }
         let r = unsafe { make(owner, &c) };
-        if let Err(e) = &r {
-            crate::log!("could not change files: {e}");
+        match &r {
+            Err(e) => crate::log!("could not change files: {e}"),
+            // Usually because the user said so, in a dialog of the shell's.
+            Ok(false) => crate::log!("a change to files was not made, or only in part"),
+            Ok(true) => {}
         }
         done(r.unwrap_or(false));
         unsafe { CoUninitialize() };

@@ -69,6 +69,7 @@ thread_local! {
     /// resized, so that there is something to see in the meantime.
     static PUMP: Cell<Option<fn()>> = const { Cell::new(None) };
     static SMALLEST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+    static HEADROOM: Cell<f32> = const { Cell::new(0.0) };
 }
 
 pub fn set_pump(f: fn()) {
@@ -78,6 +79,12 @@ pub fn set_pump(f: fn()) {
 /// The least a `Frame` window can be made, in DIPs.
 pub fn set_smallest(w: i32, h: i32) {
     SMALLEST.set((w, h));
+}
+
+/// Room that other windows leave above them for a strip of ours, in DIPs. A maximised `Frame` window
+/// has its buttons inside, and takes that room itself.
+pub fn set_headroom(h: f32) {
+    HEADROOM.set(h);
 }
 
 /// Choose the pointer shown over a window from now on.
@@ -434,6 +441,19 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             let m = &mut *(lp.0 as *mut MINMAXINFO);
             m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32, y: (w.1 as f32 * k) as i32 };
             Some(LRESULT(0))
+        }
+        WM_WINDOWPOSCHANGING if IsZoomed(h).as_bool() => {
+            let p = &mut *(lp.0 as *mut WINDOWPOS);
+            if p.flags.0 & (SWP_NOMOVE.0 | SWP_NOSIZE.0) == 0 {
+                let at = RECT { left: p.x, top: p.y, right: p.x + p.cx, bottom: p.y + p.cy };
+                let room = (HEADROOM.get() * GetDpiForWindow(h) as f32 / 96.0).round() as i32;
+                let m = monitor_info(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST));
+                if m.is_some_and(|m| m.work.t - m.rect.t >= room && p.y + border(h) == m.work.t) {
+                    p.y -= room;
+                    p.cy += room;
+                }
+            }
+            None
         }
         WM_WINDOWPOSCHANGED => {
             let p = &*(lp.0 as *const WINDOWPOS);

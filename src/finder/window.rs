@@ -332,7 +332,7 @@ impl FileWindow {
                 c.picks = c.picks.carry(&c.files, &l.entries);
                 c.files = l.entries;
                 c.error = None;
-                if !l.title.is_empty() {
+                if !l.title.is_empty() && !l.title.starts_with("::") {
                     c.title = l.title;
                 }
             }

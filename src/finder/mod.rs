@@ -266,6 +266,7 @@ fn start() -> Result<HWND> {
     crate::ui::window::set_pump(pump);
     crate::ui::window::set_smallest(560, 320);
     let cfg = Settings::load(&settings_path());
+    leave_room(&cfg);
     let gpu = Gpu::new(cfg.font)?;
     let mut cx = Ctx::new(gpu, cfg, core);
     cx.read_theme();
@@ -285,6 +286,11 @@ fn start() -> Result<HWND> {
     HOST.with(|h| *h.borrow_mut() = Some(host));
     dnd::set_resolver(|hwnd, x, y| HOST.with(|h| h.try_borrow().ok().and_then(|h| h.as_ref()?.target_at(hwnd, x, y)).map(dnd::Onto::Into)));
     Ok(core)
+}
+
+/// Work areas begin one title strip below the menu bar, which this program's windows have no use for.
+fn leave_room(cfg: &Settings) {
+    crate::ui::window::set_headroom(if cfg.windows.frames { crate::logic::framing::STRIP } else { 0.0 });
 }
 
 /// One turn of the main loop from inside one of Windows' own.
@@ -455,6 +461,7 @@ impl Host {
             Ev::SettingChange(_) => {
                 // Settings shared with the rest of Wapples may have changed along with Windows' own.
                 self.cx.cfg = Settings::load(&settings_path());
+                leave_room(&self.cx.cfg);
                 self.cx.gpu.set_font(self.cx.cfg.font);
                 if self.cx.read_theme() {
                     self.wins.iter_mut().for_each(|w| w.dirty = true);
@@ -519,6 +526,9 @@ impl Host {
     }
 
     fn errand(&mut self, e: Errand) {
+        if crate::log::verbose() {
+            crate::log!("finder: asked to {e:?}");
+        }
         match e {
             Errand::Undo => self.sh.todo.push(Todo::Undo { win: 0 }),
             Errand::Menu { about, at } => self.sh.todo.push(Todo::Menu { win: 0, about, at }),

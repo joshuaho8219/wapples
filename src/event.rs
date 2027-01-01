@@ -151,7 +151,6 @@ pub enum Tick {
     FilesReload,
     FilesFind,
     FilesRename,
-    FilesSpring,
 }
 
 #[derive(Default)]

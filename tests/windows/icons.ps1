@@ -13,6 +13,14 @@ function Ground($x, $y) { [U]::Class([U]::At($x, $y)) -eq "WapplesDesktop" }
 Start-Sleep 2; Shot "00-before"
 $list = [U]::DeskList(); "Explorer's list: $list visible $([U]::IsWindowVisible($list))"
 
+foreach ($hidden in 0, 1) {
+  if ($hidden) { [U]::ShowWindow([U]::DeskList(), 0) | Out-Null; Start-Sleep 1 }
+  foreach ($how in 0..4) {
+    Move-To 1300 640; $was = [U]::Windows(); [U]::DeskMenu($how, 1300, 640); Start-Sleep 1.5
+    "asking for the desktop's menu, way $how, icons hidden ${hidden}: $(([U]::Windows() | Where-Object { $_ -notin $was }) -join ', ')"; Key 0x1B; Start-Sleep -Milliseconds 400
+  }
+}
+[U]::ShowWindow([U]::DeskList(), 8) | Out-Null; Start-Sleep 1
 $p = Start-Process $Exe -PassThru; Start-Sleep 9; Key 0x1B; Start-Sleep 1; Shot "01-icons"
 Check "still running" (-not $p.HasExited)
 Check "Explorer's icons are out of sight" (-not [U]::IsWindowVisible([U]::DeskList()))

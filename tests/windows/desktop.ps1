@@ -148,10 +148,28 @@ foreach ($pr in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.P
 $sf = "$env:APPDATA/Wapples/settings.json"; $j = Get-Content $sf -Raw | ConvertFrom-Json
 $j.wallpaper.theme = "orchard"; $j | ConvertTo-Json -Depth 8 | Set-Content $sf -Encoding utf8
 
+# Something worth looking at, for the picture in the README
+$x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { Close-It $x }
+$trip = "$([Environment]::GetFolderPath('MyPictures'))\Lake Garda"; New-Item -ItemType Directory -Force "$trip/Hiking", "$trip/Old town", "$([Environment]::GetFolderPath('Desktop'))/Holiday plans" | Out-Null
+function Scene($file, $sky, $low, $sun, $land, $peak) {
+  $bmp = New-Object System.Drawing.Bitmap 960, 640; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = "AntiAlias"; $c = { param($v) [System.Drawing.ColorTranslator]::FromHtml($v) }
+  $all = New-Object System.Drawing.Rectangle 0, 0, 960, 640
+  $g.FillRectangle((New-Object System.Drawing.Drawing2D.LinearGradientBrush $all, (& $c $sky), (& $c $low), 90.0), $all)
+  $g.FillEllipse((New-Object System.Drawing.SolidBrush (& $c "#FFF4D6")), $sun, 120, 90, 90)
+  foreach ($i in 0..2) { $y = 300 + 80 * $i; $b = New-Object System.Drawing.SolidBrush ([System.Windows.Forms.ControlPaint]::Dark((& $c $land), 0.16 * $i))
+    $g.FillPolygon($b, [System.Drawing.Point[]]@((New-Object System.Drawing.Point 0, ($y + 40)), (New-Object System.Drawing.Point ($peak - 120 * $i), ($y - 110)), (New-Object System.Drawing.Point 620, ($y + 30)), (New-Object System.Drawing.Point 800, ($y - 50)), (New-Object System.Drawing.Point 960, $y), (New-Object System.Drawing.Point 960, 640), (New-Object System.Drawing.Point 0, 640))) }
+  $g.Dispose(); $bmp.Save("$trip/$file.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $bmp.Dispose()
+}
+Scene "Morning mist" "#F7C59F" "#EFEFD0" 640 "#4C7C8A" 300; Scene "Limone at noon" "#4EA5D9" "#D6F0FF" 180 "#3F8F5F" 420; Scene "Sunset" "#3B2C85" "#F98E6F" 560 "#5B3A6E" 260
+Scene "Above the clouds" "#1B3A6B" "#9CC9F0" 700 "#5D7FA8" 480; Scene "Lemon garden" "#8FD3F4" "#F9F7D9" 300 "#8DB04A" 340
+"Day 1,Riva" | Set-Content "$trip/Budget.csv"; "Boots, map, sun cream" | Set-Content "$trip/Packing list.txt"; Compress-Archive "$trip/Budget.csv" "$trip/Tickets.zip" -Force
+
 # Forced kill: only the guardian can put things right
 $p = Start-Process $Exe -PassThru; Start-Sleep 7
-$n.Refresh(); [U]::MoveWindow($n.MainWindowHandle, 1130, 430, 770, 565, $true) | Out-Null
-$x = [U]::Find("CabinetWClass"); [U]::MoveWindow($x, 170, 90, 1010, 620, $true) | Out-Null; [U]::SetForegroundWindow($x) | Out-Null
+$n.Refresh(); [U]::MoveWindow($n.MainWindowHandle, 130, 400, 720, 520, $true) | Out-Null; [U]::SetForegroundWindow($n.MainWindowHandle) | Out-Null; Start-Sleep 1
+Write-Keys "Lake Garda{ENTER}{ENTER}Friday: train to Riva, dinner by the harbour{ENTER}Saturday: the path to Limone, back by boat{ENTER}Sunday: lemon garden, old town, home"
+Start-Process $Exe -ArgumentList "--files", "`"$trip`""; Until { [U]::Find("WapplesFinder") -ne [IntPtr]::Zero } 12 | Out-Null; Start-Sleep 2
+$x = [U]::Find("WapplesFinder"); [U]::MoveWindow($x, 560, 110, 1010, 610, $true) | Out-Null; [U]::SetForegroundWindow($x) | Out-Null
 Start-Sleep 2; foreach ($dx in 150, 90, 40, 6) { Move-To ($cx - $dx) ($H - 40); Start-Sleep -Milliseconds 70 }
 Start-Sleep -Milliseconds 330; Shot "18-wallpaper"; Move-To 900 300; Start-Sleep 1
 Check "taskbar hidden again" (-not [U]::Taskbar())

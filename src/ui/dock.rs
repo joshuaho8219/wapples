@@ -13,7 +13,7 @@ use crate::settings::Pin;
 use crate::sys::appbar::{AppBar, Edge};
 use crate::sys::apps::{LIBRARY, SETTINGS, TRASH, TRASH_FULL};
 use crate::sys::jumplist::Section;
-use crate::sys::win::{hw, id, Monitor};
+use crate::sys::win::{frame_rect, hw, id, monitor_info, Monitor};
 use crate::ui::menu::{Item, MenuRequest, Place, ROW};
 use crate::ui::window::{Kind, Window};
 use std::collections::HashMap;
@@ -1160,5 +1160,15 @@ const BOUNCE: f32 = 0.52;
 
 /// Whether any visible app window reaches under `r`.
 pub fn covered(cx: &Ctx, r: IRect) -> bool {
-    cx.desk.wins.iter().any(|w| !w.minimized && crate::sys::win::frame_rect(hw(w.hwnd)).intersects(&r))
+    use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+    let under = |h| {
+        let f = frame_rect(h);
+        if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(h).as_bool() } {
+            return f.intersects(&r);
+        }
+        // A maximised window hangs over the edges of its work area, but nothing of it shows there.
+        let m = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
+        m.is_none_or(|m| irect(f.l.max(m.work.l), f.t, f.r.min(m.work.r), f.b.min(m.work.b)).intersects(&r))
+    };
+    cx.desk.wins.iter().any(|w| !w.minimized && under(hw(w.hwnd)))
 }

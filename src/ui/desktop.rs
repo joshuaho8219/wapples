@@ -242,8 +242,9 @@ fn run(layer: Layer) {
                 crate::log!("desktop: {e}");
             }
             with(|l| {
-                l.carried.clear();
+                // Where they were let go is only dealt with now.
                 l.turn();
+                l.carried.clear();
             });
         }
         if with(|l| l.quit).unwrap_or(true) {

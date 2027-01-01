@@ -13,7 +13,7 @@ foreach ($i in 1, 2) {
 }
 function Window { [U]::Find("WapplesFinder") }
 # The first one started is the Finder, and stays. Later ones only pass the word on
-function Open-Here($path) { Start-Process $Exe -ArgumentList "--files", "`"$path`"" | Out-Null; Until { [U]::Text((Window)) -eq (Split-Path $path -Leaf) } 12 | Out-Null; Start-Sleep 1; Window }
+function Open-Here($path, $title = (Split-Path $path -Leaf)) { Start-Process $Exe -ArgumentList "--files", "`"$path`"" | Out-Null; Until { [U]::Text((Window)) -eq $title } 12 | Out-Null; Start-Sleep 1; Window }
 function Spot($n) { Place "finder at" $n }
 
 $p = Start-Process $Exe -PassThru; Start-Sleep 9; Key 0x1B; Start-Sleep 1
@@ -29,6 +29,11 @@ Check "the menu bar shows its menus" ((Cell "File") -gt 0 -and (Cell "Go") -gt 0
 Close-It $f; Check "it closes" ((Window) -eq [IntPtr]::Zero)
 Chord 0x5B, 0x45; Check "Win+E opens it" (Until { (Window) -ne [IntPtr]::Zero } 12); "File Explorer windows: $([U]::Find('CabinetWClass'))"
 if ((Window) -ne [IntPtr]::Zero) { Close-It (Window) }
+
+# ---- Places that are not folders
+$f = Open-Here "shell:AppsFolder" "Applications"; Start-Sleep 3; Shot "01a-applications"; "$(Last-Log 'finder at')"
+Check "Applications lists what is installed" ("$(Last-Log 'finder at Applications')" -match "=.*;.*;.*;"); Close-It $f
+$f = Open-Here "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" "This PC"; Start-Sleep 1; Shot "01b-this-pc"; Check "This PC lists the drives" ("$(Last-Log 'finder at This PC')" -match "\(C:\)"); Close-It $f
 
 # ---- Looking
 $f = Open-Here $docs; "window $([U]::Frame($f)) '$([U]::Text($f))'"; Shot "02-icons"; "$(Last-Log 'finder at')"
@@ -65,7 +70,7 @@ Check "search looks in folders below" ("$(Last-Log 'finder at')" -match "banana"
 
 # ---- As a window
 $w0 = [U]::Frame($f); Chord 0x5B, 0x26; Start-Sleep 1.5; Shot "14-zoomed"; "zoomed: $([U]::Frame($f)) work area $([U]::Work())"
-Check "Win+Up fills the screen" ([U]::IsZoomed($f)); Chord 0x5B, 0x28; Start-Sleep 1.5; Check "Win+Down puts it back" ([U]::Frame($f) -eq $w0)
+Check "Win+Up fills the screen" ([U]::IsZoomed($f)); Check "right up to the menu bar" ([math]::Abs([int]([U]::Frame($f).Split(",")[1]) + 8 - 30) -le 2); Chord 0x5B, 0x28; Start-Sleep 1.5; Check "Win+Down puts it back" ([U]::Frame($f) -eq $w0)
 Chord 0x5B, 0x25; Start-Sleep 1.5; Key 0x1B; Start-Sleep 1; Shot "15-snapped"; "snapped: $([U]::Frame($f)) arranged $([U]::IsWindowArranged($f))"
 Check "Win+Left snaps" ([U]::IsWindowArranged($f)); [U]::SetForegroundWindow($f) | Out-Null; Chord 0x5B, 0x28; Start-Sleep 1
 Set-Theme 0; Start-Sleep 3; Shot "16-dark"; Set-Theme 1; Start-Sleep 2

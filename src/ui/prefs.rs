@@ -316,7 +316,7 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
                     "Title bars",
                     vec![row(
                         "Mac-style window frames",
-                        "Round buttons on the left and rounder corners, for every app. Rest on the green one to tile.",
+                        "Round buttons on the left of every window. Rest on the green one to tile.",
                         Ctl::Toggle(|s| s.windows.frames, |s, v| s.windows.frames = v),
                     )],
                 ),
@@ -325,7 +325,7 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
                     vec![
                         row(
                             "Mac-style icons",
-                            "From the top right down, without arrows. Explorer's own come back when this is off.",
+                            "From the top right down, without shortcut arrows.",
                             Ctl::Toggle(|s| s.desktop.icons, |s, v| s.desktop.icons = v),
                         ),
                         row(
@@ -349,7 +349,7 @@ fn pages(page: &str, cfg: &S) -> Vec<Group> {
                             "From the dock, the menu bar, Search and Win+E. File Explorer stays available.",
                             Ctl::Toggle(|s| s.finder, |s, v| s.finder = v),
                         ),
-                        row("Peek with Space", "Preview the selected file in File Explorer.", Ctl::Toggle(|s| s.peek, |s, v| s.peek = v)),
+                        row("Quick Look with Space", "In File Explorer, as in the Finder.", Ctl::Toggle(|s| s.peek, |s, v| s.peek = v)),
                     ],
                 ),
                 g("Hot corners", vec![corner("Top left", 0), corner("Top right", 1), corner("Bottom left", 2), corner("Bottom right", 3)]),
