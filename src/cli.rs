@@ -70,6 +70,8 @@ pub fn main() -> i32 {
             return 0;
         }
         "--quit" => return !core::command(ipc::QUIT) as i32,
+        // Asked by another process of ours, which cannot afford to find out for itself.
+        "--check-glass" => return !crate::gfx::live::check() as i32,
         "--files" | "--select" | "--errands" => {
             unsafe {
                 let _ = OleInitialize(None);

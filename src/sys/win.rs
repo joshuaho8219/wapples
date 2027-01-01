@@ -369,8 +369,16 @@ pub fn set_composition<T>(h: HWND, what: u32, v: &T) -> bool {
     unsafe { SetWindowCompositionAttribute(h, &d).as_bool() }
 }
 
+/// Have a window take no part when somebody peeks at the desktop. That also leaves it out of the views in
+/// which the compositor shows all windows, and out of nothing else.
+pub fn leave_out(h: HWND) -> bool {
+    let on = BOOL::from(true);
+    unsafe { DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4).is_ok() }
+}
+
 /// Leave a window of ours out of what desktop duplication sees, so that glass can look at the screen
-/// without seeing itself. Ordinary screenshots show the window all the same.
+/// without seeing itself. Ordinary screenshots show the window all the same, but programs that record the
+/// screen through desktop duplication miss it too.
 pub fn hide_from_duplication(h: HWND) -> bool {
     const EXCLUDED_FROM_DDA: u32 = 24;
     os_build() >= 19041 && set_composition(h, EXCLUDED_FROM_DDA, &BOOL::from(true))

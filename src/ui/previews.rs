@@ -61,7 +61,7 @@ impl Previews {
         let back = cx.behind(&win);
         if let Some(h) = host.as_ref().filter(|_| back.following()) {
             // Or the glass would see the previews that are in front of it.
-            crate::sys::win::hide_from_duplication(h.hwnd);
+            cx.live.leave_out(h.hwnd);
         }
         let cards = wins
             .into_iter()

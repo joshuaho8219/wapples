@@ -519,6 +519,7 @@ impl App {
             }
             Tick::DisplaySettled => {
                 cx.monitors = monitors();
+                cx.live.start_over();
                 if !cx.monitors.is_empty() {
                     self.setup_all();
                     self.setup_corners();

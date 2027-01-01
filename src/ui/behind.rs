@@ -9,7 +9,6 @@ use crate::geom::IRect;
 use crate::gfx::glass::mean_luma;
 use crate::gfx::live::{Feed, Place};
 use crate::gfx::{Gpu, Plate};
-use crate::sys::win::hide_from_duplication;
 use std::time::Duration;
 use windows::Win32::Foundation::HWND;
 
@@ -43,9 +42,10 @@ impl Behind {
     /// Keep it up to date from here on. `have` is the average colour of the still picture, if that will do
     /// until something changes. Returns false where it cannot be done.
     pub fn follow(&mut self, cx: &Ctx, glass: HWND, halve: u32, have: Option<[u8; 3]>, every: Duration) -> bool {
-        if self.feed.is_none() && hide_from_duplication(glass) {
+        // One way of watching may have turned out not to work, which leaves the other.
+        if self.feed.as_ref().is_none_or(Feed::over) {
             let (x, y) = (self.region.l + self.region.w() / 2, self.region.t + self.region.h() / 2);
-            self.feed = cx.live.watch(&cx.monitor_at(x, y).device, Place { region: self.region, halve, have, every });
+            self.feed = cx.live.watch(glass, &cx.monitor_at(x, y).device, Place { region: self.region, halve, have, every });
         }
         self.feed.is_some()
     }
