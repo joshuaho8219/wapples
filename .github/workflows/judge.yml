@@ -1,20 +1,27 @@
-# For now: how reliably "Hey Qwen" is understood.
+# For now: when does Qwen's panel not come back? With the program that another run has built.
 name: judge
 on:
   push:
     branches: ["claude/**"]
-    paths: [".github/workflows/judge.yml", ".github/wake.py"]
+    paths: [".github/workflows/judge.yml", ".github/try.ps1"]
 permissions:
   contents: read
+  actions: read
 jobs:
-  wake:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    name: try-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          pip install -q sherpa-onnx numpy piper-tts 2>&1 | tail -1
-          at=https://github.com/k2-fsa/sherpa-onnx/releases/download
-          curl -sfL $at/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2 | tar xj
-          curl -sfL $at/tts-models/vits-piper-en_US-libritts_r-medium.tar.bz2 | tar xj
-          ls vits-piper*/*.json; python3 .github/wake.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+          run-id: 53209262298
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: ./.github/try.ps1 -Exe wapples.exe -Out shots
