@@ -69,8 +69,6 @@ thread_local! {
     /// resized, so that there is something to see in the meantime.
     static PUMP: Cell<Option<fn()>> = const { Cell::new(None) };
     static SMALLEST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
-    static HEADROOM: Cell<f32> = const { Cell::new(0.0) };
-    static REACHING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn set_pump(f: fn()) {
@@ -80,12 +78,6 @@ pub fn set_pump(f: fn()) {
 /// The least a `Frame` window can be made, in DIPs.
 pub fn set_smallest(w: i32, h: i32) {
     SMALLEST.set((w, h));
-}
-
-/// Room that other windows leave above them for a strip of ours, in DIPs. A maximised `Frame` window
-/// has its buttons inside, and takes that room itself.
-pub fn set_headroom(h: f32) {
-    HEADROOM.set(h);
 }
 
 /// Choose the pointer shown over a window from now on.
@@ -377,16 +369,6 @@ pub fn show_pixels(h: HWND, p: &Pixels, at: (i32, i32)) {
     }
 }
 
-/// The inside of a window, in screen pixels.
-pub fn client_rect(h: HWND) -> IRect {
-    let (mut r, mut p) = (RECT::default(), POINT::default());
-    unsafe {
-        let _ = GetClientRect(h, &mut r);
-        let _ = ClientToScreen(h, &mut p);
-    }
-    IRect::from(r).offset(p.x, p.y)
-}
-
 /// Width of the edges that size a window.
 fn border(h: HWND) -> i32 {
     if ex_style(h) & WS_EX_LAYERED.0 != 0 {
@@ -405,34 +387,6 @@ pub fn pump() {
     }
 }
 
-/// That room in pixels, where the display a window is on really has it.
-fn headroom(h: HWND) -> i32 {
-    let room = unsafe { (HEADROOM.get() * GetDpiForWindow(h) as f32 / 96.0).round() as i32 };
-    let m = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
-    if m.is_some_and(|m| m.work.t - m.rect.t >= room) {
-        room
-    } else {
-        0
-    }
-}
-
-/// Move a maximised window up into the room that others need above them for their strip. Windows lets one
-/// be moved, but not be any larger than the work area, so what it gains at the top is spare at the bottom.
-pub unsafe fn reach_up(h: HWND) {
-    let room = headroom(h);
-    if room == 0 || !IsZoomed(h).as_bool() || IsIconic(h).as_bool() || REACHING.get() {
-        return;
-    }
-    let Some(m) = monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) else { return };
-    let (r, top) = (window_rect(h), m.work.t - room - border(h));
-    if r.t != top {
-        // Only once: whatever comes of it has to do.
-        REACHING.set(true);
-        let _ = SetWindowPos(h, None, r.l, top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-        REACHING.set(false);
-    }
-}
-
 /// Messages that only matter to a window with a real frame. `None` leaves the rest to the others.
 unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     let hid = id(h);
@@ -442,9 +396,7 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             let b = border(h);
             r.left += b;
             r.right -= b;
-            if headroom(h) == 0 || !IsZoomed(h).as_bool() {
-                r.bottom -= b;
-            }
+            r.bottom -= b;
             if IsZoomed(h).as_bool() {
                 // Maximised windows hang over the edges by the width of their borders.
                 r.top += b;
@@ -484,7 +436,6 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             }
             push(hid, Ev::Paint);
             pump();
-            reach_up(h);
             Some(LRESULT(0))
         }
         WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {

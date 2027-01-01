@@ -181,7 +181,7 @@ impl Apps {
     /// Work out which app a window belongs to.
     pub fn identify(&mut self, h: HWND, pid: u32, work: &Workers) -> String {
         // Our own file windows and File Explorer's are one app, as far as the dock is concerned.
-        if class_name(h) == "WapplesFinder" {
+        if is_finder(h) {
             let path = super::shell::explorer_path();
             let key = exe_key(&path);
             self.register(&key, App { name: "Finder".into(), path, window: id(h), ..Default::default() });

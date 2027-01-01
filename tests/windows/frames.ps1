@@ -17,7 +17,7 @@ $np = Start-Process notepad.exe -PassThru; $rg = Start-Process regedit.exe -Pass
 foreach ($app in $web) { if (Test-Path $app.exe) { Start-Process $app.exe -ArgumentList ($app.args | ForEach-Object { if ($_ -match " ") { "`"$_`"" } else { $_ } }) } else { "no $($app.n) here" } }
 Start-Process explorer.exe $env:USERPROFILE; Start-Process "ms-settings:about"
 Start-Sleep 16
-$np.Refresh(); $wins["Notepad"] = $np.MainWindowHandle; $rg.Refresh(); $wins["Registry Editor"] = $rg.MainWindowHandle
+$wins["Notepad"] = Window-Of $np; $wins["Registry Editor"] = Window-Of $rg
 foreach ($app in $web) { $x = [U]::Find($app.class); while ($x -ne [IntPtr]::Zero -and -not [U]::IsWindowVisible($x)) { $x = [U]::FindWindowEx([IntPtr]::Zero, $x, $app.class, [NullString]::Value) }; if ($x -ne [IntPtr]::Zero) { $wins[$app.n] = $x } }
 $x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { $wins["Explorer"] = $x }
 $x = [U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "ApplicationFrameWindow", "Settings"); if ($x -ne [IntPtr]::Zero -and [U]::IsWindowVisible($x)) { $wins["Settings"] = $x } else { "no Settings window here" }

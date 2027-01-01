@@ -121,6 +121,8 @@ enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Form {
     zoomed: bool,
+    /// Maximised without room above it for a strip.
+    cramped: bool,
     full: bool,
     style: u32,
     dpi: u32,
@@ -131,7 +133,7 @@ impl Form {
         let zoomed = unsafe { IsZoomed(h).as_bool() };
         let style = style(h) & (WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME).0;
         let full = !zoomed && style & WS_CAPTION.0 != WS_CAPTION.0 && on_monitor(h).is_some_and(|m| window_rect(h).covers(&m.rect));
-        Form { zoomed, full, style, dpi: unsafe { GetDpiForWindow(h) } }
+        Form { zoomed, cramped: zoomed && !has_headroom(h, STRIP), full, style, dpi: unsafe { GetDpiForWindow(h) } }
     }
 }
 
@@ -201,6 +203,10 @@ fn takes_orders(h: HWND) -> bool {
 
 /// Work out what to do about a window's title bar. `None` is for windows best left alone.
 fn examine(h: HWND, form: &Form, k: f32) -> Result<Option<Kind>, Busy> {
+    if is_finder(h) {
+        // It has buttons of its own, but maximised it fills the same space as everyone else.
+        return Ok((form.zoomed && !form.cramped).then_some(Kind::Above(None)));
+    }
     let f = frame_rect(h);
     let framed = form.style & (WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0 != 0;
     let odd = ex_style(h) & WS_EX_TOOLWINDOW.0 != 0 || class_name(h).starts_with("Wapples");
@@ -217,7 +223,7 @@ fn examine(h: HWND, form: &Form, k: f32) -> Result<Option<Kind>, Busy> {
     let who = if hit(h, x0, y)? == HTCLOSE { h } else { child_at(h, x0, y) };
     if hit(who, x0, y)? != HTCLOSE {
         // Buttons of its own making, which nobody else can find. They stay, and get company.
-        return Ok(Some(Kind::Above(None)));
+        return Ok((!form.cramped).then_some(Kind::Above(None)));
     }
     let mut x = f.r - 2;
     let mut left = x;
@@ -251,7 +257,10 @@ fn examine(h: HWND, form: &Form, k: f32) -> Result<Option<Kind>, Busy> {
         }
         x += (22.0 * k) as i32;
     }
-    Ok(Some(if free { Kind::Over(deep) } else { Kind::Above(Some((f.r - left, deep))) }))
+    Ok(match free {
+        true => Some(Kind::Over(deep)),
+        false => (!form.cramped).then_some(Kind::Above(Some((f.r - left, deep)))),
+    })
 }
 
 // ---- One window's companions --------------------------------------------------------------------
@@ -332,7 +341,8 @@ impl Frame {
         let (above, over) = match self.kind {
             Kind::Above(_) => (band, 0),
             // Far enough up that the window's own corners stay inside the rounder ones.
-            Kind::Over(h) => (if self.form.zoomed { band } else { (radius - native).ceil() as i32 }, h),
+            Kind::Over(h) if self.form.zoomed => (if self.form.cramped { 0 } else { band }, h),
+            Kind::Over(h) => ((radius - native).ceil() as i32, h),
         };
         Spot { above, over, margin: if self.form.zoomed { 0 } else { (24.0 * k) as i32 }, radius, native }
     }
@@ -896,7 +906,14 @@ impl Deck {
     }
 
     fn follow(&mut self, h: isize) {
-        let Some(i) = self.find(h) else { return };
+        let Some(i) = self.find(h) else {
+            if self.plain.get(&h).is_some_and(|f| *f != Form::of(hw(h))) {
+                // Nothing was to be done about it as it was, but that may be different now.
+                self.plain.remove(&h);
+                self.after(if self.want.calm { 0.02 } else { 0.27 }, h, Later::Examine);
+            }
+            return;
+        };
         let t = self.frames[i].target;
         if self.drag.as_ref().is_some_and(|d| d.target == h) {
             // Every step was ours, and the strip has been moved already.
@@ -983,10 +1000,11 @@ impl Deck {
         }
         let (form, k) = (Form::of(w), on_monitor(w).map_or(1.0, |m| m.scale));
         let tried = self.tries.get(&h).copied().unwrap_or(0);
+        let known = is_finder(w);
         let kind = match examine(w, &form, k) {
             // A window still being set up looks just like one without buttons. Give it time. One that does
             // not even answer may need a good deal more, on a slow computer.
-            r @ (Ok(Some(Kind::Above(None))) | Err(Busy)) if tried < if r.is_ok() { 4 } else { 24 } => {
+            r @ (Ok(Some(Kind::Above(None))) | Err(Busy)) if !known && tried < if r.is_ok() { 4 } else { 24 } => {
                 self.tries.insert(h, tried + 1);
                 self.after(if tried < 6 { 0.5 } else { 3.0 }, h, Later::Examine);
                 return;
@@ -1002,7 +1020,7 @@ impl Deck {
             crate::log!("frame: {} {kind:?} at {:?}, {form:?}", class_name(w), frame_rect(w));
         }
         self.plain.remove(&h);
-        if matches!(kind, Kind::Above(None)) {
+        if matches!(kind, Kind::Above(None)) && !known {
             // No buttons found, but it may just not have been ready. Look again, less and less often.
             self.tries.insert(h, tried.saturating_add(1));
             if let Some(secs) = [3.0, 8.0, 25.0].get((tried as usize).saturating_sub(4)) {
@@ -1063,7 +1081,7 @@ impl Deck {
                 windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) < 3000
             };
             let pace = if used { 0.7 } else { 4.0 };
-            self.after(pace * 2f64.powi(self.lull.min(2)), 0, Later::Corners);
+            self.after(if self.lull < 3 { pace } else { pace * 2.0 }, 0, Later::Corners);
         }
     }
 

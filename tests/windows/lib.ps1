@@ -207,6 +207,12 @@ function Until([scriptblock]$what, $secs = 8) {
   while ((Get-Date) -lt $end) { if (& $what) { return $true }; Start-Sleep -Milliseconds 200 }
   [bool](& $what)
 }
+# The window of a program that was just started. Busy machines can take a while over it.
+function Window-Of($p, $secs = 15) {
+  $null = Until { $p.Refresh(); $p.HasExited -or $p.MainWindowHandle -ne 0 } $secs
+  if ($p.MainWindowHandle -eq 0) { Write-Host "no window of $($p.ProcessName) after $secs s" }
+  $p.MainWindowHandle
+}
 $script:fail = 0
 function Check($what, $ok) { if ($ok) { "PASS  $what" } else { "FAIL  $what"; $script:fail++ } }
 function Last-Log($what) { Get-Content $Log -ErrorAction SilentlyContinue | Select-String $what -SimpleMatch | Select-Object -Last 1 }

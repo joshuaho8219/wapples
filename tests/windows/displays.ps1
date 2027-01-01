@@ -52,7 +52,7 @@ Check "the virtual displays are there" ($n -gt 1)
 $side = $all | Where-Object { -not $_.Primary } | Select-Object -First 1
 [D]::Scale($side.DeviceName, 2); Start-Sleep 4; Describe
 
-$np = Start-Process notepad.exe -PassThru; Start-Sleep 2; $np.Refresh(); $nh = $np.MainWindowHandle
+$np = Start-Process notepad.exe -PassThru; Start-Sleep 2; $nh = Window-Of $np
 $s0 = $side.Bounds; [U]::MoveWindow($nh, $s0.X + 200, $s0.Y + 200, 900, 500, $true) | Out-Null; [U]::SetForegroundWindow($nh) | Out-Null
 $p = Start-Process $Exe -PassThru; Start-Sleep 8; Key 0x1B; Start-Sleep 1
 "running:"; Describe; Shot-All "50-displays"

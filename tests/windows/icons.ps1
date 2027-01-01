@@ -77,7 +77,7 @@ Click $photo[0] $photo[1]; Start-Sleep -Milliseconds 300; Key 0x20; Start-Sleep 
 Check "Space looks at a file" ([U]::Shown("Peek")); Key 0x20; Start-Sleep 1
 
 # ---- Where the icons are in the pile
-$np = Start-Process notepad.exe -PassThru; Start-Sleep 3; $np.Refresh(); $nw = $np.MainWindowHandle; [U]::MoveWindow($nw, 1300, 200, 600, 600, $true) | Out-Null; Start-Sleep 1
+$np = Start-Process notepad.exe -PassThru; Start-Sleep 3; $nw = Window-Of $np; [U]::MoveWindow($nw, 1300, 200, 600, 600, $true) | Out-Null; Start-Sleep 1
 $photo = Spot "Holiday$png"; "Notepad at $([U]::Frame($nw)), a picture at $($photo -join ',')"
 Check "a window covers the icons" ([U]::At(1500, 500) -eq $nw)
 "before Win+D:`n  $([U]::Pile())"

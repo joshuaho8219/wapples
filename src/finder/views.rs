@@ -285,7 +285,11 @@ impl FileWindow {
     /// Where the window can be picked up: the gaps between things along the top.
     pub fn handles(&self) -> Vec<Rect> {
         let (s, w) = (self.sheet(), self.win.size().0);
-        let mut v = vec![rect(FIRST + LIGHTS.0, 0.0, SIDE - FIRST - LIGHTS.0, 44.0), rect(0.0, 44.0, SIDE, 6.0)];
+        let top = self.side_top();
+        let mut v = match self.capped {
+            true => vec![rect(0.0, 0.0, SIDE, top)],
+            false => vec![rect(FIRST + LIGHTS.0, 0.0, SIDE - FIRST - LIGHTS.0, top - 6.0), rect(0.0, top - 6.0, SIDE, 6.0)],
+        };
         let mut x = SIDE;
         let mut row: Vec<Rect> = self.hits.iter().map(|h| h.1).filter(|r| r.x > SIDE && r.bottom() < s.y + BAR).collect();
         row.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -381,12 +385,14 @@ impl FileWindow {
             able: [able; 3],
             dark: cx.dark,
         };
-        if let Ok(b) = image::to_bitmap(&lights(&look, c.scale()), c.gpu) {
-            c.bitmap(&b, rect(FIRST - LIGHTS.1 * 0.5, LIGHT_ROW - LIGHTS.1 * 0.5, LIGHTS.0, LIGHTS.1).snap(c.scale()), 1.0);
+        if !self.capped {
+            if let Ok(b) = image::to_bitmap(&lights(&look, c.scale()), c.gpu) {
+                c.bitmap(&b, rect(FIRST - LIGHTS.1 * 0.5, LIGHT_ROW - LIGHTS.1 * 0.5, LIGHTS.0, LIGHTS.1).snap(c.scale()), 1.0);
+            }
         }
-        let h = self.win.size().1;
-        c.push_clip(rect(0.0, 48.0, SIDE, h - 56.0));
-        let mut y = 52.0 - self.side_scroll.min(self.side_room(sh));
+        let (h, top) = (self.win.size().1, self.side_top());
+        c.push_clip(rect(0.0, top - 2.0, SIDE, h - top - 6.0));
+        let mut y = top + 2.0 - self.side_scroll.min(self.side_room(sh));
         let here = self.place();
         for (title, list, up) in [("Favorites", &sh.favorites, true), ("Locations", &sh.locations, false)] {
             if list.is_empty() {
@@ -424,12 +430,21 @@ impl FileWindow {
         }
         c.pop_clip();
         // Rows scrolled under the window's buttons must not catch their clicks.
-        hits.retain(|h| h.1.y >= 44.0);
+        hits.retain(|h| h.1.y >= top - 6.0);
+    }
+
+    /// Where the sidebar's list begins: below the window's buttons, if they are in here.
+    fn side_top(&self) -> f32 {
+        if self.capped {
+            12.0
+        } else {
+            50.0
+        }
     }
 
     fn side_room(&self, sh: &Shared) -> f32 {
         let n = sh.favorites.len() + sh.locations.len();
-        (52.0 + n as f32 * 29.0 + 70.0 - self.win.size().1 + 10.0).max(0.0)
+        (self.side_top() + n as f32 * 29.0 + 82.0 - self.win.size().1).max(0.0)
     }
 
     fn draw_bar(&self, cx: &Ctx, sh: &Shared, c: &mut Canvas, ink: Color, hits: &mut Vec<(Hit, Rect)>) {

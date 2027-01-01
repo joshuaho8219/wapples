@@ -9,10 +9,10 @@ use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::files::*;
-use crate::logic::framing::{button_at, near_buttons, Button};
+use crate::logic::framing::{button_at, near_buttons, Button, STRIP};
 use crate::sys::folder::{self, About, Change, Watch};
 use crate::sys::shell;
-use crate::sys::win::{cursor, key_down};
+use crate::sys::win::{cursor, has_headroom, key_down};
 use crate::ui::field::Field;
 use crate::ui::menu::{Item, MenuRequest, Place as At};
 use crate::ui::shadow::Shadow;
@@ -103,6 +103,8 @@ pub struct FileWindow {
     pub free: Option<u64>,
     pub active: bool,
     pub zoomed: bool,
+    /// Its buttons are on a strip above the window instead of inside.
+    pub capped: bool,
     /// Size of the pictures in the icon view.
     pub icon: f32,
     /// Names as split over two lines, for the width of the current view.
@@ -160,6 +162,7 @@ impl FileWindow {
             free: None,
             active: true,
             zoomed: false,
+            capped: false,
             icon: sh.prefs.icon,
             labels: RefCell::default(),
             dirty: true,
@@ -784,10 +787,18 @@ impl FileWindow {
         }
     }
 
+    /// Like any other maximised window, this one then has a title strip above it, which has the buttons.
+    pub fn see_cap(&mut self, cx: &Ctx) {
+        let room = self.zoomed && has_headroom(self.win.hwnd, STRIP);
+        let capped = room && cx.cfg.windows.frames && crate::sys::core::running();
+        self.dirty |= capped != self.capped;
+        self.capped = capped;
+    }
+
     // ---- Input ----
 
     fn at_point(&self, x: f32, y: f32) -> Option<Hit> {
-        if let Some(b) = button_at(x, y - LIGHT_ROW) {
+        if let Some(b) = button_at(x, y - LIGHT_ROW).filter(|_| !self.capped) {
             return Some(Hit::Light(b));
         }
         let fixed = self.hits.iter().rev().find(|h| h.1.contains(x, y)).map(|h| h.0);
@@ -816,10 +827,7 @@ impl FileWindow {
             Ev::Resized | Ev::Dpi(_) => {
                 let k = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(self.win.hwnd) } as f32 / 96.0;
                 self.zoomed = unsafe { IsZoomed(self.win.hwnd).as_bool() };
-                if self.zoomed {
-                    // Once Windows is done with it.
-                    cx.after(Tick::FilesReach, 0.06);
-                }
+                self.see_cap(cx);
                 if let Err(e) = self.win.fit(&cx.gpu, k) {
                     crate::log!("finder resize: {e}");
                 }
@@ -924,7 +932,7 @@ impl FileWindow {
 
     fn moved(&mut self, cx: &mut Ctx, sh: &mut Shared, x: i32, y: i32) {
         let (x, y) = self.win.dip(x, y);
-        let near = near_buttons(x, y - LIGHT_ROW);
+        let near = near_buttons(x, y - LIGHT_ROW) && !self.capped;
         if near != self.near {
             self.near = near;
             self.dirty = true;

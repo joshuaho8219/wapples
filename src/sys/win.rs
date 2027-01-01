@@ -53,8 +53,34 @@ pub fn window_rect(h: HWND) -> IRect {
     r.into()
 }
 
+/// The inside of a window, in screen pixels.
+pub fn client_rect(h: HWND) -> IRect {
+    let (mut r, mut p) = (RECT::default(), POINT::default());
+    unsafe {
+        let _ = GetClientRect(h, &mut r);
+        let _ = ClientToScreen(h, &mut p);
+    }
+    IRect::from(r).offset(p.x, p.y)
+}
+
+/// Whether this is one of our own file windows.
+pub fn is_finder(h: HWND) -> bool {
+    class_name(h) == "WapplesFinder"
+}
+
+/// Whether there is room above a maximised window for a strip this many DIPs high. There is none while
+/// Explorer, which keeps the edges of the screen free for others, is not running.
+pub fn has_headroom(h: HWND, strip: f32) -> bool {
+    let m = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
+    m.is_some_and(|m| frame_rect(h).t - (strip * m.scale).round() as i32 >= m.rect.t)
+}
+
 /// The visible frame, without the invisible resize borders `GetWindowRect` includes.
 pub fn frame_rect(h: HWND) -> IRect {
+    if is_finder(h) {
+        // It draws its frame itself, all of it on the inside, and the compositor knows nothing of that.
+        return client_rect(h);
+    }
     let mut r = RECT::default();
     unsafe {
         if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, std::mem::size_of::<RECT>() as u32).is_ok()

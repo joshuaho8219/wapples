@@ -112,7 +112,7 @@ Check "wallpaper: a slide show comes back" ((& $same ([Desktop]::Describe())) -e
 
 # ---- First run, as a new user meets it
 Remove-Item "$env:APPDATA/Wapples/settings.json" -ErrorAction SilentlyContinue
-$np = Start-App "notepad.exe"; Start-Sleep 2; $np.Refresh(); $nh = $np.MainWindowHandle
+$np = Start-App "notepad.exe"; Start-Sleep 2; $nh = Window-Of $np
 [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
 $p = Start-Wapples
 function Login { (Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run" -ErrorAction SilentlyContinue).Wapples }
@@ -139,7 +139,7 @@ if ($eleven) { Panel "Win+N opens notifications" @(0x5B, 0x4E) "24-notifications
 Chord 0x5B, 0x25; Start-Sleep 1.5; "after Win+Left: $([U]::Frame($nh))"; Shot "26-win-left"
 Check "Windows: Win+Left snaps between the bar and the dock" ([U]::Frame($nh) -eq "0,58,$($W / 2),$($H - 81)")
 Key 0x1B; Start-Sleep 0.5; [U]::ShowWindow($nh, 9) | Out-Null; [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
-[U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 0.5; $cm = Start-App "charmap.exe"; Start-Sleep 2; $cm.Refresh(); [U]::SetForegroundWindow($cm.MainWindowHandle) | Out-Null; Start-Sleep 0.5
+[U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 0.5; $cm = Start-App "charmap.exe"; Start-Sleep 2; [U]::SetForegroundWindow((Window-Of $cm)) | Out-Null; Start-Sleep 0.5
 [U]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); Key 0x09; Start-Sleep 1.2; Shot "27-alt-tab"; [U]::keybd_event(0x12, 0, 2, [IntPtr]::Zero); Start-Sleep 1
 "after Alt+Tab: $(Front)"; Check "Windows: Alt+Tab switches" ([U]::GetForegroundWindow() -notin [IntPtr]::Zero, $cm.MainWindowHandle)
 Chord 0x5B, 0x44; Start-Sleep 1.5; $d = Front; "after Win+D: $d"; Check "Windows: Win+D shows the desktop" ($d -match "WorkerW|Progman"); Shot "28-desktop"
@@ -265,7 +265,7 @@ function Start-Shell {
   }
 }
 Start-Shell
-$np2 = Start-App "notepad.exe"; Start-Sleep 2; $np2.Refresh(); $nh = $np2.MainWindowHandle; [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
+$np2 = Start-App "notepad.exe"; Start-Sleep 2; $nh = Window-Of $np2; [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
 $p = Start-Wapples; "rights: Wapples $([User]::Level($p.Id)), Notepad $([User]::Level($np2.Id))"
 Check "standard user: runs" ((-not $p.HasExited) -and [User]::Level($p.Id) -eq 8192)
 Check "standard user: taskbar hidden" (-not [U]::Taskbar())

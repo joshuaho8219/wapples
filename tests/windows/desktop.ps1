@@ -43,7 +43,7 @@ $p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 10; $p.Refresh(); $c1 = $
 Check "idle CPU under 0.5% of a core" (($c1 - $c0).TotalMilliseconds -lt 50)
 
 # ---- Does it behave? Outcomes, not pixels.
-$np = $apps[2]; $np.Refresh(); $nh = $np.MainWindowHandle; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
+$np = $apps[2]; $nh = Window-Of $np; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
 Click (Slot "Notepad") ($H - 40); Start-Sleep 1
 Check "dock: clicking the active app minimises it" ([U]::IsIconic($nh))
 Move-To 960 500; Start-Sleep 1; Click (Slot "Notepad") ($H - 40); Start-Sleep 1
@@ -61,7 +61,7 @@ Check "menu bar: Window > Left Half" ([U]::Frame($nh) -eq "0,58,$($W / 2),$($H -
 [U]::MoveWindow($nh, 680, 300, 900, 560, $true) | Out-Null
 
 # A command from the app's own menu, run through ours: Character Map has none, Registry Editor has File > Exit
-$rg = Start-Process regedit.exe "/m" -PassThru; Start-Sleep 2; $rg.Refresh(); [U]::SetForegroundWindow($rg.MainWindowHandle) | Out-Null; Start-Sleep 1
+$rg = Start-Process regedit.exe "/m" -PassThru; Start-Sleep 2; [U]::SetForegroundWindow((Window-Of $rg)) | Out-Null; Start-Sleep 1
 Click (Cell "File") 14; Start-Sleep 1; Shot "02a-native-menu"; Key 0x26; Start-Sleep -Milliseconds 100; Key 0x0D; Start-Sleep 2
 $rg.Refresh(); Check "menu bar: the app's own File > Exit works" $rg.HasExited
 

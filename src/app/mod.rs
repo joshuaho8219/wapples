@@ -353,9 +353,11 @@ impl App {
             return;
         }
         let f = self.frames.get_or_insert_with(|| Frames::start(cx.gpu.caption(), cx.work.tx.clone(), id(cx.core)));
+        // The Finder says where it is right below.
+        let title = |w: &desk::Win| if is_finder(hw(w.hwnd)) { String::new() } else { w.title.clone() };
         f.want(Wanted {
             on: true,
-            wins: cx.desk.wins.iter().filter(|w| w.key != apps::SETTINGS).map(|w| (w.hwnd, w.title.clone())).collect(),
+            wins: cx.desk.wins.iter().filter(|w| w.key != apps::SETTINGS).map(|w| (w.hwnd, title(w))).collect(),
             active: cx.desk.active,
             dark: cx.dark,
             calm: status::wants_less_motion(),
