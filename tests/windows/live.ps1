@@ -98,8 +98,10 @@ $tf.Close()
 
 # ---- Screenshots: whoever presses Print Screen wants the dock on it
 Wall $red; Start-Sleep 1; [System.Windows.Forms.Clipboard]::Clear(); Set-ItemProperty "HKCU:/Control Panel/Keyboard" PrintScreenKeyForSnippingEnabled 0 -ErrorAction SilentlyContinue
-Key 0x2C; Start-Sleep 1; $i = [System.Windows.Forms.Clipboard]::GetImage()
-if ($i) { $x = Slot "Finder"; $c = ([System.Drawing.Bitmap]$i).GetPixel($x, $H - 40); "Print Screen over the Finder's icon: $($c.R),$($c.G),$($c.B)"; $i.Save("$Out/11-print-screen.png"); Check "Print Screen shows the dock" ($c.B -gt 150) } else { "Print Screen gave no picture" }
+# Windows can take a moment to put it there, and may not have heard of the setting above yet
+$i = $null; foreach ($n in 1..3) { if (-not $i) { Key 0x2C; $null = Until { $script:i = [System.Windows.Forms.Clipboard]::GetImage(); $null -ne $script:i } 3 } }
+if ($i) { $x = Slot "Finder"; $c = ([System.Drawing.Bitmap]$i).GetPixel($x, $H - 40); "Print Screen over the Finder's icon: $($c.R),$($c.G),$($c.B)"; $i.Save("$Out/11-print-screen.png"); $blue = $c.B -gt 150 } else { "Print Screen gave no picture"; $blue = $false }
+Check "Print Screen shows the dock" $blue
 
 # ---- Recorders: many duplicate the desktop, which used to leave the glass out
 Check "the glass gets its pictures from the compositor" ([bool](Last-Log "the compositor provides glass")); Last-Log "the compositor"
@@ -148,6 +150,19 @@ if (Test-Path $r) {
   & $r "!Quit"; Check "icons go back once the skins have gone" (Until { ("$(Last-Log 'desktop icons:')" -replace "^.*icons: ") -eq $was } 12)
   Get-Process Rainmeter -ErrorAction SilentlyContinue | Stop-Process -Force
 } else { "Rainmeter is not to be had" }
+
+# ---- Gadgets, which GadgetPack brings back from Windows 7
+if (-not $Quick) { $null = Start-Process choco -ArgumentList "install 8gadgetpack -y --no-progress --limit-output" -PassThru -Wait -WindowStyle Hidden }
+$r = "$env:ProgramFiles\Windows Sidebar\sidebar.exe"
+if (Test-Path $r) {
+  $was = "$(Last-Log 'desktop icons:')" -replace "^.*icons: "; Start-Process $r
+  function Gadgets { @(@("BasicWindow", "7 Sidebar") | ForEach-Object { [U]::All($_) } | Where-Object { [U]::Owner($_) -eq "sidebar" } | ForEach-Object { , ([int[]]([U]::Bounds("", $_).Split(","))) } | Where-Object { $_[2] - $_[0] -ge 24 }) }
+  $null = Until { (Gadgets).Count -gt 1 } 20; Start-Sleep 5; Shot "13b-gadgets"; $all = Gadgets
+  "gadgets: $(($all | ForEach-Object { $_ -join ',' }) -join '  ')"; $l = "$(Last-Log 'desktop icons:')"; $l
+  $hit = foreach ($i in [regex]::Matches($l, "=(-?\d+),(-?\d+)")) { $x = [int]$i.Groups[1].Value; $y = [int]$i.Groups[2].Value; foreach ($k in $all) { if ($x + 32 -gt $k[0] -and $x - 32 -lt $k[2] -and $y + 32 -gt $k[1] -and $y - 32 -lt $k[3]) { "$x,$y under $($k -join ',')" } } }
+  "icons under gadgets: $($hit -join '; ')"; Check "icons make room for gadgets" ($all.Count -gt 1 -and -not $hit)
+  Get-Process sidebar, 8GadgetPack -ErrorAction SilentlyContinue | Stop-Process -Force; Check "and go back once those have gone" (Until { ("$(Last-Log 'desktop icons:')" -replace "^.*icons: ") -eq $was } 75)
+} else { "GadgetPack is not to be had" }
 
 & $Exe --quit | Out-Null; Start-Sleep 3; Check "exits when asked" $p.HasExited
 # ---- The other way, for where the compositor does not play along

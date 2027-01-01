@@ -107,6 +107,31 @@ foreach ($i in 1..120) { [IO.File]::AppendAllText("$desk/growing.log", "line $i`
 $t = Since $p $c0; "with a file being written: $t ms CPU in 10 s; by thread: $(Who-Since $p $b0)"
 Check "a file being written costs under 10% of a core" ($t -lt 1000); Check "and does not hold up the others" $late
 Remove-Item "$desk/growing.log", "$desk/latecomer.txt"; Start-Sleep 4
+
+# ---- Widgets of other programs, which icons make room for if that is wanted. This one looks like a gadget
+@"
+using System; using System.Drawing; using System.Windows.Forms;
+class Gadget : Form {
+  protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x80; return p; } }
+  [STAThread] static void Main(string[] a) {
+    var f = new Gadget(); f.FormBorderStyle = FormBorderStyle.None; f.ShowInTaskbar = false; f.StartPosition = FormStartPosition.Manual; f.Opacity = 0.9; f.BackColor = Color.DarkSlateBlue;
+    f.Bounds = new Rectangle(int.Parse(a[0]), int.Parse(a[1]), int.Parse(a[2]), int.Parse(a[3])); Application.Run(f);
+  }
+}
+"@ | Set-Content "$env:TEMP\gadget.cs"
+powershell.exe -NoProfile -Command "Add-Type -TypeDefinition (Get-Content '$env:TEMP\gadget.cs' -Raw) -ReferencedAssemblies System.Windows.Forms, System.Drawing -OutputAssembly '$env:TEMP\sidebar.exe' -OutputType WindowsApplication"
+function Layout { "$(Last-Log 'desktop icons:')" -replace "^.*icons: " }
+function Under($r) { @([regex]::Matches((Layout), "=(-?\d+),(-?\d+)") | Where-Object { $x = [int]$_.Groups[1].Value; $y = [int]$_.Groups[2].Value; $x + 32 -gt $r[0] -and $x - 32 -lt $r[2] -and $y + 32 -gt $r[1] -and $y - 32 -lt $r[3] }).Count }
+$was = Layout; $r = @(($W - 270), 60, ($W - 10), 480); "before the gadget: $was"
+$g = Start-Process "$env:TEMP\sidebar.exe" -ArgumentList $r[0], $r[1], ($r[2] - $r[0]), ($r[3] - $r[1]) -PassThru
+Check "there are icons where the gadget goes" ((Under $r) -gt 0); Check "they make room for it" (Until { (Under $r) -eq 0 } 12); "with the gadget: $(Layout)"; Start-Sleep 1; Shot "14c-gadget"
+Start-Process $Exe -ArgumentList "--app", "settings", "desktop"; $null = Until { [U]::Find("WapplesApp.settings") -ne [IntPtr]::Zero } 12; Start-Sleep 2
+$at = Row "Make room for widgets"; Shot "14d-switch"; Click $at[0] $at[1]
+Check "with the switch off, they go back to where they were" (Until { (Layout) -eq $was } 12); Start-Sleep 1; Shot "14e-switched-off"; "with the switch off: $(Layout)"
+$j = Get-Content "$env:APPDATA/Wapples/settings.json" -Raw | ConvertFrom-Json; Check "the choice is kept" ($j.desktop.make_room -eq $false)
+Click $at[0] $at[1]; Check "switched on again, they make room again" (Until { (Under $r) -eq 0 } 12); Close-Settings
+Stop-Process $g; Check "once the gadget has gone, every icon is back in its place" (Until { (Layout) -eq $was } 75); "after the gadget: $(Layout)"
+
 Stop-Process -Name explorer -Force; Start-Sleep 12; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep 8 }
 Shot "15-new-explorer"
 Check "a new Explorer's icons are put away too" (Until { $l = [U]::DeskList(); $l -ne [IntPtr]::Zero -and -not [U]::IsWindowVisible($l) } 15)

@@ -299,6 +299,17 @@ function Test-Tray($when) {
   $ni.Dispose(); Move-To 960 500; Start-Sleep 1
 }
 
+# Where the control of a row in System Settings is, once the page has been rolled far enough to show it
+function Row($name) {
+  $s = [U]::Find("WapplesApp.settings"); $r = [int[]]([U]::Inside($s).Split(",")); Move-To ($r[0] + 520) ($r[1] + 320)
+  foreach ($i in 0..25) {
+    $at = Place "window System Settings:" $name
+    if ($at[1] -gt $r[1] + 70 -and $at[1] -lt $r[3] - 20) { return , $at }
+    [U]::mouse_event(0x800, 0, 0, $(if ($at[1] -gt 0 -and $at[1] -le $r[1] + 70) { 120 } else { -120 }), [IntPtr]::Zero); Start-Sleep -Milliseconds 350
+  }
+  Write-Host "no $name to be seen"; , @(0, 0)
+}
+
 # Print the log and the pictures, so a run can be reviewed without downloading anything.
 function Finish {
   Copy-Item $Log $Out -ErrorAction SilentlyContinue

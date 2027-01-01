@@ -4,6 +4,7 @@ use super::apps::Apps;
 use super::win::*;
 use super::work::Workers;
 use crate::geom::IRect;
+use crate::logic::desk::makes_widgets;
 use std::collections::{HashMap, HashSet};
 use windows::core::BOOL;
 use windows::Win32::Foundation::*;
@@ -24,7 +25,7 @@ pub struct Desk {
     pub wins: Vec<Win>,
     /// The window being used, or 0 when the desktop itself has focus.
     pub active: isize,
-    /// Everything else of other programs that shows something, such as Rainmeter's skins.
+    /// Everything else of other programs that shows something, such as widgets.
     pub others: Vec<(isize, IRect)>,
     /// Those among them that belong to the desktop, where icons have to make room for them.
     pub skins: Vec<IRect>,
@@ -33,6 +34,8 @@ pub struct Desk {
     /// Somebody keeps all of this up to date.
     pub kept: bool,
     known: HashMap<isize, (u32, String)>,
+    /// Whether the program with this number makes widgets.
+    makers: HashMap<u32, bool>,
     /// Windows whose program asked for them not to have a taskbar button.
     unlisted: HashSet<isize>,
 }
@@ -55,12 +58,11 @@ fn shows(h: HWND) -> Option<IRect> {
     }
 }
 
-/// Whether a window is a piece of Rainmeter's. Some fill the screen with next to nothing, which is no reason
-/// for icons to go anywhere. Those on the desktop are in front of everything while "Show desktop" is on.
-fn is_skin(h: HWND, r: &IRect) -> bool {
+/// Whether a window of this size can be a widget. Some fill the screen with next to nothing, which is no
+/// reason for icons to go anywhere.
+fn fits_widget(r: &IRect) -> bool {
     let (w, t) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-    let small = r.w() as i64 * r.h() as i64 * 2 < w as i64 * t as i64;
-    small && r.w() >= 24 && r.h() >= 24 && class_name(h) == "RainmeterMeterWindow"
+    r.w() >= 24 && r.h() >= 24 && (r.w() as i64 * r.h() as i64 * 2) < w as i64 * t as i64
 }
 
 /// How the open windows differ from the last time.
@@ -90,7 +92,16 @@ impl Desk {
         }
         let mut hs = found.0;
         self.others = found.1;
-        self.skins = self.others.iter().filter(|o| is_skin(hw(o.0), &o.1)).map(|o| o.1).collect();
+        // Those of Rainmeter are in front of everything while "Show desktop" is on, so that says nothing.
+        let (makers, mut there) = (&mut self.makers, HashSet::new());
+        let mut skin = |h: HWND| {
+            let pid = window_pid(h).0;
+            there.insert(pid);
+            class_name(h) == "RainmeterMeterWindow"
+                || *makers.entry(pid).or_insert_with(|| process_path(pid).is_some_and(|p| makes_widgets(&p)))
+        };
+        self.skins = self.others.iter().filter(|o| fits_widget(&o.1) && skin(hw(o.0))).map(|o| o.1).collect();
+        self.makers.retain(|p, _| there.contains(p));
         self.alive = super::desktop::alive();
         self.kept = true;
         self.unlisted.retain(|h| unsafe { IsWindow(Some(hw(*h))).as_bool() });

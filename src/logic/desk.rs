@@ -81,6 +81,14 @@ impl Grid {
     }
 }
 
+/// Whether a program puts widgets on the desktop, going by the path of its file. Rainmeter's have a name of
+/// their own, so they are not in here. Gadgets, which Windows 7 had and GadgetPack brings back, all belong to
+/// the sidebar.
+pub fn makes_widgets(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or_default();
+    ["sidebar.exe", "xwidget.exe"].iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
 /// Cells that something else on the desktop lies over, such as a clock or a list of tasks.
 pub fn shaded(grids: &[Grid], by: &[IRect]) -> HashSet<Spot> {
     let cells = grids.iter().enumerate().flat_map(|(i, g)| (0..g.cols).flat_map(move |c| (0..g.rows).map(move |r| (spot(i, c, r), g))));
@@ -313,6 +321,16 @@ mod tests {
 
     fn grid() -> Grid {
         Grid::new(irect(0, 30, 1920, 999), 1.0, 64.0)
+    }
+
+    #[test]
+    fn widgets_are_known_by_their_program() {
+        assert!(makes_widgets(r"C:\Program Files\Windows Sidebar\sidebar.exe"));
+        assert!(makes_widgets(r"C:\Program Files (x86)\XWidget\XWidget.EXE"));
+        // Windows' own board of widgets slides in over everything, and out again.
+        assert!(!makes_widgets(r"C:\Program Files\WindowsApps\MicrosoftWindows.Client.WebExperience\Dashboard\Widgets.exe"));
+        assert!(!makes_widgets(r"C:\Tools\mysidebar.exe"));
+        assert!(!makes_widgets(""));
     }
 
     #[test]
