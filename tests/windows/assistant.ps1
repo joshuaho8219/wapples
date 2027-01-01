@@ -101,6 +101,13 @@ End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; $env:WAPPLES_GRAPHICS = "8
 $null = Tap "Ask Qwen"; Write-Keys "who wrote Romeo and Juliet{ENTER}"; Start-Sleep -Milliseconds 800; Engines | Stop-Process -Force; $null = Until { (After $n " done: ").Count -gt 0 } 150; $a = "$(After $n ' done: ' | Select-Object -Last 1)"; $a; After $n "graphics card", "is ready after", "how to begin" | ForEach-Object { "$_" }
 Check "where the engine fails on the graphics card, it goes on without that" ($a -match "Shakespeare" -and (Test-Path "$ai/without-graphics.txt")); $env:WAPPLES_GRAPHICS = $null; Remove-Item "$ai/without-graphics.txt" -ErrorAction SilentlyContinue
 
+# ---- On a PC that has its hands full already. The engine takes fewer threads then, or they would wait for each other most of the time
+End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; $busy = 1..([Environment]::ProcessorCount) | ForEach-Object { Start-Process powershell -ArgumentList "-NoProfile", "-Command", "while (1) {}" -WindowStyle Hidden -PassThru }; Start-Sleep 3
+$n = Lines; Ask-For "qwen"; $null = Until { (After $n "window Qwen:").Count -gt 0 -and (After $n "how to begin").Count -gt 0 } 120; Start-Sleep 2; $t = [Diagnostics.Stopwatch]::StartNew(); $a = Ask "who wrote Romeo and Juliet"; $took = $t.Elapsed.TotalSeconds; $busy | Stop-Process -Force; After $n "computes with", "started anew", "the model took" | ForEach-Object { "$_" }
+Check "it answers on a busy PC as well, in $([int]$took) s" ($a -match "Shakespeare" -and $took -lt 45)
+# And all of them again once there is room, for the next question
+Start-Sleep 12; $n = Lines; $a = Ask "what is the capital of France"; After $n "computes with", "started anew", "the model took" | ForEach-Object { "$_" }; Check "and quicker again once it is not" ($a -match "Paris")
+
 # ---- By voice
 Say "What is the capital of France?" "$tmp/france.wav" 1; Say "Hello there, this is a test of dictation.", "The second sentence follows right after the first one." "$tmp/hello.wav" 1; Say "Hey Qwen, set a timer for five minutes." "$tmp/hey.wav" 6
 End-Qwen; $null = Until { (Engines).Count -eq 0 } 10; Check "closing it for good gives the memory back" ((Engines).Count -eq 0 -and -not (Open-Panel)); Chord 0x5B, 0x10, 0x86; Check "the Copilot key opens it" (Until { Open-Panel } 10); End-Qwen

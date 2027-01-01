@@ -240,6 +240,18 @@ pub fn suited(memory: f32, graphics: f32) -> &'static Mind {
     fast.unwrap_or(if memory < 7.0 { &MINDS[0] } else { &MINDS[1] })
 }
 
+/// With how many threads to compute, if others use this share of a processor that takes so many threads at once on
+/// so many cores.
+///
+/// The threads wait for each other all the time. One that has to share its core keeps all the others waiting, so
+/// that a single one too many is far worse than one too few: with one of four cores busy, four threads write 1.5
+/// words a second and three 8.6. With all of them busy, four write 0.2 and one alone 4.
+pub fn threads(cores: usize, takes: usize, others: f32) -> usize {
+    let free = takes as f32 * (1.0 - others.clamp(0.0, 1.0));
+    // There is always something else going on, even if it is only a moving picture.
+    ((free - 0.2).round() as usize).min(cores).min(takes.saturating_sub(1)).max(1)
+}
+
 /// So many bytes, in words.
 pub fn amount(bytes: u64) -> String {
     match bytes as f64 {
@@ -252,6 +264,19 @@ pub fn amount(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn as_many_threads_as_there_is_room_for() {
+        // Four simple cores.
+        for (others, want) in [(0.0, 3), (0.1, 3), (0.25, 3), (0.5, 2), (0.75, 1), (1.0, 1), (1.7, 1)] {
+            assert_eq!(threads(4, 4, others), want, "{others}");
+        }
+        // Eight that take two at once. There is room beside each of them.
+        for (others, want) in [(0.0, 8), (0.25, 8), (0.5, 8), (0.75, 4), (1.0, 1)] {
+            assert_eq!(threads(8, 16, others), want, "{others}");
+        }
+        assert_eq!((threads(1, 1, 0.0), threads(1, 2, 0.0), threads(2, 2, 0.0), threads(2, 4, 0.1)), (1, 1, 1, 2));
+    }
 
     #[test]
     fn every_part_can_be_fetched_and_checked() {

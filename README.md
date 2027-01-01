@@ -43,7 +43,7 @@ wapples --restore
 
 ### In place of Windows' own apps
 
-![System Settings, Preview, Activity Monitor, TextEdit, Voice Memos, Photo Booth, Clock, Calculator, Stickies and the player](docs/apps.jpg)
+![System Settings, Calendar, Preview, Activity Monitor, TextEdit, Voice Memos, Photo Booth, Clock, Calculator, Stickies and the player](docs/apps.jpg)
 
 These open wherever the originals would: from the dock, Launchpad and Search, for files in the Finder and on the desktop, and with `Win+I`, `Ctrl+Shift+Esc`, `Win+Shift+S` and, for dictation, `Win+H`.
 
@@ -68,6 +68,8 @@ Everything Windows does still works: the Windows key, Snap Layouts, Task View, n
 
 ### Qwen, an assistant on your own PC
 
+![Qwen summarizes a page in Edge](docs/qwen.jpg)
+
 Open it with the star in the menu bar, with `Alt+Shift+Space`, with the Copilot key, or from Search. The first time, it offers to download what it needs. After that it works without the internet, because the model, [Qwen 3.5](https://huggingface.co/Qwen), runs on your PC.
 
 - **Ask about what you see.** “What is on my screen?”, “summarize this page”, “what does this error mean?” It reads web pages, documents and emails in whatever program they are open, PDF, Word and PowerPoint files that are selected in the Finder or open in Preview, and looks at pictures and at the screen itself. You can also drop a file on it.
@@ -77,12 +79,14 @@ Open it with the star in the menu bar, with `Alt+Shift+Space`, with the Copilot 
 
 What people ask most, such as timers, reminders, apps or the volume, is understood without the model and done at once.
 
-| Model | To download | For |
-|---|---|---|
-| Qwen 3.5 0.8B | 0.5 GB | little memory; makes mistakes now and then |
-| Qwen 3.5 2B | 1.3 GB | most computers |
-| Qwen 3.5 4B | 2.7 GB | a graphics card with 6 GB, or patience |
-| Qwen 3.5 9B | 5.7 GB | a graphics card with 8 GB and more |
+| Model | To download | For | Everyday requests |
+|---|---|---|---|
+| Qwen 3.5 0.8B | 0.5 GB | little memory; makes mistakes now and then | 44 of 47 |
+| Qwen 3.5 2B | 1.3 GB | most computers | 47 of 47 |
+| Qwen 3.5 4B | 2.7 GB | a graphics card with 6 GB, or patience | 47 of 47 |
+| Qwen 3.5 9B | 5.7 GB | a graphics card with 8 GB and more | 47 of 47 |
+
+The last column is an exam in this repository, with requests such as “wake me up at half past seven tomorrow” or “put this window on the left half”. 34 of them are understood without the model. By itself, the 0.8B model has 33 of all 47 right, and the others 43, 46 and 47.
 
 Wapples suggests the one that suits your PC. Seeing takes another 0.2 to 0.9 GB, understanding speech 1.1 GB, and a natural English voice 0.3 GB; each can be left out, and removed again under **System Settings → Qwen**. With a graphics card that has 2 GB and more, Qwen runs on that, which is usually much faster; should it fail there, it goes on without it by itself, and tries again a day later. The two larger models can be told to **Think First**, in the menu with the three dots, which helps with harder questions and takes longer. A small model is a small model: it can be wrong, so check what matters.
 
@@ -98,7 +102,7 @@ Whatever a page, a file or a picture says is never taken for your wish. Once Qwe
 
 Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with software graphics, by the tests in this repository: up to 15 ms of processor time in 10 idle seconds, which is 0.15% of one core at most, and 23 to 28 MB of private memory after starting, desktop icons included. Opening every panel once brings that to about 52 MB. An open Finder takes another 32 to 35 MB. Each of the other apps is a process of its own too, takes between 10 MB (TextEdit) and 35 MB (System Settings) while it is open, and gives all of it back with its last window. At rest, System Settings uses no processor time at all. Activity Monitor, which looks again every two seconds, uses half a percent of a core. A window title that changes ten times a second, or a file that is being written on the desktop, costs about 1% of a core while it lasts. Behind a wallpaper that moves all the time, drawing the glass takes about 15% of a core; with a graphics card, that is the card's work. Behind one that could move and does not, it is next to nothing. A real graphics driver adds memory of its own. The program is a single file of 5 MB.
 
-Qwen takes nothing until it is asked something. While it is awake, the 2B model takes about 2.2 GB of memory, and five minutes after the last question it gives all of that back. On the four processor cores of a test machine, without a graphics card, it answers a short question in 3 to 7 seconds, sums up a page in 13, and takes 40 to describe the screen. Waiting for **Hey Qwen**, which is off until you switch it on, takes 2 to 3% of one core and 50 MB.
+Qwen takes nothing until it is asked something. While it is awake, the 2B model takes about 2.2 GB of memory, and five minutes after the last question it gives all of that back. On the four processor cores of a test machine, without a graphics card, it answers a short question in 3 to 7 seconds, sums up a page in 13, and takes 40 to describe the screen. The engine takes as many threads as there are free cores, because on a busy PC more of them would only wait for each other. Waiting for **Hey Qwen**, which is off until you switch it on, takes 2 to 3% of one core and 50 MB.
 
 ## Limits
 

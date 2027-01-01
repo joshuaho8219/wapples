@@ -38,6 +38,8 @@ pub struct Engine {
     ready: bool,
     /// It computes on the graphics card.
     card: bool,
+    /// With how many threads it computes.
+    threads: usize,
 }
 
 impl Engine {
@@ -46,7 +48,16 @@ impl Engine {
         // For tests where the engine itself does not run: one that runs elsewhere, by its port and the word it wants.
         if let Some((port, key)) = std::env::var("WAPPLES_ENGINE").ok().as_deref().and_then(|e| e.split_once(':')) {
             let port = port.parse().unwrap_or(0);
-            return Ok(Engine { child: None, _job: None, port, key: key.into(), begun: Instant::now(), ready: false, card: false });
+            return Ok(Engine {
+                child: None,
+                _job: None,
+                port,
+                key: key.into(),
+                begun: Instant::now(),
+                ready: false,
+                card: false,
+                threads: 0,
+            });
         }
         let (home, files) = (store::place(&ENGINE), store::place(model));
         // Whoever is asked for a free one gets one.
@@ -83,16 +94,33 @@ impl Engine {
         if !card {
             c.args(["--device", "none"]);
         }
+        // What others are doing at the moment shows within a moment.
+        let before = spent(None);
+        std::thread::sleep(Duration::from_millis(150));
+        let others = spent(None).others(&before, 0.1).unwrap_or(0.0);
+        let threads = fitting(others);
+        c.args(["-t", &threads.to_string()]);
+        if crate::log::verbose() {
+            crate::log!("{role:?} computes with {threads} threads, while others use {:.0}% of the processor", others * 100.0);
+        }
         let log = store::folder().join(format!("{role:?}.log").to_lowercase());
         let log = crate::log::verbose().then(|| std::fs::File::create(log).ok()).flatten();
         let out = || log.as_ref().and_then(|f| f.try_clone().ok()).map_or(Stdio::null(), Stdio::from);
         c.stdin(Stdio::null()).stdout(out()).stderr(out());
-        // Whatever the user is doing comes first.
-        c.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0);
+        // Whatever the user is doing comes first. But where nothing is left over, it would never get its turn.
+        let rank = if others > 0.6 { NORMAL_PRIORITY_CLASS } else { BELOW_NORMAL_PRIORITY_CLASS };
+        c.creation_flags(CREATE_NO_WINDOW.0 | rank.0);
         let job = Job::new()?;
         let child = c.spawn()?;
         job.add(HANDLE(child.as_raw_handle() as _))?;
-        Ok(Engine { child: Some(child), _job: Some(job), port, key, begun: Instant::now(), ready: false, card })
+        Ok(Engine { child: Some(child), _job: Some(job), port, key, begun: Instant::now(), ready: false, card, threads })
+    }
+
+    /// Whether another one would do much better by now, because there is much less or more room on the processor than
+    /// there was when this one was started.
+    pub fn misfit(&self, others: f32) -> bool {
+        let want = fitting(others);
+        !self.card && self.threads > 0 && (want * 4 <= self.threads * 3 || want * 2 >= self.threads * 3)
     }
 
     /// Whether it has failed on the graphics card: some drivers end whoever asks them to compute something, and
@@ -197,6 +225,70 @@ impl Drop for Job {
 }
 
 // ---- The computer ---------------------------------------------------------------------------------
+
+/// How many cores there are, and how many threads they take at the same time.
+fn cores() -> (usize, usize) {
+    use windows::Win32::System::SystemInformation::*;
+    let takes = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let mut size = 0;
+    unsafe {
+        let _ = GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut size);
+        let mut all = vec![0u64; size as usize / 8 + 1];
+        if size == 0 || GetLogicalProcessorInformationEx(RelationProcessorCore, Some(all.as_mut_ptr() as _), &mut size).is_err() {
+            return (takes, takes);
+        }
+        // Each of them begins with what it is about, and how long it is.
+        let (from, mut at, mut n) = (all.as_ptr() as *const u8, 0, 0);
+        while at + 8 <= size as usize {
+            match (from.add(at + 4) as *const u32).read_unaligned() as usize {
+                0 => break,
+                long => at += long,
+            }
+            n += 1;
+        }
+        (n.clamp(1, takes), takes)
+    }
+}
+
+/// With how many threads to compute while others use this share of the processor.
+fn fitting(others: f32) -> usize {
+    let (cores, takes) = cores();
+    threads(cores, takes, others)
+}
+
+/// What the processor has done since the computer was started: all of its time, how much of that it was busy, and
+/// how much for us.
+#[derive(Clone, Copy, Debug)]
+pub struct Spent {
+    all: u64,
+    busy: u64,
+    ours: u64,
+}
+
+/// Look at that now. What an engine takes counts as ours.
+pub fn spent(e: Option<&Engine>) -> Spent {
+    let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+    let of = |process: HANDLE| unsafe {
+        let (mut a, mut b, mut k, mut u) = Default::default();
+        GetProcessTimes(process, &mut a, &mut b, &mut k, &mut u).map_or(0, |_| n(k) + n(u))
+    };
+    let (mut i, mut k, mut u) = Default::default();
+    unsafe {
+        let _ = GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u));
+        let engine = e.and_then(|e| e.child.as_ref()).map_or(0, |c| of(HANDLE(c.as_raw_handle() as _)));
+        // The time in which there is nothing to do counts as the system's.
+        Spent { all: n(k) + n(u), busy: (n(k) + n(u)).saturating_sub(n(i)), ours: of(GetCurrentProcess()) + engine }
+    }
+}
+
+impl Spent {
+    /// The share of the processor that others have used since then, if that was so many seconds ago.
+    pub fn others(&self, then: &Spent, least: f32) -> Option<f32> {
+        let (all, busy) = (self.all.checked_sub(then.all)?, self.busy.checked_sub(then.busy)?);
+        let ours = self.ours.saturating_sub(then.ours);
+        (all as f32 / 1e7 / cores().1 as f32 >= least).then(|| busy.saturating_sub(ours) as f32 / all.max(1) as f32)
+    }
+}
 
 /// Memory in gigabytes.
 pub fn memory() -> f32 {

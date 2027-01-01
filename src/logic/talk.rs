@@ -24,6 +24,15 @@ pub enum Said {
     Came(String, String),
 }
 
+impl Said {
+    fn long(&self) -> usize {
+        match self {
+            Said::User(t) | Said::Came(_, t) => t.len(),
+            Said::Model(t, calls) => t.len() + calls.iter().map(|c| c.name.len() + c.args.len()).sum::<usize>(),
+        }
+    }
+}
+
 /// What the model is told to begin with. It stays the same all the time, because the model remembers how it
 /// begins, and only has to read what is new.
 const RULES: &str = "You are Qwen, the assistant built into the desktop of this PC. You run entirely on this PC and \
@@ -68,19 +77,20 @@ impl Talk {
         self.said.push(Said::User(if now.is_empty() { text.to_string() } else { format!("({now})\n{text}") }));
     }
 
+    /// How long the conversation is, in letters.
+    pub fn long(&self) -> usize {
+        self.said.iter().map(Said::long).sum()
+    }
+
     /// Forget the first half of a conversation that has become too long for the model. What is left begins with
     /// something the user said.
     pub fn shorten(&mut self, longest: usize) {
-        let len = |s: &Said| match s {
-            Said::User(t) | Said::Came(_, t) => t.len(),
-            Said::Model(t, calls) => t.len() + calls.iter().map(|c| c.name.len() + c.args.len()).sum::<usize>(),
-        };
-        if self.said.iter().map(len).sum::<usize>() <= longest {
+        if self.long() <= longest {
             return;
         }
         let (mut from, mut sum) = (self.said.len(), 0);
         for (i, s) in self.said.iter().enumerate().rev() {
-            sum += len(s);
+            sum += s.long();
             if sum > longest / 2 && from < self.said.len() {
                 break;
             }
@@ -1030,25 +1040,9 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
         }
     }
 
-    /// With a real model, if there is one: `WAPPLES_MODEL=port:key cargo test --lib real_model -- --nocapture`.
-    /// Small ones are wrong now and then, so this only has to go well most of the time.
-    #[test]
-    fn a_real_model_does_what_it_is_told() {
-        let Ok(at) = std::env::var("WAPPLES_MODEL") else { return };
-        let (port, key) = at.split_once(':').unwrap();
-        let thinking = std::env::var_os("WAPPLES_THINK").is_some();
-        let ask = |t: &Talk| {
-            let (mut a, begun) = (Answer::default(), std::time::Instant::now());
-            let body = t.request(Manner { thinking, ..Default::default() });
-            let stop = std::sync::atomic::AtomicBool::new(false);
-            let s = crate::logic::wire::ask(port.parse().unwrap(), key, "/v1/chat/completions", Some(&body), &stop, &mut |b| {
-                a.take(b);
-            });
-            a.end();
-            assert_eq!(s.unwrap(), 200, "{:?}", a.error);
-            (a, begun.elapsed().as_secs_f32())
-        };
-        let all: [(&str, Option<Deed>); 47] = [
+    /// What people ask for every day, and what should be done then. Nothing for a question to answer.
+    fn exam() -> [(&'static str, Option<Deed>); 47] {
+        [
             ("turn on dark mode", Some(Deed::Dark(true))),
             ("switch back to light mode", Some(Deed::Dark(false))),
             ("open spotify", Some(Deed::App("spotify".into()))),
@@ -1105,10 +1099,13 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
             ("what is the capital of France?", None),
             ("explain photosynthesis in two sentences", None),
             ("translate 'good morning' into French", None),
-        ];
+        ]
+    }
+
+    fn right(got: &Option<Deed>, want: &Option<Deed>) -> bool {
         let day = |d: &str| crate::logic::when::date(d, 20_819);
         // What is not written down here may be anything, such as the words of a note.
-        let right = |got: &Option<Deed>, want: &Option<Deed>| match (got, want) {
+        match (got, want) {
             (Some(Deed::Timer(a, _)), Some(Deed::Timer(b, _))) => a == b,
             (Some(Deed::Alarm(a, b, _)), Some(Deed::Alarm(c, d, _))) => (a, b) == (c, d),
             (Some(Deed::App(a)), Some(Deed::App(b))) => b.is_empty() || a.to_lowercase().contains(b.as_str()),
@@ -1125,8 +1122,43 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
             (Some(Deed::Note(_)), Some(Deed::Note(_))) => true,
             (Some(Deed::Web(_)), Some(Deed::Web(_))) => true,
             _ => got == want,
+        }
+    }
+
+    #[test]
+    fn much_of_the_exam_needs_no_model() {
+        let plain = |q: &str| crate::logic::phrases::plain(q, 13 * 60 + 5);
+        let got: Vec<_> = exam().into_iter().map(|(q, want)| (q, plain(q), want)).filter(|(_, got, _)| got.is_some()).collect();
+        for (q, got, want) in &got {
+            assert!(right(got, want), "{q} -> {got:?}");
+        }
+        println!("{} of {} are understood without a model", got.len(), exam().len());
+        for (q, _) in exam().iter().filter(|(q, _)| plain(q).is_none()) {
+            println!("left: {q}");
+        }
+        assert!(got.len() >= 20, "{}", got.len());
+    }
+
+    /// With a real model, if there is one: `WAPPLES_MODEL=port:key cargo test --lib real_model -- --nocapture`.
+    /// Small ones are wrong now and then, so this only has to go well most of the time.
+    #[test]
+    fn a_real_model_does_what_it_is_told() {
+        let Ok(at) = std::env::var("WAPPLES_MODEL") else { return };
+        let (port, key) = at.split_once(':').unwrap();
+        let thinking = std::env::var_os("WAPPLES_THINK").is_some();
+        let ask = |t: &Talk| {
+            let (mut a, begun) = (Answer::default(), std::time::Instant::now());
+            let body = t.request(Manner { thinking, ..Default::default() });
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let s = crate::logic::wire::ask(port.parse().unwrap(), key, "/v1/chat/completions", Some(&body), &stop, &mut |b| {
+                a.take(b);
+            });
+            a.end();
+            assert_eq!(s.unwrap(), 200, "{:?}", a.error);
+            (a, begun.elapsed().as_secs_f32())
         };
         let (mut good, mut time, mut after) = (0, vec![], false);
+        let all = exam();
         for (q, want) in &all {
             let mut t = Talk::default();
             t.user("It is Friday, January 1, 2027, 1:05 PM.", q);

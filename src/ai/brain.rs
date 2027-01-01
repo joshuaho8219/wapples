@@ -89,6 +89,7 @@ impl Brain {
             foreign: false,
             count: 0,
             did: false,
+            spent: engine::spent(None),
             used: Instant::now(),
         };
         let _ = std::thread::Builder::new().name("wapples-brain".into()).spawn(move || it.live());
@@ -168,6 +169,8 @@ struct Thinker {
     count: u32,
     /// Something has been done since the last one.
     did: bool,
+    /// What the processor had done when there was nothing to do here for the last time.
+    spent: engine::Spent,
     used: Instant,
 }
 
@@ -228,6 +231,7 @@ impl Thinker {
     /// Nobody wants anything at the moment: get ready for when they do, and give the memory back once nobody has
     /// in a while.
     fn rest(&mut self) {
+        self.look_busy();
         if let Some(r) = self.run.as_mut().filter(|r| !r.ready) {
             match r.engine.ready() {
                 Ok(true) => self.up(),
@@ -276,6 +280,22 @@ impl Thinker {
         fell
     }
 
+    /// Remember what the processor has done until now, to tell later what it has done since.
+    fn look_busy(&mut self) {
+        self.spent = engine::spent(self.run.as_ref().map(|r| &r.engine));
+    }
+
+    /// The engine takes as many threads as there was room for when it was started. If that has changed a lot, another
+    /// one does much better, unless it would have to read a long conversation again.
+    fn fit(&mut self) {
+        let Some(r) = self.run.as_ref().filter(|r| r.ready) else { return };
+        let others = engine::spent(Some(&r.engine)).others(&self.spent, 0.4);
+        if let Some(o) = others.filter(|o| r.engine.misfit(*o) && self.talk.long() < 6000) {
+            crate::log!("others use {:.0}% of the processor now, so the engine is started anew", o * 100.0);
+            self.run = None;
+        }
+    }
+
     fn order(&mut self, o: Order) {
         let before = self.talk.said.clone();
         self.did = false;
@@ -302,6 +322,7 @@ impl Thinker {
             // It was done without a model, so there is nothing to keep this process for.
             self.out.tell(News::Asleep);
         }
+        self.look_busy();
     }
 
     /// Nothing comes of orders that only change something here.
@@ -355,6 +376,7 @@ impl Thinker {
 
     /// Have the model ready.
     fn wake(&mut self) -> Done<()> {
+        self.fit();
         self.start()?;
         let r = self.run.as_mut().ok_or("The model is not running")?;
         if !r.ready {
