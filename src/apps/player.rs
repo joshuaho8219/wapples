@@ -102,7 +102,7 @@ fn prefs_path() -> std::path::PathBuf {
 }
 
 /// "1:02:03" or "2:03".
-fn clock(s: f64) -> String {
+pub(super) fn clock(s: f64) -> String {
     let s = s.max(0.0) as u64;
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
@@ -337,7 +337,7 @@ impl Player {
 fn track(ui: &mut Ui, id: Id, r: Rect, name: &str, v: f32) -> Option<f32> {
     let t = ui.touch(id, r, name);
     let l = rect(r.x + 6.0, r.cy() - 2.0, r.w - 12.0, 4.0);
-    let moved = t.down.then(|| clamp01((ui.st.pos.0 - l.x) / l.w));
+    let moved = (t.down || t.clicked).then(|| clamp01((ui.st.pos.0 - l.x) / l.w));
     let v = clamp01(moved.unwrap_or(v));
     ui.c.fill_round(l, 2.0, Color::WHITE.alpha(0.25));
     ui.c.fill_round(rect(l.x, l.y, l.w * v, l.h), 2.0, Color::WHITE.alpha(0.9));

@@ -53,6 +53,8 @@ These open wherever the originals would: from the dock, Launchpad and Search, fo
 | **Activity Monitor** | Task Manager | What is running and how busy it is, with graphs, and a way to end it. |
 | **Clock** | Clock | World clock, alarms, stopwatch and timers. Alarms ring while Wapples runs, whether the window is open or not. |
 | **Calculator** | Calculator | Basic and scientific, with a tape of past results. |
+| **Voice Memos** | Sound Recorder | Records from the microphone, with the sound as a picture to jump about in. Shows what Sound Recorder recorded as well. |
+| **Photo Booth** | Camera | Photos and movies from the camera, with a countdown. |
 | **Stickies** | Sticky Notes | Colored notes that save themselves. |
 
 The originals are still there: right-click one of these in the dock to open the app it stands in for, or switch any of them off under **System Settings → General → Wapples**. Windows Terminal is offered colors to match, for as long as Wapples runs.
@@ -71,7 +73,7 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 
 ## Limits
 
-- Apart from the nine above and File Explorer, only the frame around an app changes. What is inside, such as in Paint, Edge, the Store or Outlook, keeps its own look, because changing that would mean putting code into other programs.
+- Apart from the eleven above and File Explorer, only the frame around an app changes. What is inside, such as in Paint, Edge, the Store or Outlook, keeps its own look, because changing that would mean putting code into other programs.
 - The Mac-style apps do what most people need, not everything the originals do. There is no screen recording, no photo library and no tabs in TextEdit, for example. Notes from Sticky Notes and alarms from Windows' Clock are not brought over.
 - Some settings can only be changed by Windows itself, such as updates, accounts, privacy and night light. System Settings shows what it can, and opens the right page in Windows for the rest.
 - Files and links opened by other programs still go to whatever Windows has chosen for them.
@@ -106,4 +108,4 @@ From Linux, install `mingw-w64` and add `--target x86_64-pc-windows-gnu`.
 
 The interface typeface is [Inter](https://github.com/rsms/inter) by The Inter Project Authors, under the SIL Open Font License 1.1 ([license](assets/fonts/OFL.txt)).
 
-Wapples is an independent project, not made by or connected with Apple or Microsoft. Finder, Launchpad, TextEdit, Preview, QuickTime Player, Activity Monitor, Stickies and System Settings are Apple's names for its own programs.
+Wapples is an independent project, not made by or connected with Apple or Microsoft. Finder, Launchpad, TextEdit, Preview, QuickTime Player, Photo Booth, Voice Memos, Activity Monitor, Stickies and System Settings are Apple's names for its own programs.

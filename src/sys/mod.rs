@@ -27,6 +27,7 @@ pub mod pdf;
 pub mod picture;
 pub mod power;
 pub mod preview;
+pub mod record;
 pub mod reg;
 pub mod services;
 pub mod share;

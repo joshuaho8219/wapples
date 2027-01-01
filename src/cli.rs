@@ -21,7 +21,8 @@ Wapples - a liquid-glass desktop for Windows
   wapples --overview   show all windows
   wapples --files DIR  open a folder in the Finder
   wapples --app NAME   open one of the apps: settings, textedit, preview, player,
-                       calculator, activity, clock, screenshot or stickies. A file
+                       calculator, activity, clock, screenshot, recorder,
+                       camera or stickies. A file
                        to open can follow.
 ";
 

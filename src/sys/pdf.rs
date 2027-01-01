@@ -119,12 +119,21 @@ fn load(path: &str, password: Option<&str>) -> Result<PdfDocument> {
 }
 
 fn draw(doc: &PdfDocument, n: u32, width: u32) -> Result<Pixels> {
+    // Written down and read again at once, so there is no point in making it small.
+    draw_as(doc, n, width, true).or_else(|e| {
+        crate::log!("page {n}: {e}");
+        draw_as(doc, n, width, false)
+    })
+}
+
+fn draw_as(doc: &PdfDocument, n: u32, width: u32, plain: bool) -> Result<Pixels> {
     let page = doc.GetPage(n)?;
     let st = InMemoryRandomAccessStream::new()?;
     let o = PdfPageRenderOptions::new()?;
     o.SetDestinationWidth(width)?;
-    // Written down and read again at once, so there is no point in making it small.
-    o.SetBitmapEncoderId(windows::Win32::Graphics::Imaging::GUID_ContainerFormatBmp)?;
+    if plain {
+        o.SetBitmapEncoderId(windows::Graphics::Imaging::BitmapEncoder::BmpEncoderId()?)?;
+    }
     page.RenderWithOptionsToStreamAsync(&st.cast::<IRandomAccessStream>()?, &o)?.join()?;
     let n = st.Size()? as u32;
     let r = DataReader::CreateDataReader(&st.GetInputStreamAt(0)?)?;

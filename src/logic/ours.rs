@@ -17,7 +17,7 @@ pub struct Ours {
     pub many: bool,
 }
 
-pub const ALL: [Ours; 9] = [
+pub const ALL: [Ours; 11] = [
     Ours {
         id: "settings",
         name: "System Settings",
@@ -80,6 +80,24 @@ pub const ALL: [Ours; 9] = [
         of: "Snipping Tool",
         exes: &["snippingtool.exe"],
         packages: &["microsoft.screensketch_"],
+        many: false,
+    },
+    Ours {
+        id: "camera",
+        name: "Photo Booth",
+        icon: Icon::Camera,
+        of: "Camera",
+        exes: &[],
+        packages: &["microsoft.windowscamera_"],
+        many: false,
+    },
+    Ours {
+        id: "recorder",
+        name: "Voice Memos",
+        icon: Icon::Voice,
+        of: "Sound Recorder",
+        exes: &["soundrecorder.exe"],
+        packages: &["microsoft.windowssoundrecorder_"],
         many: false,
     },
     Ours {

@@ -105,6 +105,10 @@ public static class U {
   public static int Lag(IntPtr w, IntPtr strip) { RECT f, r; GetWindowRect(strip, out r); DwmGetWindowAttribute(w, 9, out f, 16); return Math.Abs(f.L - r.L); }
   public static IntPtr Surface(string name) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "WapplesSurface", name); }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT p);
+  // What can be seen of a window of ours, without the edges around it that only the pointer finds.
+  public static string Inside(IntPtr h) { RECT r; POINT p; p.X = 0; p.Y = 0; GetClientRect(h, out r); ClientToScreen(h, ref p); return p.X + "," + p.Y + "," + (p.X + r.R) + "," + (p.Y + r.B); }
   // Edges of one of our surfaces, or of a given window.
   public static string Bounds(string name) { return Bounds(name, Surface(name)); }
   public static string Bounds(string name, IntPtr h) { RECT r; GetWindowRect(h, out r); return r.L + "," + r.T + "," + r.R + "," + r.B; }

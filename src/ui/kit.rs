@@ -620,7 +620,8 @@ impl Ui<'_> {
         let t = self.touch(id, r, name);
         let th = self.th;
         let l = rect(r.x + 10.0, r.cy() - 2.5, r.w - 20.0, 5.0);
-        let moved = t.down.then(|| clamp01((self.st.pos.0 - l.x) / l.w));
+        // A short tap can be over before anything is drawn.
+        let moved = (t.down || t.clicked).then(|| clamp01((self.st.pos.0 - l.x) / l.w));
         let v = clamp01(moved.unwrap_or(v));
         self.c.fill_round(l, 2.5, th.fill());
         self.c.fill_round(rect(l.x, l.y, l.w * v, l.h), 2.5, th.accent);
@@ -726,7 +727,7 @@ impl Ui<'_> {
         }
         self.c.symbol(Sym::Search, rect(r.x + 8.0, r.cy() - 7.0, 14.0, 14.0), th.dim());
         let some = !self.st.text(id).is_empty();
-        let mut e = self.field(id, rect(r.x + 27.0, r.y, r.w - if some { 50.0 } else { 36.0 }, r.h), "Search", hint, Style::new(13.0));
+        let mut e = self.field(id, rect(r.x + 27.0, r.y, r.w - if some { 50.0 } else { 36.0 }, r.h), hint, hint, Style::new(13.0));
         if some {
             let b = rect(r.right() - 22.0, r.cy() - 7.0, 14.0, 14.0);
             let t = self.touch(id ^ 0x55aa_0000, b.inset(-3.0, -3.0), "Clear");
@@ -854,6 +855,8 @@ pub struct Pane {
     lights: Option<(Lights, ID2D1Bitmap1)>,
     pub dirty: bool,
     pub closing: bool,
+    /// It has been drawn since what is on it was last put in the log, for the tests to go by.
+    unsaid: bool,
     told: String,
     radius: f32,
 }
@@ -908,6 +911,7 @@ impl Pane {
             lights: None,
             dirty: true,
             closing: false,
+            unsaid: false,
             told: String::new(),
             radius: RADIUS,
         };
@@ -1254,7 +1258,11 @@ impl Pane {
             }
             self.sync_menu();
             self.placed();
-            if !busy && !self.dirty && crate::log::verbose() {
+            self.unsaid = true;
+        }
+        if self.unsaid && !busy && !self.dirty {
+            self.unsaid = false;
+            if crate::log::verbose() {
                 self.report();
             }
         }

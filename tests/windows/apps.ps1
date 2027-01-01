@@ -21,11 +21,11 @@ function Pid-Of($h) { $q = 0; [U]::GetWindowThreadProcessId($h, [ref]$q) | Out-N
 function Reg($path, $name) { (Get-ItemProperty "HKCU:/$path" -ErrorAction SilentlyContinue).$name }
 # Close to a color, as far as a film or a photo can be
 function Like($is, $want, $by = 45) { $a = [int[]]$is.Split(","); $b = [int[]]$want.Split(","); -not (0..2 | Where-Object { [math]::Abs($a[$_] - $b[$_]) -gt $by }) }
-function Middle($h, $x = 0.5, $y = 0.5) { $f = [int[]]([U]::Bounds("", $h).Split(",")); Pixel ([int]($f[0] + ($f[2] - $f[0]) * $x)) ([int]($f[1] + ($f[3] - $f[1]) * $y)) }
+function Middle($h, $x = 0.5, $y = 0.5) { $f = [int[]]([U]::Inside($h).Split(",")); Pixel ([int]($f[0] + ($f[2] - $f[0]) * $x)) ([int]($f[1] + ($f[3] - $f[1]) * $y)) }
 # Many windows on one picture
 $script:cells = @()
 function Keep($h, $label) {
-  $f = [int[]]([U]::Bounds("", $h).Split(",")); $w = $f[2] - $f[0]; $t = $f[3] - $f[1]
+  $f = [int[]]([U]::Inside($h).Split(",")); $w = $f[2] - $f[0]; $t = $f[3] - $f[1]
   $b = New-Object System.Drawing.Bitmap $w, $t; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($f[0], $f[1], 0, 0, $b.Size); $g.Dispose(); $script:cells += $b
 }
 function Sheet($name, $cols = 4, $w = 560) {
@@ -91,7 +91,7 @@ Go "displays" "Resolution"; $x0 = Real-Width; Hit "System Settings" "Resolution"
 if ($ok) { Check "the resolution, and back by itself if nobody can see it" (Until { (Real-Width) -eq $x0 } 22) } else { "the display has no other size to offer" }; Start-Sleep 2
 Go "displays" "Size of text and apps"; $d0 = [U]::GetDpiForWindow((App "settings")); Hit "System Settings" "Size of text and apps"; Start-Sleep 0.6; Key 0x28; Start-Sleep 0.1; Key 0x0D; $ok = Until { [U]::GetDpiForWindow((App "settings")) -ne $d0 } 6; "scale $d0, then $([U]::GetDpiForWindow((App 'settings')))"; Start-Sleep 2; Shot "09-scale"
 if ($ok) { Hit "System Settings" "Size of text and apps"; Start-Sleep 0.8; Key 0x26; Start-Sleep 0.1; Key 0x0D; Check "the size of everything, and back" (Until { [U]::GetDpiForWindow((App "settings")) -eq $d0 } 8); Start-Sleep 2 } else { "Windows offers no other size here"; Key 0x1B }
-$sp.Refresh(); $c = Spent $sp; Start-Sleep 4; "System Settings: $(Memory $sp); $(Since $sp $c) ms of CPU in 4 s"; Check "still there after all that" (-not $sp.HasExited); Shut "settings"
+Go "general" "About"; Start-Sleep 3; $sp.Refresh(); $c = Spent $sp; Start-Sleep 5; $c = Since $sp $c; "System Settings: $(Memory $sp); $c ms of CPU in 5 s"; Check "at rest, it does nothing" ($c -lt 25); Check "still there after all that" (-not $sp.HasExited); Shut "settings"
 
 # ---- TextEdit: what is saved is what was there, and nothing that was typed is lost
 $f = "$docs\letter.txt"; [IO.File]::WriteAllBytes($f, [byte[]](0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes("Dear größe,`r`nsecond line`r`n"))
@@ -129,9 +129,9 @@ New-Pdf "$docs/paper.pdf" "0.9 0.2 0.2", "0.1 0.3 0.8"; $t = Open-App "preview" 
 
 # ---- The player. The film is orange for four seconds, and blue for another four
 function Plays($color, $secs = 15) { $t0 = Get-Date; $ok = Until { Like (Middle (App "player") 0.9 0.3) $color } $secs; Write-Host "$color after $([int]((Get-Date) - $t0).TotalMilliseconds) ms"; $ok }
-$t = Open-App "player" "$PSScriptRoot\film.mp4"; $ok = Plays "240,138,46"; Shot "19-film"; Check "the player plays a film" ($ok -and (Plays "29,78,216" 8)); "in $([U]::Bounds('', $t)), seen $([U]::Frame($t))"; Shut "player"
+$t = Open-App "player" "$PSScriptRoot\film.mp4"; $ok = Plays "240,138,46"; Shot "19-film"; Check "the player plays a film" ($ok -and (Plays "29,78,216" 8)); "in $([U]::Inside($t))"; Shut "player"
 $env:WAPPLES_FILM = "card"; $t = Open-App "player" "$PSScriptRoot\film.mp4"; $ok = Plays "240,138,46"; Shot "19b-film-on-card"; Check "and by way of the graphics card" $ok; Shut "player"; $env:WAPPLES_FILM = ""
-$t = Open-App "player" "$PSScriptRoot\turned.mp4"; $ok = Plays "224,32,32"; Start-Sleep 0.5; Shot "20-film-turned"; $f = Rect $t; $low = Pixel ([int](($f[0] + $f[2]) / 2)) ($f[3] - 7); "turned film in $([U]::Bounds('', $t)), seen $($f -join ','): top $(Middle $t 0.5 0.35), bottom $(Middle $t 0.5 0.6), edge $low"
+$t = Open-App "player" "$PSScriptRoot\turned.mp4"; $ok = Plays "224,32,32"; Start-Sleep 0.5; Shot "20-film-turned"; $f = [int[]]([U]::Inside($t).Split(",")); $low = Pixel ([int](($f[0] + $f[2]) / 2)) ($f[3] - 7); "turned film in $($f -join ','): top $(Middle $t 0.5 0.35), bottom $(Middle $t 0.5 0.6), edge $low"
 Check "one that was taken sideways stands upright" ($ok -and (Like (Middle $t 0.5 0.6) "32,160,32")); Check "and fills its window" (Like $low "32,160,32"); Shut "player"
 
 # ---- Clock: a timer rings, also while the window is closed
@@ -150,6 +150,22 @@ Chord 0x5B, 0x10, 0x53; Until { [U]::Titled("Screenshot") -ne [IntPtr]::Zero } 8
 $ok = Until { (Get-ChildItem $desk -Filter "Screenshot*.png").Count -eq 1 } 6; Start-Sleep 0.8; Shot "28-thumbnail"; $n = Get-ChildItem $desk -Filter "Screenshot*.png" | Select-Object -First 1
 if ($n) { $i = [System.Drawing.Image]::FromFile($n.FullName); "$($n.Name): $($i.Width) x $($i.Height)"; $size = "$($i.Width)x$($i.Height)"; $i.Dispose() }
 Check "and keeps the part that was marked" ($ok -and $size -eq "400x300"); Check "on the clipboard as well" ([System.Windows.Forms.Clipboard]::ContainsImage())
+
+# ---- Voice Memos, which hears a tone here
+$env:WAPPLES_MIC = "tone"; $t = Open-App "recorder"; Hit "Voice Memos" "Record"; Start-Sleep 3; Shot "34-recording"; Hit "Voice Memos" "Done"
+$sounds = "$([Environment]::GetFolderPath('MyDocuments'))\Sound Recordings"; $memo = "$sounds\New Recording.m4a"; $ok = Until { (Test-Path $memo) -and (Get-Item $memo).Length -gt 8000 } 8; Start-Sleep 1.5; Shot "35-memo"
+$long = if ($ok) { (New-Object -ComObject Shell.Application).NameSpace($sounds).ParseName("New Recording.m4a").ExtendedProperty("System.Media.Duration") / 1e7 }; "recorded $long s, $((Get-Item $memo -ErrorAction SilentlyContinue).Length) bytes"
+Check "Voice Memos records" ($ok -and $long -gt 2.5 -and $long -lt 8); Hit "Voice Memos" "Play"; Start-Sleep 4; Shot "36-memo-played"
+Hit "Voice Memos" "Name"; Chord 0x11, 0x41; Write-Keys "Idea{ENTER}"; Check "and renames" (Until { (Test-Path "$sounds\Idea.m4a") -and -not (Test-Path $memo) } 6); Start-Sleep 0.5; Hit "Voice Memos" "Move to Trash"; Check "and throws away" (Until { -not (Test-Path "$sounds\Idea.m4a") } 6); Shut "recorder"
+
+# ---- Photo Booth, which sees the film
+$env:WAPPLES_CAMERA = "$PSScriptRoot\film.mp4"; $roll = "$([Environment]::GetFolderPath('MyPictures'))\Camera Roll"; $t = Open-App "camera"
+$ok = Until { Like (Middle $t 0.9 0.3) "240,138,46" } 12; Shot "37-photo-booth"; Check "Photo Booth shows what the camera sees" $ok; $cp = Get-Process -Id (Pid-Of $t); $c = Spent $cp; Start-Sleep 2; "Photo Booth: $(Memory $cp); $(Since $cp $c) ms of CPU in 2 s"
+Hit "Photo Booth" "Take Photo"; Start-Sleep 1; Shot "38-countdown"; $ok = Until { @(Get-ChildItem $roll -Filter "Photo on*.jpg" -ErrorAction SilentlyContinue).Count -eq 1 } 8; Start-Sleep 1
+$n = Get-ChildItem $roll -Filter "Photo on*.jpg" -ErrorAction SilentlyContinue | Select-Object -First 1; if ($n) { $i = [System.Drawing.Bitmap]::FromFile($n.FullName); $c = $i.GetPixel(20, 20); "$($n.Name): $($i.Width) x $($i.Height), $($c.R),$($c.G),$($c.B)"; $i.Dispose() }; Check "and takes a photo" ($ok -and ((Like "$($c.R),$($c.G),$($c.B)" "240,138,46") -or (Like "$($c.R),$($c.G),$($c.B)" "29,78,216")))
+Hit "Photo Booth" "Movie"; Hit "Photo Booth" "Countdown"; Hit "Photo Booth" "Start Movie"; Start-Sleep 3; Shot "39-movie"; Hit "Photo Booth" "End Movie"; $ok = Until { @(Get-ChildItem $roll -Filter "Movie on*.mp4" -ErrorAction SilentlyContinue | Where-Object Length -gt 5000).Count -ge 1 } 10; Start-Sleep 1
+$n = Get-ChildItem $roll -Filter "Movie on*.mp4" -ErrorAction SilentlyContinue | Select-Object -First 1; $d = if ($n) { (New-Object -ComObject Shell.Application).NameSpace($roll).ParseName($n.Name).ExtendedProperty("System.Media.Duration") / 1e7 }; "$($n.Name): $($n.Length) bytes, $d s"; Check "and a movie" ($ok -and $d -gt 1); Shut "camera"
+if ($n) { $t = Open-App "player" $n.FullName; $ok = Until { $c = Middle $t 0.9 0.3; (Like $c "240,138,46") -or (Like $c "29,78,216") } 12; Shot "40-movie-played"; Check "that plays, the right way up" $ok; Shut "player" }
 
 # ---- Stickies
 Ask-For "stickies"; Until { (App "stickies") -ne [IntPtr]::Zero } 10 | Out-Null; Start-Sleep 1; Write-Keys "Water the orange tree"; Start-Sleep 1.5; Shot "29-stickies"

@@ -6,9 +6,11 @@
 
 pub mod activity;
 pub mod calculator;
+pub mod camera;
 pub mod clock;
 pub mod player;
 pub mod preview;
+pub mod recorder;
 pub mod screenshot;
 pub mod settings;
 pub mod stickies;
@@ -122,6 +124,8 @@ pub fn reload() {
 fn make(o: &'static Ours, cx: &mut Ctx, what: &str) -> Option<Box<dyn App>> {
     Some(match o.id {
         "calculator" => Box::new(calculator::Calculator::new(cx)),
+        "camera" => Box::new(camera::Booth::new(cx)),
+        "recorder" => Box::new(recorder::Recorder::new(cx)),
         "screenshot" => match what.split(':').next() {
             Some("cover") => Box::new(screenshot::Cover::new(cx, what)?),
             Some("wait") => Box::new(screenshot::Wait::new(cx, what)?),
