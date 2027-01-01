@@ -475,6 +475,8 @@ impl App {
                     self.use_wallpaper(&t);
                 }
             }
+            // These belong to the Finder.
+            Tick::FilesReload | Tick::FilesFind | Tick::FilesRename | Tick::FilesSpring => {}
         }
     }
 }

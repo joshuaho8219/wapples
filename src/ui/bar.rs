@@ -420,7 +420,7 @@ impl Bar {
                     match b {
                         Btn::Left => tray::left_click(ic, at),
                         Btn::Right => tray::right_click(ic, at),
-                        Btn::Middle => {}
+                        _ => {}
                     }
                 }
             }

@@ -17,11 +17,19 @@ jobs:
             ~/.cargo/registry
             target
           key: cross-${{ hashFiles('Cargo.lock') }}
-      # A package mirror that hangs should cost seconds, not the job's whole allowance.
+      # The compiler's packages are kept from one run to the next, because the mirrors can be very slow.
+      - uses: actions/cache@v4
+        with:
+          path: ~/debs
+          key: mingw-${{ runner.os }}-1
       - run: |
-          opt="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
-          sudo apt-get $opt update -q && sudo apt-get $opt install -yq --no-install-recommends mingw-w64
-        timeout-minutes: 5
+          if ls ~/debs/*.deb >/dev/null 2>&1 && sudo dpkg -i ~/debs/*.deb; then exit 0; fi
+          mkdir -p ~/debs/partial
+          opt="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Dir::Cache::archives=$HOME/debs"
+          sudo apt-get $opt update -q
+          sudo apt-get $opt install -yq --no-install-recommends gcc-mingw-w64-x86-64-posix
+          sudo chown -R "$USER" ~/debs
+        timeout-minutes: 8
       - run: rustup target add x86_64-pc-windows-gnu
       - run: cargo build --release --target x86_64-pc-windows-gnu
       - uses: actions/upload-artifact@v4

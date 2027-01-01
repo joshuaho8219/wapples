@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::SystemServices::*;
@@ -16,6 +17,7 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const CLASS: PCWSTR = w!("WapplesCore");
+const FINDER_CLASS: PCWSTR = w!("WapplesFinderCore");
 pub const WM_WAKE: u32 = WM_APP + 1;
 
 struct Msgs {
@@ -44,12 +46,34 @@ pub fn set_min_rects(m: HashMap<isize, IRect>) {
     MIN_RECTS.with(|r| *r.borrow_mut() = m);
 }
 
-pub fn create() -> Result<HWND> {
+/// The Finder's own hidden window. It hears about themes and displays, but not about other programs.
+pub fn create_finder() -> Result<HWND> {
+    make(FINDER_CLASS)
+}
+
+fn make(class: PCWSTR) -> Result<HWND> {
     unsafe {
         let inst = crate::ui::window::instance();
-        let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: CLASS, ..Default::default() };
+        let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: class, ..Default::default() };
         RegisterClassW(&wc);
-        let h = CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("Wapples"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)?;
+        CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("Wapples"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
+    }
+}
+
+/// Hand a request to a running Finder. Returns false if there is none.
+pub fn ask_finder(code: u32, text: &str) -> bool {
+    unsafe {
+        let Ok(h) = FindWindowW(FINDER_CLASS, None) else { return false };
+        let _ = AllowSetForegroundWindow(window_pid(h).0);
+        let w = wide(text);
+        let d = COPYDATASTRUCT { dwData: code as usize, cbData: (w.len() * 2) as u32, lpData: w.as_ptr() as *mut _ };
+        send_timeout(h, WM_COPYDATA, 0, &d as *const _ as isize, 3000).is_some()
+    }
+}
+
+pub fn create() -> Result<HWND> {
+    unsafe {
+        let h = make(CLASS)?;
         // Let a second, non-elevated instance reach us even if this one runs as administrator.
         let _ = ChangeWindowMessageFilterEx(h, msgs().command, MSGFLT_ALLOW, None);
         let _ = ChangeWindowMessageFilterEx(h, msgs().taskbar_created, MSGFLT_ALLOW, None);
@@ -96,6 +120,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_SETTINGCHANGE => {
             let what = if lp.0 != 0 { PCWSTR(lp.0 as *const u16).to_string().unwrap_or_default() } else { String::new() };
             push(me, Ev::SettingChange(if what.is_empty() { format!("#{}", wp.0) } else { what }));
+        }
+        WM_COPYDATA => {
+            let d = &*(lp.0 as *const COPYDATASTRUCT);
+            if !d.lpData.is_null() && d.cbData < 1 << 20 {
+                let w = std::slice::from_raw_parts(d.lpData as *const u16, d.cbData as usize / 2);
+                push(me, Ev::Request(d.dwData as u32, from_wide(w)));
+                // Posted, so the main loop wakes up for it.
+                let _ = PostMessageW(Some(h), WM_WAKE, WPARAM(0), LPARAM(0));
+            }
+            return LRESULT(1);
         }
         WM_DWMCOLORIZATIONCOLORCHANGED => push(me, Ev::SettingChange("Accent".into())),
         WM_POWERBROADCAST => {

@@ -13,4 +13,5 @@ pub mod peek;
 pub mod prefs;
 pub mod previews;
 pub mod search;
+pub mod shadow;
 pub mod window;

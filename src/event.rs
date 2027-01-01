@@ -14,6 +14,9 @@ pub enum Btn {
     Left,
     Right,
     Middle,
+    /// The extra buttons on the side of some mice.
+    Back,
+    Ahead,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +37,14 @@ pub enum Ev {
     Dpi(u32),
     /// The window was dragged to a new screen position.
     Moved(i32, i32),
+    /// The window has a new size, or was maximised or restored.
+    Resized,
+    /// Something was chosen from the window's own menu.
+    Command(u32),
+    /// What the window shows has changed on disk.
+    Changed,
+    /// Another copy of the program passed on what it was asked to do.
+    Request(u32, String),
     Close,
     Paint,
     /// Files dragged from another program.
@@ -128,6 +139,10 @@ pub enum Tick {
     BarTip,
     Apply,
     Peek,
+    FilesReload,
+    FilesFind,
+    FilesRename,
+    FilesSpring,
 }
 
 #[derive(Default)]

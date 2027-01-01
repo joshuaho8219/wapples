@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -28,6 +29,9 @@ pub enum Kind {
     Sensor,
     /// An ordinary window with a taskbar presence.
     App,
+    /// The same, and one that Windows can size, snap and maximise. Only the top of its frame is ours
+    /// to draw; the other edges are there, but invisible.
+    Frame,
 }
 
 pub struct Window {
@@ -40,6 +44,10 @@ pub struct Window {
 }
 
 const CLASS: PCWSTR = w!("WapplesSurface");
+/// Windows of the Finder, which belong to another process and count as an app of their own.
+pub const FINDER: PCWSTR = w!("WapplesFinder");
+/// Sent by the shell when a folder being watched has changed.
+pub const WM_CHANGED: u32 = WM_APP + 7;
 
 thread_local! {
     /// Client-pixel strips that drag the window, per window.
@@ -47,6 +55,22 @@ thread_local! {
     static TRACKING: Cell<isize> = const { Cell::new(0) };
     /// Pointer shapes other than the arrow, per window.
     static CURSOR: RefCell<HashMap<isize, PCWSTR>> = RefCell::new(HashMap::new());
+}
+
+thread_local! {
+    /// Called from inside Windows' own loops, such as the one that runs while a window is being
+    /// resized, so that there is something to see in the meantime.
+    static PUMP: Cell<Option<fn()>> = const { Cell::new(None) };
+    static SMALLEST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+}
+
+pub fn set_pump(f: fn()) {
+    PUMP.set(Some(f));
+}
+
+/// The least a `Frame` window can be made, in DIPs.
+pub fn set_smallest(w: i32, h: i32) {
+    SMALLEST.set((w, h));
 }
 
 /// Choose the pointer shown over a window from now on.
@@ -81,6 +105,7 @@ pub fn register() {
             ..Default::default()
         };
         RegisterClassExW(&wc);
+        RegisterClassExW(&WNDCLASSEXW { lpszClassName: FINDER, ..wc });
     }
 }
 
@@ -92,16 +117,20 @@ impl Window {
             Kind::Panel => WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             Kind::Sensor => WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
             Kind::Focus => WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            Kind::App => WS_EX_APPWINDOW,
+            Kind::App | Kind::Frame => WS_EX_APPWINDOW,
         };
         if kind != Kind::Sensor {
             ex |= if comp { WS_EX_NOREDIRECTIONBITMAP } else { WS_EX_LAYERED };
         }
-        let style = if kind == Kind::App { WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX } else { WS_POPUP };
+        let style = match kind {
+            Kind::App => WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+            Kind::Frame => WS_OVERLAPPEDWINDOW,
+            _ => WS_POPUP,
+        };
         unsafe {
             let hwnd = CreateWindowExW(
                 ex,
-                CLASS,
+                if kind == Kind::Frame { FINDER } else { CLASS },
                 &HSTRING::from(title),
                 style,
                 rect.l,
@@ -121,12 +150,21 @@ impl Window {
             }
             // We draw our own shape, shadow and motion.
             let off = 1i32;
-            let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
+            if kind == Kind::Frame {
+                let none = DWMNCRP_DISABLED.0;
+                let _ = DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, &none as *const _ as _, 4);
+            } else {
+                let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
+            }
             let square = DWMWCP_DONOTROUND.0;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &square as *const _ as _, 4);
             let mut w = Window { hwnd, kind, rect, scale, surface: None, visible: false };
+            if kind == Kind::Frame {
+                // The part inside the invisible edges is all that is ever drawn on.
+                w.rect = client_rect(hwnd);
+            }
             if kind != Kind::Sensor {
-                w.surface = Some(Surface::new(gpu, hwnd, rect.w() as u32, rect.h() as u32, scale)?);
+                w.surface = Some(Surface::new(gpu, hwnd, w.rect.w() as u32, w.rect.h() as u32, scale)?);
             }
             Ok(w)
         }
@@ -226,10 +264,24 @@ impl Window {
         Ok(())
     }
 
+    /// Catch up with a size that Windows gave the window.
+    pub fn fit(&mut self, gpu: &Gpu, scale: f32) -> Result<()> {
+        let r = client_rect(self.hwnd);
+        let same = (r.w(), r.h()) == (self.rect.w(), self.rect.h()) && scale == self.scale;
+        (self.rect, self.scale) = (r, scale);
+        if same || r.is_empty() {
+            return Ok(());
+        }
+        match &mut self.surface {
+            Some(s) => s.resize(gpu, r.w() as u32, r.h() as u32, scale),
+            None => Ok(()),
+        }
+    }
+
     pub fn show(&mut self) {
         if !self.visible {
             self.visible = true;
-            let how = if matches!(self.kind, Kind::Focus | Kind::App) { SW_SHOW } else { SW_SHOWNOACTIVATE };
+            let how = if matches!(self.kind, Kind::Focus | Kind::App | Kind::Frame) { SW_SHOW } else { SW_SHOWNOACTIVATE };
             unsafe {
                 let _ = ShowWindow(self.hwnd, how);
             }
@@ -281,6 +333,115 @@ impl Drop for Window {
     }
 }
 
+/// The inside of a window, in screen pixels.
+pub fn client_rect(h: HWND) -> IRect {
+    let (mut r, mut p) = (RECT::default(), POINT::default());
+    unsafe {
+        let _ = GetClientRect(h, &mut r);
+        let _ = ClientToScreen(h, &mut p);
+    }
+    IRect::from(r).offset(p.x, p.y)
+}
+
+/// Width of the edges that size a window.
+fn border(h: HWND) -> i32 {
+    unsafe {
+        let d = GetDpiForWindow(h);
+        GetSystemMetricsForDpi(SM_CXSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d)
+    }
+}
+
+fn pump() {
+    if let Some(f) = PUMP.get() {
+        f();
+    }
+}
+
+/// Messages that only matter to a window with a real frame. `None` leaves the rest to the others.
+unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    let hid = id(h);
+    match msg {
+        WM_NCCALCSIZE if wp.0 != 0 => {
+            let r = &mut (*(lp.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+            let b = border(h);
+            r.left += b;
+            r.right -= b;
+            r.bottom -= b;
+            if IsZoomed(h).as_bool() {
+                // Maximised windows hang over the edges by the width of their borders.
+                r.top += b;
+            }
+            Some(LRESULT(0))
+        }
+        WM_NCHITTEST => {
+            let r = DefWindowProcW(h, msg, wp, lp);
+            if r.0 as u32 != HTCLIENT {
+                return Some(r);
+            }
+            let (sx, sy) = xy(lp);
+            let mut p = POINT { x: sx, y: sy };
+            let _ = ScreenToClient(h, &mut p);
+            if p.y < border(h) / 2 + 1 && !IsZoomed(h).as_bool() {
+                return Some(LRESULT(HTTOP as isize));
+            }
+            let drag = DRAG.with(|d| d.borrow().get(&hid).is_some_and(|v| v.iter().any(|r| r.contains(p.x, p.y))));
+            Some(LRESULT(if drag { HTCAPTION } else { HTCLIENT } as isize))
+        }
+        WM_NCPAINT => Some(LRESULT(0)),
+        WM_NCACTIVATE => Some(LRESULT(1)),
+        WM_GETMINMAXINFO => {
+            let (w, k) = (SMALLEST.get(), GetDpiForWindow(h) as f32 / 96.0);
+            let m = &mut *(lp.0 as *mut MINMAXINFO);
+            m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32, y: (w.1 as f32 * k) as i32 };
+            Some(LRESULT(0))
+        }
+        WM_WINDOWPOSCHANGED => {
+            let p = &*(lp.0 as *const WINDOWPOS);
+            if !IsIconic(h).as_bool() {
+                if p.flags.0 & SWP_NOSIZE.0 == 0 {
+                    push(hid, Ev::Resized);
+                } else if p.flags.0 & SWP_NOMOVE.0 == 0 {
+                    push(hid, Ev::Moved(p.x, p.y));
+                }
+            }
+            push(hid, Ev::Paint);
+            pump();
+            Some(LRESULT(0))
+        }
+        WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {
+            SetTimer(Some(h), 1, 15, None);
+            None
+        }
+        WM_EXITSIZEMOVE | WM_EXITMENULOOP => {
+            let _ = KillTimer(Some(h), 1);
+            None
+        }
+        WM_TIMER => {
+            pump();
+            Some(LRESULT(0))
+        }
+        WM_COMMAND if lp.0 == 0 => {
+            push(hid, Ev::Command(wp.0 as u32 & 0xffff));
+            Some(LRESULT(0))
+        }
+        // The menu exists only to be shown in the bar at the top of the screen.
+        WM_SYSCOMMAND if wp.0 as u32 & 0xfff0 == SC_KEYMENU => Some(LRESULT(0)),
+        WM_DPICHANGED => {
+            let r = &*(lp.0 as *const RECT);
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
+            push(hid, Ev::Dpi((wp.0 & 0xffff) as u32));
+            pump();
+            Some(LRESULT(0))
+        }
+        _ if msg == WM_CHANGED => {
+            push(hid, Ev::Changed);
+            Some(LRESULT(0))
+        }
+        _ => None,
+    }
+}
+
 fn xy(lp: LPARAM) -> (i32, i32) {
     ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32)
 }
@@ -289,12 +450,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     let kind = GetWindowLongPtrW(h, GWLP_USERDATA) as u8;
     let is = |k: Kind| kind == k as u8;
     let hid = id(h);
+    if is(Kind::Frame) {
+        if let Some(r) = frame_message(h, msg, wp, lp) {
+            return r;
+        }
+    }
     match msg {
         WM_NCCREATE => {
             let cs = &*(lp.0 as *const CREATESTRUCTW);
             SetWindowLongPtrW(h, GWLP_USERDATA, cs.lpCreateParams as isize);
         }
-        WM_MOUSEACTIVATE if !is(Kind::Focus) && !is(Kind::App) => return LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE if !is(Kind::Focus) && !is(Kind::App) && !is(Kind::Frame) => return LRESULT(MA_NOACTIVATE as isize),
         WM_SETCURSOR if lp.0 as u32 & 0xffff == HTCLIENT => {
             if let Some(c) = CURSOR.with(|c| c.borrow().get(&hid).copied()) {
                 SetCursor(LoadCursorW(None, c).ok());
@@ -347,6 +513,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let (x, y) = xy(lp);
             push(hid, Ev::Up(button(msg), x, y));
             return LRESULT(0);
+        }
+        WM_XBUTTONUP => {
+            let (x, y) = xy(lp);
+            push(hid, Ev::Up(if wp.0 >> 16 & 0xffff == 1 { Btn::Back } else { Btn::Ahead }, x, y));
+            return LRESULT(1);
         }
         WM_LBUTTONDBLCLK => {
             // The second press of a double click still counts as a press.

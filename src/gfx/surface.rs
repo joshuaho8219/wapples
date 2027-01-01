@@ -80,6 +80,32 @@ impl Surface {
         }
     }
 
+    /// Change size in place, which unlike starting over never leaves the window empty for a moment.
+    pub fn resize(&mut self, gpu: &Gpu, w: u32, h: u32, scale: f32) -> Result<()> {
+        let (w, h) = (w.max(1), h.max(1));
+        match &self.out {
+            Out::Comp { swap, .. } => unsafe {
+                let swap = swap.clone();
+                // Every reference to the old buffers has to go before they can be replaced.
+                let spare = Tex::new(&gpu.d3d, 1, 1)?;
+                let Surface { bmp, .. } = Self::finish(gpu, self.hwnd, 1, 1, 1.0, spare.tex.clone(), Out::Offscreen)?;
+                (self.tex, self.rtv, self.bmp) = (spare.tex.clone(), spare.rtv.clone(), bmp);
+                gpu.ctx.ClearState();
+                gpu.ctx.Flush();
+                swap.ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+                let tex: ID3D11Texture2D = swap.GetBuffer(0)?;
+                let s = Self::finish(gpu, self.hwnd, w, h, scale, tex, Out::Offscreen)?;
+                (self.tex, self.rtv, self.bmp) = (s.tex.clone(), s.rtv.clone(), s.bmp.clone());
+                (self.w, self.h, self.scale) = (w, h, scale);
+                Ok(())
+            },
+            _ => {
+                *self = Surface::new(gpu, self.hwnd, w, h, scale)?;
+                Ok(())
+            }
+        }
+    }
+
     pub fn clear(&self, gpu: &Gpu) {
         unsafe { gpu.ctx.ClearRenderTargetView(&self.rtv, &[0.0; 4]) };
     }
