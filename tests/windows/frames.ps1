@@ -18,7 +18,9 @@ foreach ($app in $web) { if (Test-Path $app.exe) { Start-Process $app.exe -Argum
 Start-Process explorer.exe $env:USERPROFILE; Start-Process "ms-settings:about"
 Start-Sleep 16
 $wins["Notepad"] = Window-Of $np; $wins["Registry Editor"] = Window-Of $rg
-foreach ($app in $web) { $x = [U]::Find($app.class); while ($x -ne [IntPtr]::Zero -and -not [U]::IsWindowVisible($x)) { $x = [U]::FindWindowEx([IntPtr]::Zero, $x, $app.class, [NullString]::Value) }; if ($x -ne [IntPtr]::Zero) { $wins[$app.n] = $x } }
+# Browsers can take a while to open on a busy machine, and a while more to answer
+function Seen($class) { $x = [U]::Find($class); while ($x -ne [IntPtr]::Zero -and -not [U]::IsWindowVisible($x)) { $x = [U]::FindWindowEx([IntPtr]::Zero, $x, $class, [NullString]::Value) }; $x }
+foreach ($app in $web) { if (Test-Path $app.exe) { $null = Until { (Seen $app.class) -ne [IntPtr]::Zero } 45; $x = Seen $app.class; Check "$($app.n) opens" ($x -ne [IntPtr]::Zero); if ($x -ne [IntPtr]::Zero) { $wins[$app.n] = $x } } }
 $x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { $wins["Explorer"] = $x }
 $x = [U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "ApplicationFrameWindow", "Settings"); if ($x -ne [IntPtr]::Zero -and [U]::IsWindowVisible($x)) { $wins["Settings"] = $x } else { "no Settings window here" }
 $wins.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value) $([U]::Class($_.Value)) '$([U]::Text($_.Value))'" }
@@ -29,7 +31,7 @@ $p = Start-Process $Exe -PassThru; Start-Sleep 9; Key 0x1B; Start-Sleep 1; Shot 
 Check "still running" (-not $p.HasExited)
 "work area $([U]::Work())"; [U]::Ours()
 foreach ($n in $wins.Keys) {
-  $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"
+  $null = Until { [U]::Strip($wins[$n]) -ne [IntPtr]::Zero } 20; $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"
   Check "a strip for $n" ($s -ne [IntPtr]::Zero)
 }
 # Windows that keep tabs up there are left whole: the strip goes on top, so their tabs stay clickable

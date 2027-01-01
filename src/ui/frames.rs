@@ -864,18 +864,22 @@ impl Deck {
         }
     }
 
-    /// See which window has the focus, and put every strip back directly above its own window.
-    fn refocus(&mut self) {
+    /// Which of the windows with a strip has the focus.
+    fn in_use(&self) -> isize {
         let fg = unsafe { GetForegroundWindow() };
         // Bringing a dialog forward brings the window it belongs to along with it.
         let root = unsafe { id(GetAncestor(fg, GA_ROOTOWNER)) };
-        let old = self.want.active;
-        let new = match self.find(id(fg)).or_else(|| self.find(root)) {
+        match self.find(id(fg)).or_else(|| self.find(root)) {
             Some(i) => id(self.frames[i].target),
             // One of our own panels: whatever was in use still is.
-            None if window_pid(fg).0 == std::process::id() && class_name(fg) != "WapplesDesktop" => old,
+            None if window_pid(fg).0 == std::process::id() && class_name(fg) != "WapplesDesktop" => self.want.active,
             None => 0,
-        };
+        }
+    }
+
+    /// See which window has the focus, and put every strip back directly above its own window.
+    fn refocus(&mut self) {
+        let (old, new) = (self.want.active, self.in_use());
         for f in self.frames.iter_mut().filter(|f| f.shown) {
             f.place(self.want.round);
         }
@@ -1041,6 +1045,12 @@ impl Deck {
                 let title = self.want.wins.iter().find(|x| x.0 == h).map(|x| x.1.clone()).unwrap_or_default();
                 self.frames.extend(Frame::new(w, form, kind, k, title));
                 let Some(i) = self.find(h) else { return };
+                // It may have had the focus all along, without a strip to show it.
+                let (old, new) = (self.want.active, self.in_use());
+                if new != old {
+                    self.want.active = new;
+                    self.activated(old);
+                }
                 i
             }
         };
