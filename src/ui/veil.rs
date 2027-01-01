@@ -53,9 +53,15 @@ pub struct Veil {
     frost: Option<Frost>,
     known: Known,
     probe: Probe,
-    /// What the screen showed in the hole: a colour, with the top bit set once it is there.
+    /// What the screen showed in the hole: a colour, with the top bit set once it is there. Only the one
+    /// next to it is set if there was nothing to be seen of the window.
     seen: Arc<AtomicU32>,
-    dark: u8,
+    /// How bright that was, until it has been compared.
+    hole: Option<u8>,
+    /// How often there was nothing where there should have been something.
+    missed: u8,
+    /// Another window has found it to work.
+    told: bool,
     plate: Option<Plate>,
     /// What is behind the hole, going by the picture.
     there: Option<u8>,
@@ -64,6 +70,33 @@ pub struct Veil {
     stamp: u32,
     /// Live glass is wanted.
     live: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Verdict {
+    Works,
+    /// There should be something, and there is nothing.
+    Missing,
+    /// It did work once. Only a picture can tell whether it is really as dark as that behind the window.
+    Doubt,
+    /// The picture to compare with has yet to come.
+    Wait,
+    /// All is dark there, which proves nothing either way. It is tried again elsewhere.
+    Unclear,
+}
+
+/// Judge by how bright the hole is, and how bright what is behind it. `told` if it has worked before.
+fn weigh(known: Known, told: bool, hole: u8, there: Option<u8>) -> Verdict {
+    match (known, there) {
+        (Known::Fails, _) => Verdict::Unclear,
+        // Where the compositor does not do it, there is no light at all.
+        _ if hole > 2 => Verdict::Works,
+        (Known::Works, _) => Verdict::Doubt,
+        (Known::Nothing, None) => Verdict::Wait,
+        (Known::Nothing, Some(t)) if t >= BRIGHT => Verdict::Missing,
+        (Known::Nothing, Some(_)) if told => Verdict::Works,
+        (Known::Nothing, Some(_)) => Verdict::Unclear,
+    }
 }
 
 /// Whether the compositor could show what is behind a window, going by what Windows says.
@@ -85,7 +118,9 @@ impl Veil {
             known: Known::Fails,
             probe: Probe::Done,
             seen: Default::default(),
-            dark: 0,
+            hole: None,
+            missed: 0,
+            told: false,
             plate: None,
             there: None,
             lens: None,
@@ -97,7 +132,8 @@ impl Veil {
         }
         if v.frost.is_some() {
             let (path, this) = note(&cx.gpu);
-            v.known = if std::fs::read_to_string(path).is_ok_and(|s| s == this) { Known::Works } else { Known::Nothing };
+            v.told = std::fs::read_to_string(path).is_ok_and(|s| s == this);
+            v.known = if v.told { Known::Works } else { Known::Nothing };
             v.probe = Probe::Wanted;
         }
         if v.live && v.known != Known::Works {
@@ -152,43 +188,48 @@ impl Veil {
         }
         let seen = self.seen.swap(0, AcqRel);
         if seen != 0 {
-            news = true;
-            self.probe = Probe::Done;
-            self.judge(cx, win, seen.to_le_bytes()[..3].iter().copied().max().unwrap_or(0));
+            (self.probe, news) = (Probe::Done, true);
+            self.hole = (seen & SEEN != 0).then(|| seen.to_le_bytes()[..3].iter().copied().max().unwrap_or(0));
         }
-        news
+        news | self.judge(cx, win)
     }
 
-    /// The hole was this bright.
-    fn judge(&mut self, cx: &Ctx, win: &Window, seen: u8) {
-        let black = seen <= 2;
+    /// Draw a conclusion from what there is to go by. Returns true if that changes how the glass is made.
+    fn judge(&mut self, cx: &Ctx, win: &Window) -> bool {
+        let Some(hole) = self.hole else { return false };
+        let verdict = weigh(self.known, self.told, hole, self.there);
+        if verdict == Verdict::Wait {
+            return false;
+        }
+        if verdict == Verdict::Doubt {
+            self.known = Known::Nothing;
+            self.lens = Lens::new(win.hwnd, cx.core);
+            return true;
+        }
+        self.hole = None;
         let (path, this) = note(&cx.gpu);
-        match (self.known, self.there.filter(|t| *t >= BRIGHT)) {
-            (Known::Works, _) if !black => {}
-            // It did once, or so the note says. Compare it with a picture after all.
-            (Known::Works, _) => {
-                (self.known, self.probe) = (Known::Nothing, Probe::Wanted);
-                self.lens = Lens::new(win.hwnd, cx.core);
-            }
-            (Known::Nothing, Some(_)) if !black => {
-                crate::log!("the compositor shows what is behind windows");
-                let _ = std::fs::create_dir_all(crate::settings::cache_dir());
-                let _ = std::fs::write(path, this);
-                self.known = Known::Works;
+        match verdict {
+            Verdict::Works => {
+                if !self.told {
+                    crate::log!("the compositor shows what is behind windows");
+                    let _ = std::fs::create_dir_all(crate::settings::cache_dir());
+                    let _ = std::fs::write(path, this);
+                }
+                (self.known, self.told) = (Known::Works, true);
                 (self.lens, self.plate, self.there) = (None, None, None);
             }
-            (Known::Nothing, Some(_)) => {
-                self.dark += 1;
+            Verdict::Missing => {
+                self.missed += 1;
                 self.probe = Probe::Wanted;
-                if self.dark >= 3 {
+                if self.missed >= 3 {
                     crate::log!("the compositor does not show what is behind windows, so the glass takes pictures instead");
                     let _ = std::fs::remove_file(path);
                     (self.known, self.probe, self.frost) = (Known::Fails, Probe::Done, None);
                 }
             }
-            // All is dark behind it, which proves nothing either way. It is tried again elsewhere.
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
     /// Nothing can be found out about what is behind, or nobody wants to know.
@@ -201,7 +242,7 @@ impl Veil {
         self.known == Known::Works
     }
 
-    /// The window has been moved somewhere else, where there may be more to tell by.
+    /// The window has been moved or brought forward, and there may be more to tell by now.
     pub fn moved(&mut self) {
         if self.known == Known::Nothing && self.probe == Probe::Done {
             self.probe = Probe::Wanted;
@@ -265,7 +306,7 @@ impl Veil {
         let (to, h, core, k) = (self.seen.clone(), id(win.hwnd), id(cx.core), win.scale);
         let (x, y) = ((HOLE * k) as i32, ((win.size().1 * 0.5).round() * k) as i32);
         std::thread::spawn(move || {
-            to.store(look(hw(h), x, y) | 1 << 31, Release);
+            to.store(look(hw(h), x, y).map_or(UNSEEN, |c| c | SEEN), Release);
             crate::sys::core::wake(core);
         });
     }
@@ -278,9 +319,12 @@ fn region(cx: &Ctx, win: &Window) -> IRect {
     glass::plate_region(r, (24.0 * win.scale) as i32, m.rect)
 }
 
+const SEEN: u32 = 1 << 31;
+const UNSEEN: u32 = 1 << 30;
+
 /// The colour that the screen shows at a point of a window, once the window is there and nothing covers
-/// it. Black if that does not come to pass.
-fn look(h: HWND, x: i32, y: i32) -> u32 {
+/// it. Nothing if that does not come to pass.
+fn look(h: HWND, x: i32, y: i32) -> Option<u32> {
     for _ in 0..8 {
         std::thread::sleep(Duration::from_millis(180));
         unsafe {
@@ -293,9 +337,32 @@ fn look(h: HWND, x: i32, y: i32) -> u32 {
             let d = Dib::new(1, 1).ok().filter(|d| d.grab_screen(irect(p.x, p.y, p.x + 1, p.y + 1)).is_ok());
             if let Some(d) = d {
                 let c = d.pixels();
-                return u32::from_le_bytes([c[0], c[1], c[2], 0]);
+                return Some(u32::from_le_bytes([c[0], c[1], c[2], 0]));
             }
         }
     }
-    0
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_darkness_where_there_is_light_counts_against_the_compositor() {
+        use Known::*;
+        // Something shines through: that settles it, even before there is a picture to compare with.
+        assert_eq!(weigh(Nothing, false, 90, None), Verdict::Works);
+        assert_eq!(weigh(Works, true, 90, None), Verdict::Works);
+        // Nothing does.
+        assert_eq!(weigh(Nothing, false, 0, None), Verdict::Wait);
+        assert_eq!(weigh(Nothing, false, 0, Some(150)), Verdict::Missing);
+        assert_eq!(weigh(Nothing, false, 0, Some(5)), Verdict::Unclear);
+        // It has worked before, and now it is dark: behind the window as well, or only in the glass?
+        assert_eq!(weigh(Works, true, 0, None), Verdict::Doubt);
+        assert_eq!(weigh(Nothing, true, 0, Some(5)), Verdict::Works);
+        assert_eq!(weigh(Nothing, true, 0, Some(150)), Verdict::Missing);
+        // Once given up, it stays that way.
+        assert_eq!(weigh(Fails, false, 90, Some(150)), Verdict::Unclear);
+    }
 }

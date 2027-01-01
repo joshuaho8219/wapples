@@ -28,7 +28,8 @@ wapples --restore
 |---|---|
 | **Dock** | Pinned and running apps with magnification, live window previews, badges and progress bars. Right-click for an app's jump list: its tasks and recent files. Drag to rearrange, drop files on an app to open them. Imports your taskbar pins. |
 | **Menu bar** | The active app's real menus where it has them, useful general ones where it does not. Tray icons, network, volume, battery, clock. |
-| **Window frames** | Every app gets round red, yellow and green buttons on the left, a centered title, and rounder corners. Rest on the green one for tiling. Drag to an edge to snap, as always. |
+| **Live glass** | Whatever is behind the glass shows through it, bent at the edges and softened in the middle, as it is at that moment: other windows, a wallpaper that moves, widgets. |
+| **Window frames** | Every app gets round red, yellow and green buttons on the left in place of its own, and rounder corners. A title shows where a window has nothing but a title bar; browsers and others with tabs or tools up there have none. Rest on the green button for tiling. Drag to an edge to snap, as always. |
 | **Finder** (`Win+E`) | Your files as icons, a list, columns or a gallery, with a sidebar, search, quick looks, drag and drop, and the full Windows menu one click away under **More Options**. |
 | **Desktop** | Icons from the top right down, without shortcut arrows. Open, drag, rename, copy and delete as before; they stay where you put them. |
 | **Search** (`Alt+Space`) | Apps, open windows, files, Windows settings, actions, sums and unit conversions. |
@@ -66,7 +67,7 @@ Everything Windows does still works: the Windows key, Snap Layouts, Task View, n
 ## Staying light
 
 - Nothing is redrawn unless it changed. When nothing is moving, the program is asleep, apart from a glance every few seconds at what lies behind the rounded corners of overlapping windows.
-- Glass is refracted from the wallpaper. The screen is captured only while a window is actually underneath the dock, and only that strip of it. Title bars and corners look at the few pixels next to them, to match their colors.
+- Glass follows what is behind it only while something there can move: a window, a widget or a wallpaper program. Windows says when a part of the screen has changed, and only the places with glass are looked at, at half size. Over an ordinary wallpaper nothing runs at all. In the apps' own windows, the compositor does the work.
 - Live thumbnails are drawn by the Windows compositor, not by this program.
 - It steps aside completely when something is full screen.
 - Without a graphics card, as in most virtual machines, panels appear at once instead of animating.
@@ -80,19 +81,26 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 - Some settings can only be changed by Windows itself, such as updates, accounts, privacy and night light. System Settings shows what it can, and opens the right page in Windows for the rest.
 - Files and links opened by other programs still go to whatever Windows has chosen for them.
 - An app with tabs or menus in its title bar, such as a browser, gets its frame as an extra strip on top. All maximized windows leave room for one, 28 pixels at normal scale.
-- Apps that draw their own window buttons without telling Windows keep those as well. Apps running as administrator keep their own frame, unless Wapples is running as administrator too.
+- Apps that draw their own window buttons without telling Windows, as many chat and game programs do, have them recognized by their looks and covered. Should one have buttons that look like no others, it keeps them. Apps running as administrator keep their own frame, unless Wapples is running as administrator too.
 - Folders opened by other programs, such as with **Show in folder** in a browser, still open in File Explorer.
 - Sync marks, such as OneDrive's, are not shown on icons in the Finder or on the desktop.
 - `Alt+Space` normally opens a window's system menu. Wapples uses it for Search; you can pick another shortcut in Settings.
 - The dock appears on the main display only. Every display gets a menu bar.
 - Badges come from apps that put one on their Windows taskbar button. Store apps that badge through Windows' notification service do not show theirs.
 - Choosing a built-in wallpaper switches off Windows Spotlight, if that was picking yours. Quitting brings back its last picture; Spotlight itself has to be turned on again in Windows Settings.
-- While a window is under the dock, the dock is left out of screenshots and recordings, because the glass would otherwise capture itself. Turn off **Refract moving windows** in Settings to avoid that.
+- Screenshots show the dock and open menus. Programs that record or share the whole screen through Windows' desktop duplication do not see them, because the glass looks at the screen the same way and would otherwise see itself. Most can be switched to the other way, which is called Windows Graphics Capture.
+- On battery saver, glass shows a still picture.
 - The interface is English only and has no screen-reader support yet. While a screen reader is running, folders, files and settings open in Windows' own apps and the desktop keeps its own icons, which it can read.
+
+## With Wallpaper Engine, Rainmeter and the like
+
+They can run beside Wapples without any settings. A live wallpaper shows through all the glass, the menu bar's text turns dark or light to suit it, and the overview shows it too. Rainmeter's skins stay where they are and in reach of the pointer, and desktop icons make room for them. The tests in this repository run with a moving wallpaper that is attached the way such programs do it, and with Rainmeter itself. Wallpaper Engine, which is sold on Steam, has not been tested.
+
+Over a wallpaper that moves, windows keep the corners that Windows gives them at the bottom, because the rounder ones would show a frozen piece of it.
 
 ## Privacy
 
-No accounts, no telemetry, no network requests. Web search opens your browser only when you pick that result. Words in pictures are read by Windows on this PC. For its three shortcuts, Wapples sees key presses before other programs do; it looks for those three combinations and nothing else, and you can switch that off. Settings live in `%APPDATA%\Wapples`; the log and rendered wallpapers in `%LOCALAPPDATA%\Wapples`.
+No accounts, no telemetry, no network requests. What live glass sees of the screen is drawn and forgotten. Web search opens your browser only when you pick that result. Words in pictures are read by Windows on this PC. For its three shortcuts, Wapples sees key presses before other programs do; it looks for those three combinations and nothing else, and you can switch that off. Settings live in `%APPDATA%\Wapples`; the log and rendered wallpapers in `%LOCALAPPDATA%\Wapples`.
 
 ## Build
 

@@ -882,6 +882,9 @@ impl FileWindow {
             }
             Ev::Active(on) => {
                 self.active = on;
+                if let Some(v) = &mut self.veil {
+                    v.moved();
+                }
                 self.placed();
                 if !on {
                     self.end_rename(sh, true);

@@ -68,11 +68,19 @@ impl Surface {
         unsafe {
             let mut rtv = None;
             gpu.d3d.CreateRenderTargetView(&tex, None, Some(&mut rtv))?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            tex.GetDesc(&mut desc);
+            // What is shown by the compositor can only be drawn on, and the rest can be drawn with as well.
+            let canvas = desc.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 == 0;
             let props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
                 dpiX: 96.0,
                 dpiY: 96.0,
-                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                bitmapOptions: if canvas {
+                    D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW
+                } else {
+                    D2D1_BITMAP_OPTIONS_TARGET
+                },
                 ..Default::default()
             };
             let bmp = gpu.dc.CreateBitmapFromDxgiSurface(&tex.cast::<IDXGISurface>()?, Some(&props))?;

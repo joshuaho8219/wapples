@@ -34,6 +34,7 @@ pub mod services;
 pub mod share;
 pub mod shell;
 pub mod shoot;
+pub mod stall;
 pub mod status;
 pub mod taskband;
 pub mod taskbar;

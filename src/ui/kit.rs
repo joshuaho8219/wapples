@@ -1018,6 +1018,9 @@ impl Pane {
             }
             Ev::Active(on) => {
                 self.st.active = on;
+                if let Some(v) = &mut self.veil {
+                    v.moved();
+                }
                 if !on {
                     self.st.held = 0;
                     self.pressing = None;

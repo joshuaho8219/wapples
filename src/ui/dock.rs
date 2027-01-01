@@ -97,6 +97,9 @@ pub struct Dock {
     jump: Option<(String, usize, f64)>,
     /// Badges ready to draw, by window, with the version each was made from.
     badges: HashMap<isize, (u32, ID2D1Bitmap1)>,
+    /// Everything that is on the glass, finished, with the colour it was drawn in. Over a wallpaper that
+    /// moves, new glass goes under it many times a second.
+    face: Option<(Surface, Color)>,
     dirty: bool,
 }
 
@@ -132,6 +135,7 @@ impl Default for Dock {
             menu: None,
             jump: None,
             badges: HashMap::new(),
+            face: None,
             dirty: true,
         }
     }
@@ -985,9 +989,7 @@ impl Dock {
                 self.stamp = cx.back.stamp;
             }
         }
-        if let Some(b) = &mut self.back {
-            self.dirty |= b.fresh(&cx.gpu, cx.now);
-        }
+        let stirred = self.back.as_mut().is_some_and(|b| b.fresh(&cx.gpu, cx.now));
         let mut busy = self.mag.step(dt);
         let was_hiding = self.hide.value;
         busy |= self.hide.step(dt);
@@ -1031,6 +1033,9 @@ impl Dock {
             self.publish_min_rects(cx);
         }
         if !busy && !self.dirty && self.label.settled() && self.label_x.settled() && self.label_w.settled() {
+            if stirred {
+                self.draw_glass(cx);
+            }
             return false;
         }
         self.arrange(cx);
@@ -1048,11 +1053,47 @@ impl Dock {
         busy
     }
 
+    /// Draw everything afresh.
     fn draw(&mut self, cx: &mut Ctx) {
-        let win = self.win.as_ref().unwrap();
-        let Some(surface) = &win.surface else { return };
+        self.face = None;
+        let Some((l, ink)) = self.lay_glass(cx) else { return };
+        let gpu = cx.gpu.clone();
+        let Some(c) = self.win.as_ref().and_then(|w| w.surface.as_ref()).map(|s| s.canvas(&gpu)) else { return };
+        self.draw_face(cx, &c, &l, ink);
+        self.show_drawn(&gpu, c);
+    }
+
+    /// Only what is behind the dock has changed: new glass, and the rest as it was.
+    fn draw_glass(&mut self, cx: &mut Ctx) {
+        let Some((l, ink)) = self.lay_glass(cx) else { return };
+        let gpu = cx.gpu.clone();
+        let Some((w, h, k)) = self.win.as_ref().and_then(|w| w.surface.as_ref()).map(|s| (s.w, s.h, s.scale)) else { return };
+        if self.face.as_ref().is_none_or(|f| f.1 != ink) {
+            let Ok(s) = Surface::offscreen(&gpu, w, h, k) else { return };
+            s.clear(&gpu);
+            let c = s.canvas(&gpu);
+            self.draw_face(cx, &c, &l, ink);
+            let _ = c.end();
+            self.face = Some((s, ink));
+        }
+        let Some(c) = self.win.as_ref().and_then(|w| w.surface.as_ref()).map(|s| s.canvas(&gpu)) else { return };
+        if let Some((f, _)) = &self.face {
+            c.bitmap(&f.bmp, rect(0.0, 0.0, w as f32 / k, h as f32 / k), 1.0);
+        }
+        self.show_drawn(&gpu, c);
+    }
+
+    fn show_drawn(&self, gpu: &Gpu, c: Canvas) {
+        let _ = c.end();
+        if let Some(s) = self.win.as_ref().and_then(|w| w.surface.as_ref()) {
+            let _ = s.present(gpu);
+        }
+    }
+
+    /// Fill the window with the glass and nothing else. Returns where things go on it, and in which colour.
+    fn lay_glass(&self, cx: &Ctx) -> Option<(Laid, Color)> {
+        let win = self.win.as_ref()?;
         let (_, wh) = win.size();
-        let k = win.scale;
         let slide = self.hide.value * (self.bar_h() + FLOAT + 12.0);
         let bar = rect(self.span.0, wh - FLOAT - self.bar_h() + slide, self.span.1 - self.span.0, self.bar_h());
         let radius = self.icon() * tile::RADIUS * 1.18 + PAD_TOP;
@@ -1074,11 +1115,12 @@ impl Dock {
         cx.glass(win, plate, &shapes, |l| {
             l.merge = 26.0 * clamp01(1.0 - lv) + 0.01;
         });
+        Some((Laid { bar, label }, cx.ink(plate.map_or(0.5, |p| p.luma.get()))))
+    }
 
-        let gpu = cx.gpu.clone();
-        let luma = plate.map_or(0.5, |p| p.luma.get());
-        let ink = cx.ink(luma);
-        let c = surface.canvas(&gpu);
+    /// Icons, dots and the label.
+    fn draw_face(&mut self, cx: &mut Ctx, c: &Canvas, l: &Laid, ink: Color) {
+        let (bar, label, lv, k) = (l.bar, l.label, self.label.value, c.scale());
         let rest_px = (self.icon() * k).round() as u32;
         let peak = if cx.cfg.dock.magnify { cx.cfg.dock.magnification } else { 1.0 };
         let sizes = if peak > 1.05 { vec![rest_px, (self.icon() * peak * k).round() as u32] } else { vec![rest_px] };
@@ -1108,9 +1150,9 @@ impl Dock {
             } else if self.mag.value < 0.001 {
                 r = r.snap(k);
             }
-            self.draw_entry(cx, &c, e, r, op, &sizes, ink);
+            self.draw_entry(cx, c, e, r, op, &sizes, ink);
             if e.what == What::App && e.windows > 0 {
-                draw_button_extras(cx, &c, &cx.desk.handles(&e.key), r, op, &mut badges);
+                draw_button_extras(cx, c, &cx.desk.handles(&e.key), r, op, &mut badges);
             }
             if self.press == Some(i) || self.drop_on == Some(i) {
                 c.fill_round(r, r.w * tile::RADIUS, if self.drop_on == Some(i) { cx.accent.alpha(0.38) } else { Color::BLACK.alpha(0.24) });
@@ -1123,8 +1165,6 @@ impl Dock {
         if let Some(r) = label {
             c.text(&self.label_text, r.inset(8.0, 0.0), LABEL, ink.alpha(clamp01((lv - 0.5) * 2.4)));
         }
-        let _ = c.end();
-        let _ = surface.present(&gpu);
         self.badges = badges;
     }
 
@@ -1170,6 +1210,12 @@ fn draw_button_extras(cx: &Ctx, c: &Canvas, wins: &[isize], r: Rect, op: f32, ca
 }
 
 const BOUNCE: f32 = 0.52;
+
+/// Where the parts of the dock are, in DIPs.
+struct Laid {
+    bar: Rect,
+    label: Option<Rect>,
+}
 
 /// Whether any visible app window reaches under `r`.
 pub fn covered(cx: &Ctx, r: IRect) -> bool {

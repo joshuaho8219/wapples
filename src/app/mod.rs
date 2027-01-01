@@ -737,7 +737,8 @@ impl App {
 
     /// Step aside while a game, video or presentation covers the whole screen.
     fn check_fullscreen(&mut self) {
-        let fg = unsafe { GetForegroundWindow() };
+        // A wallpaper that moves can have the keyboard too, as a part of the desktop's window.
+        let fg = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) };
         let r = window_rect(fg);
         let real = !fg.is_invalid()
             && !matches!(class_name(fg).as_str(), "Progman" | "WorkerW" | "WapplesSurface" | "Shell_TrayWnd" | "#32769")
@@ -863,6 +864,7 @@ impl App {
         let mut stats = Stats::default();
         let mut last = now();
         while !self.quit {
+            stall::turn(false);
             unsafe {
                 let mut msg = MSG::default();
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -906,6 +908,7 @@ impl App {
                 pacer.wait();
             } else {
                 let ms = self.cx.timers.next().map_or(INFINITE, |t| ((t - now()).max(0.0) * 1000.0).ceil().min(3.6e6) as u32);
+                stall::turn(true);
                 unsafe { MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
                 last = now() - 0.008;
             }
@@ -1006,6 +1009,7 @@ pub fn start(cfg: Settings) -> i32 {
             return 1;
         }
     };
+    stall::watch();
     match App::new(core, cfg) {
         Ok(a) => {
             a.run();

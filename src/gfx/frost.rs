@@ -98,10 +98,6 @@ impl Frost {
         let _ = self.shape.SetSize(size);
         let _ = self.shape.SetCornerRadius(Vector2 { X: radius, Y: radius });
     }
-
-    pub fn show(&self, on: bool) {
-        let _ = self.pane.SetIsVisible(on);
-    }
 }
 
 /// Have Windows let this window see what is behind it.
