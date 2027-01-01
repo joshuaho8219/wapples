@@ -1,32 +1,20 @@
-# For now: more things to ask Qwen on real Windows, with the program that another run has built.
+# For now: how reliably "Hey Qwen" is understood.
 name: judge
 on:
   push:
     branches: ["claude/**"]
-    paths: [".github/workflows/judge.yml", ".github/try.ps1"]
+    paths: [".github/workflows/judge.yml", ".github/wake.py"]
 permissions:
   contents: read
-  actions: read
 jobs:
-  try:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, windows-2022]
-    name: try-${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: wapples
-          run-id: 53204089143
-          github-token: ${{ github.token }}
-      - shell: pwsh
-        run: ./.github/try.ps1 -Exe wapples.exe -Out shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: screenshots-try-${{ matrix.os }}
-          path: shots
+      - run: |
+          pip install -q sherpa-onnx numpy 2>&1 | tail -1
+          at=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          curl -sfL $at/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2 | tar xj
+          curl -sfL $at/tts-models/vits-piper-en_US-libritts_r-medium.tar.bz2 | tar xj
+          ls sherpa-onnx-kws*; python3 .github/wake.py
