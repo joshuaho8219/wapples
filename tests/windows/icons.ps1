@@ -30,6 +30,8 @@ Check "the desktop takes the pointer" ((Ground $a[0] $a[1]) -and (Ground 1300 64
 Click $a[0] $a[1]; Start-Sleep -Milliseconds 600; Shot "02-picked"
 "in front after a click: $([U]::Class([U]::GetForegroundWindow()))"
 Check "a click gives the desktop the keyboard" ([U]::Class([U]::GetForegroundWindow()) -eq "WapplesDesktop")
+$r = [int[]]([U]::Bounds("", [U]::GetForegroundWindow()).Split(",")); "the window with the keyboard: $($r -join ',')"
+Check "and wallpaper programs cannot take it for one that fills the screen" (($r[2] - $r[0]) * ($r[3] - $r[1]) -lt 100)
 Check "the dock and menu bar stay" ([U]::Shown("Dock") -and [U]::Shown("Menu Bar"))
 Check "the menu bar says Finder" ((Cell "Finder") -gt 0)
 Double $x[0] $x[1]

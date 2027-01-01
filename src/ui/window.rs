@@ -34,7 +34,7 @@ pub enum Kind {
     Frame,
     /// The same, but of a size that only its program changes.
     Fixed,
-    /// Lies over the desktop, behind everything else, and stays there even while it has the keyboard.
+    /// Lies over the desktop, behind everything else, and stays there whatever happens.
     /// There is nothing to see of it.
     Ground,
 }
@@ -319,7 +319,7 @@ impl Window {
     /// something that is never drawn.
     pub fn ground(rect: IRect, scale: f32, composed: bool) -> Option<Window> {
         unsafe {
-            let ex = WS_EX_TOOLWINDOW | if composed { WS_EX_NOREDIRECTIONBITMAP } else { WS_EX_LAYERED };
+            let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | if composed { WS_EX_NOREDIRECTIONBITMAP } else { WS_EX_LAYERED };
             let how = Some(Kind::Ground as u8 as usize as *const _);
             let (title, me) = (w!("Desktop"), Some(instance()));
             let hwnd = CreateWindowExW(ex, GROUND, title, WS_POPUP, rect.l, rect.t, rect.w(), rect.h(), None, None, me, how).ok()?;
@@ -331,6 +331,20 @@ impl Window {
             let off = 1i32;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4);
             Some(Window { hwnd, kind: Kind::Ground, rect, scale, surface: None, visible: false })
+        }
+    }
+
+    /// The smallest window there is, which nobody sees or can click. It has the keyboard in place of the
+    /// desktop's sheets: wallpapers that move are usually stopped while the window in use fills the screen,
+    /// and the programs behind them would take a sheet for one that does.
+    pub fn seat() -> Option<Window> {
+        unsafe {
+            let ex = WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+            let how = Some(Kind::Ground as u8 as usize as *const _);
+            let (title, me) = (w!("Desktop Keyboard"), Some(instance()));
+            let hwnd = CreateWindowExW(ex, GROUND, title, WS_POPUP, 0, 0, 1, 1, None, None, me, how).ok()?;
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA).ok()?;
+            Some(Window { hwnd, kind: Kind::Ground, rect: IRect { l: 0, t: 0, r: 1, b: 1 }, scale: 1.0, surface: None, visible: false })
         }
     }
 
@@ -576,9 +590,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let cs = &*(lp.0 as *const CREATESTRUCTW);
             SetWindowLongPtrW(h, GWLP_USERDATA, cs.lpCreateParams as isize);
         }
-        WM_MOUSEACTIVATE if ![Kind::Focus, Kind::Frame, Kind::Fixed, Kind::Ground].into_iter().any(is) => {
-            return LRESULT(MA_NOACTIVATE as isize)
-        }
+        WM_MOUSEACTIVATE if ![Kind::Focus, Kind::Frame, Kind::Fixed].into_iter().any(is) => return LRESULT(MA_NOACTIVATE as isize),
         WM_WINDOWPOSCHANGING if is(Kind::Ground) => {
             // Windows brings whatever is being used to the front. Not this; we place it ourselves, without asking.
             (*(lp.0 as *mut WINDOWPOS)).flags |= SWP_NOZORDER;

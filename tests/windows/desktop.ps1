@@ -181,7 +181,7 @@ $p = Start-Process $Exe -PassThru; Start-Sleep 7
 "Lake Garda`r`n`r`nFriday: train to Riva, dinner by the harbour`r`nSaturday: the path to Limone, back by boat`r`nSunday: lemon garden, old town, home" | Set-Content "$trip/Plan.txt"
 Start-Process $Exe -ArgumentList "--files", "`"$trip`""; Until { [U]::Find("WapplesFinder") -ne [IntPtr]::Zero } 12 | Out-Null; Start-Sleep 2
 $x = [U]::Find("WapplesFinder"); [U]::MoveWindow($x, 250, 76, 1010, 600, $true) | Out-Null
-foreach ($a in @("textedit", 96, 500, 620, 420, "$trip\Plan.txt"), @("settings", 860, 250, 890, 690, "appearance")) {
+foreach ($a in @("preview", 70, 430, 860, 630, "$trip\Limone at noon.jpg"), @("settings", 810, 210, 890, 690, "appearance")) {
   Start-Process $Exe -ArgumentList "--app", $a[0], "`"$($a[5])`""; $c = "WapplesApp.$($a[0])"; Until { [U]::Find($c) -ne [IntPtr]::Zero } 12 | Out-Null; Start-Sleep 1.5
   [U]::MoveWindow([U]::Find($c), $a[1], $a[2], $a[3], $a[4], $true) | Out-Null; Start-Sleep 0.5
 }

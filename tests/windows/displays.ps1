@@ -41,7 +41,7 @@ function Shot-All($n) {
 }
 function Plug-In { $script:plugged = Start-Process $Plug -PassThru -WindowStyle Minimized; Start-Sleep 6; DisplaySwitch.exe /extend; Start-Sleep 6 }
 
-function Sheets { $c = 0; $h = [IntPtr]::Zero; while (($h = [U]::FindWindowEx([IntPtr]::Zero, $h, "WapplesDesktop", [NullString]::Value)) -ne [IntPtr]::Zero) { if ([U]::IsWindowVisible($h)) { $c++ } }; $c }
+function Sheets { $c = 0; $h = [IntPtr]::Zero; while (($h = [U]::FindWindowEx([IntPtr]::Zero, $h, "WapplesDesktop", [NullString]::Value)) -ne [IntPtr]::Zero) { if ([U]::IsWindowVisible($h) -and [U]::Text($h) -eq "Desktop") { $c++ } }; $c }
 function On($b, $at) { $b.Contains($at[0], $at[1]) }
 
 "one display:"; Describe

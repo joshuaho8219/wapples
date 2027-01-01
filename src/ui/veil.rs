@@ -30,7 +30,7 @@ const HOLE: f32 = 4.0;
 /// Blur radius of the pictures, in DIPs. It goes by doublings, and this is as soft as the compositor's.
 const BLUR: f32 = 80.0;
 /// A backdrop has to be this bright somewhere for its absence to show.
-const BRIGHT: u8 = 40;
+const BRIGHT: u8 = 48;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Known {
@@ -89,9 +89,15 @@ enum Verdict {
 /// Judge by how bright the hole is, and how bright what is behind it. `told` if it has worked before.
 fn weigh(told: bool, hole: u8, there: Option<u8>) -> Verdict {
     match there {
-        // Where the compositor does not do it, there is no light at all.
-        _ if hole > 2 => Verdict::Works,
-        Some(t) if t >= BRIGHT => Verdict::Missing,
+        // Where the compositor does not do it, there is next to no light: none at all, or a very dark grey.
+        _ if hole >= BRIGHT => Verdict::Works,
+        Some(t) if t >= BRIGHT => {
+            if hole as u32 * 3 < t as u32 {
+                Verdict::Missing
+            } else {
+                Verdict::Works
+            }
+        }
         _ if told => Verdict::Works,
         _ => Verdict::Unclear,
     }
@@ -150,7 +156,7 @@ impl Veil {
 
     fn show(&mut self, cx: &Ctx, win: &Window, (r, px): &Picture) {
         if self.plate.as_ref().is_none_or(|p| p.region != *r || (p.sharp.w, p.sharp.h) != (px.w, px.h)) {
-            self.plate = Plate::scaled(&cx.gpu, *r, px.w, px.h, BLUR * win.scale * px.w as f32 / r.w() as f32).ok();
+            self.plate = Plate::scaled(&cx.gpu, *r, px.w, px.h, soften(win, *r, px)).ok();
         }
         if let Some(p) = &self.plate {
             p.upload(&cx.gpu, &px.data);
@@ -242,7 +248,7 @@ impl Veil {
             let m = cx.monitor_at(win.rect.l + win.rect.w() / 2, win.rect.t + win.rect.h() / 2);
             if self.plate.as_ref().is_none_or(|p| p.region != m.rect) {
                 self.plate = cx.back.small.get(&m.handle).and_then(|px| {
-                    let p = Plate::scaled(&cx.gpu, m.rect, px.w, px.h, 7.0 * win.scale).ok()?;
+                    let p = Plate::scaled(&cx.gpu, m.rect, px.w, px.h, soften(win, m.rect, px)).ok()?;
                     p.upload(&cx.gpu, &px.data);
                     Some(p)
                 });
@@ -285,6 +291,11 @@ impl Veil {
             crate::sys::core::wake(core);
         });
     }
+}
+
+/// How much to blur a picture of a part of the screen, in pixels of its own.
+fn soften(win: &Window, r: IRect, px: &Pixels) -> f32 {
+    BLUR * win.scale * px.w as f32 / r.w().max(1) as f32
 }
 
 /// The display that a window is on.
@@ -340,7 +351,7 @@ fn look(h: HWND, hole: Option<(i32, i32)>, screen: IRect) -> Seen {
             }
             let d = Dib::new(1, 1).ok().filter(|d| d.grab_screen(irect(p.x, p.y, p.x + 1, p.y + 1)).is_ok());
             light = d.and_then(|d| d.pixels()[..3].iter().copied().max());
-            if light.is_none_or(|l| l > 2) {
+            if light.is_none_or(|l| l >= BRIGHT) {
                 return Seen { open: light.is_some(), hole: light, rest: None };
             }
         }
@@ -372,9 +383,11 @@ mod tests {
         // Something shines through, and that settles it.
         assert_eq!(weigh(false, 90, None), Verdict::Works);
         assert_eq!(weigh(true, 90, Some(150)), Verdict::Works);
-        // Nothing does, although it should.
+        assert_eq!(weigh(false, 40, Some(60)), Verdict::Works);
+        // Nothing does, although it should, or so little that it cannot be what is there.
         assert_eq!(weigh(false, 0, Some(150)), Verdict::Missing);
         assert_eq!(weigh(true, 0, Some(150)), Verdict::Missing);
+        assert_eq!(weigh(false, 10, Some(190)), Verdict::Missing);
         // It is as dark behind the window, or nobody knows.
         assert_eq!(weigh(false, 0, Some(5)), Verdict::Unclear);
         assert_eq!(weigh(false, 0, None), Verdict::Unclear);

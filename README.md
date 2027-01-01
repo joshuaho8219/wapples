@@ -94,7 +94,7 @@ Measured on the server editions of Windows 11 24H2 and Windows 10 21H2, with sof
 
 ## With Wallpaper Engine, Rainmeter and the like
 
-They can run beside Wapples without any settings. A live wallpaper shows through all the glass, the menu bar's text turns dark or light to suit it, and the overview shows it too. Rainmeter's skins stay where they are and in reach of the pointer, and desktop icons make room for them. The tests in this repository run with a moving wallpaper that is attached the way such programs do it, and with Rainmeter itself. Wallpaper Engine, which is sold on Steam, has not been tested.
+They can run beside Wapples without any settings. A live wallpaper shows through all the glass, the menu bar's text turns dark or light to suit it, and the overview shows it too. Rainmeter's skins stay where they are and in reach of the pointer, and desktop icons make room for them until they are gone. The tests in this repository run with a moving wallpaper that is attached the way such programs do it, and with Rainmeter itself. Wallpaper Engine, which is sold on Steam, has not been tested.
 
 Over a wallpaper that moves, windows keep the corners that Windows gives them at the bottom, because the rounder ones would show a frozen piece of it.
 
@@ -112,7 +112,7 @@ cargo build --release
 
 From Linux, install `mingw-w64` and add `--target x86_64-pc-windows-gnu`.
 
-`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, `apps.ps1` uses each of the apps and checks that what System Settings says and changes is so, `frames.ps1`, `finder.ps1` and `icons.ps1` cover window frames, files and the desktop, and `features.ps1` checks that Windows' own features keep working beside it. They are meant for a throwaway machine, because they change files, display, language and theme settings and restart Explorer. GitHub Actions runs them on every push; the *more machines* workflow adds several displays and the older Windows shell.
+`cargo test --lib` runs the platform-independent tests anywhere. The scripts in `tests/windows` drive the real program on a Windows desktop: `desktop.ps1` tours Wapples itself, `apps.ps1` uses each of the apps and checks that what System Settings says and changes is so, `frames.ps1`, `finder.ps1` and `icons.ps1` cover window frames, files and the desktop, `live.ps1` puts moving things behind the glass, and `features.ps1` checks that Windows' own features keep working beside it. They are meant for a throwaway machine, because they change files, display, language and theme settings and restart Explorer. GitHub Actions runs them on every push; the *more machines* workflow adds several displays and the older Windows shell.
 
 ## Credits
 

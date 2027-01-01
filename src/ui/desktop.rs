@@ -174,6 +174,8 @@ struct Layer {
     want: Option<Wanted>,
     grids: Vec<Grid>,
     sheets: Vec<Window>,
+    /// Has the keyboard for them.
+    seat: Option<Window>,
     icons: Vec<Icon>,
     picks: Picks,
     work: Option<finder::Workers>,
@@ -297,6 +299,7 @@ impl Layer {
             want: None,
             grids: vec![],
             sheets: vec![],
+            seat: None,
             icons: vec![],
             picks: Picks::default(),
             work: None,
@@ -410,10 +413,19 @@ impl Layer {
         }
     }
 
-    /// One of the sheets has the keyboard.
+    /// The desktop has the keyboard.
     fn active(&self) -> bool {
-        let f = unsafe { GetForegroundWindow() };
-        self.sheets.iter().any(|s| s.hwnd == f)
+        self.seat.as_ref().is_some_and(|s| s.hwnd == unsafe { GetForegroundWindow() })
+    }
+
+    /// Have the keyboard, after a click on this sheet.
+    fn sit(&self, sheet: IRect) {
+        let Some(s) = self.seat.as_ref().filter(|_| !self.active()) else { return };
+        unsafe {
+            let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            let _ = SetWindowPos(s.hwnd, None, sheet.l, sheet.t, 0, 0, flags);
+        }
+        take_keyboard(s.hwnd);
     }
 
     // ---- Keeping up with Windows ----
@@ -426,6 +438,7 @@ impl Layer {
             self.watch.clear();
             self.sheets = w.areas.iter().filter_map(|a| Window::ground(a.sheet, a.k, w.composed)).collect();
             self.sheets.iter().for_each(|s| dnd::accept(s.hwnd));
+            self.seat = self.seat.take().or_else(Window::seat);
             if let Some(h) = self.sheets.first().map(|s| s.hwnd) {
                 self.watch = [Some("shell:Desktop".to_string()), folder::known(&FOLDERID_Desktop), folder::known(&FOLDERID_PublicDesktop)]
                     .into_iter()
@@ -495,7 +508,8 @@ impl Layer {
         self.picks = self.picks.carry(&old, &v);
         let known: Vec<Option<Spot>> =
             v.iter().map(|e| self.spots.get(&e.path.to_lowercase()).copied().or_else(|| self.landed())).collect();
-        let places = settle(&known, &self.grids, &self.shade());
+        let shade = self.shade();
+        let places = settle(&known, &self.grids, &shade);
         let mut had: HashMap<String, Icon> = self.icons.drain(..).map(|i| (i.e.path.clone(), i)).collect();
         for ((e, s), k) in v.into_iter().zip(places).zip(known) {
             let key = picture::key(&e);
@@ -518,8 +532,9 @@ impl Layer {
                 }
             };
             i.spot = s;
-            // A display that is away for now keeps its icons' places for when it is back.
-            if k.is_none_or(|k| k.screen < self.grids.len()) {
+            // A display that is away for now keeps its icons' places for when it is back. So does a cell
+            // that something else lies over.
+            if k.is_none_or(|k| k.screen < self.grids.len() && !shade.contains(&k)) {
                 self.spots.insert(i.e.path.to_lowercase(), s);
             }
             self.icons.push(i);
@@ -621,7 +636,7 @@ impl Layer {
         const KEEP: SET_WINDOW_POS_FLAGS = SET_WINDOW_POS_FLAGS(
             SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0 | SWP_NOOWNERZORDER.0 | SWP_NOSENDCHANGING.0 | SWP_SHOWWINDOW.0,
         );
-        let mine: Vec<HWND> = self.icons.iter().map(|i| i.win.hwnd).chain(self.sheets.iter().map(|s| s.hwnd)).collect();
+        let mine: Vec<HWND> = self.icons.iter().map(|i| i.win.hwnd).chain(self.sheets.iter().chain(&self.seat).map(|s| s.hwnd)).collect();
         // In a pile, right behind a given window. Windows refuses if that one belongs to an administrator
         // and we do not.
         let stack = |first: HWND| {
@@ -812,7 +827,10 @@ impl Layer {
             }
             return;
         }
-        let Some(o) = self.sheets.iter().find(|s| s.id() == h).map(|s| s.rect) else { return };
+        let Some(o) = self.sheets.iter().chain(&self.seat).find(|s| s.id() == h).map(|s| s.rect) else { return };
+        if let Ev::Down(..) = ev {
+            self.sit(o);
+        }
         match ev {
             Ev::Active(_) => self.say(Reply::Focus),
             Ev::Changed => {
@@ -1286,7 +1304,7 @@ impl Layer {
             VK_ESCAPE => self.end_rename(false),
             _ => return false,
         }
-        if let Some(s) = self.sheets.first() {
+        if let Some(s) = &self.seat {
             unsafe {
                 let _ = SetForegroundWindow(s.hwnd);
             }

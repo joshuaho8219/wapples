@@ -20,7 +20,7 @@ function Window-Mid($name) { $r = [int[]]([U]::Bounds($name).Split(",")); , $r }
 foreach ($pr in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -ne "explorer" }) { [U]::ShowWindow($pr.MainWindowHandle, 6) | Out-Null }
 
 # ---- Started while something fills the screen, such as a game
-$code = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Game'; `$f.FormBorderStyle = 'None'; `$f.WindowState = 'Maximized'; `$f.BackColor = 'Black'; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)"
+$code = "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Game'; `$f.FormBorderStyle = 'None'; `$f.StartPosition = 'Manual'; `$f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; `$f.BackColor = 'Black'; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)"
 $game = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-EncodedCommand", ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru -WindowStyle Hidden
 $null = Until { [U]::Titled("Game") -ne [IntPtr]::Zero } 15; Start-Sleep 1; "in front: $([U]::Class([U]::GetForegroundWindow()))"
 $p = Start-Process $Exe -PassThru; Start-Sleep 8; $c0 = Spent $p; Start-Sleep 3; $t = Since $p $c0
@@ -119,7 +119,10 @@ if (Test-Path $r) {
   $k = [int[]]("$($skins | ForEach-Object { "$($_ -join ',')" } | Sort-Object { $v = [int[]]$_.Split(","); ($v[2] - $v[0]) * ($v[3] - $v[1]) } | Select-Object -Last 1)".Split(",")); $at = [U]::At([int](($k[0] + $k[2]) / 2), [int](($k[1] + $k[3]) / 2))
   Check "skins stay in reach of the pointer" ([U]::Class($at) -eq "RainmeterMeterWindow")
   Click 900 760; Start-Sleep 1; $at = [U]::At([int](($k[0] + $k[2]) / 2), [int](($k[1] + $k[3]) / 2)); Check "also after a click on the desktop" ([U]::Class($at) -eq "RainmeterMeterWindow")
-  Get-Process Rainmeter -ErrorAction SilentlyContinue | Stop-Process -Force
+  # Icons go back to where they were once the skins have gone
+  $was = "$(Get-Content $Log | Select-String 'desktop icons:' | Select-Object -First 1)" -replace "^.*icons: "
+  Get-Process Rainmeter -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1; Click 900 760
+  Check "icons go back once the skins have gone" (Until { ("$(Last-Log 'desktop icons:')" -replace "^.*icons: ") -eq $was } 12)
 } else { "Rainmeter is not to be had" }
 
 & $Exe --quit | Out-Null; Start-Sleep 3; Check "exits when asked" $p.HasExited
