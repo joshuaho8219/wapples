@@ -1,6 +1,7 @@
 //! GPU device, text, and shared drawing resources.
 
 pub mod canvas;
+pub mod frost;
 pub mod glass;
 pub mod image;
 pub mod live;

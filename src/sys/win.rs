@@ -350,3 +350,28 @@ pub fn os_build() -> u32 {
             .unwrap_or(0)
     })
 }
+
+// ---- Attributes that Windows' headers leave out, though its documentation does not ----
+
+#[repr(C)]
+struct Composition {
+    what: u32,
+    data: *const core::ffi::c_void,
+    size: usize,
+}
+
+crate::late! { "user32.dll"
+    fn SetWindowCompositionAttribute(h: HWND, d: *const Composition) -> BOOL = BOOL(0);
+}
+
+pub fn set_composition<T>(h: HWND, what: u32, v: &T) -> bool {
+    let d = Composition { what, data: v as *const T as _, size: size_of::<T>() };
+    unsafe { SetWindowCompositionAttribute(h, &d).as_bool() }
+}
+
+/// Leave a window of ours out of what desktop duplication sees, so that glass can look at the screen
+/// without seeing itself. Ordinary screenshots show the window all the same.
+pub fn hide_from_duplication(h: HWND) -> bool {
+    const EXCLUDED_FROM_DDA: u32 = 24;
+    set_composition(h, EXCLUDED_FROM_DDA, &BOOL::from(true))
+}
