@@ -41,7 +41,7 @@ $f = Form "Sizable" @(100, 100, 800, 500); Look 1; [U]::SetWindowPos($f.Handle, 
 # ---- Another window comes in front, which takes the screen from it
 $g = Form "FixedToolWindow" @(700, 300, 500, 300); Look 2; "with a small window in front: bar $([U]::Shown('Menu Bar')), dock $([U]::Shown('Dock'))"; $g.Close(); [U]::SetForegroundWindow($f.Handle) | Out-Null; Look 2; $v = Ours "04-in-front-again" $pink; Check "and again once it is in front again" (None $v)
 # ---- Apps from the Store fill it exactly, title bar and all
-[U]::SetWindowPos($f.Handle, [IntPtr]::Zero, 0, 0, $W, $H, 0x414) | Out-Null; Look 2; Shot "04-screen"; $v = Ours "04-exactly" $pink; Check "nor with one that fills it exactly" (None $v); $f.Close(); Look 1
+[U]::SetWindowPos($f.Handle, [IntPtr]::Zero, 0, 0, $W, $H, 0x414) | Out-Null; Look 2; Shot "04-screen"; $null = Ours "04-exactly" $pink; Check "nor with one that fills it exactly" (-not [U]::Shown("Menu Bar") -and -not [U]::Shown("Dock")); $f.Close(); Look 1
 # ---- Maximised beside them, they stay
 $f = Form "Sizable" @(100, 100, 900, 600); [U]::ShowWindow($f.Handle, 3) | Out-Null; Look 2; Check "a maximised window leaves both of them there" ([U]::Shown("Menu Bar") -and [U]::Shown("Dock")); $f.Close(); Look 0.5
 
