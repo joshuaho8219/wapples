@@ -695,70 +695,92 @@ fn button(msg: u32) -> Btn {
 
 /// Watches for clicks outside our windows, and for navigation keys, while a menu or panel is open.
 /// The hooks are removed as soon as it closes; nothing is watched the rest of the time.
+///
+/// Windows waits for a hook before it goes on, and passes it over if that takes a third of a second.
+/// So they are on a thread that does nothing else, and no key is lost to a picture being drawn.
 pub mod grab {
     use super::*;
+    use crate::sys::core::{grabbed, Grab};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
+    use windows::Win32::System::Threading::*;
 
-    thread_local! {
-        static HOOKS: RefCell<Vec<HHOOK>> = const { RefCell::new(vec![]) };
-        static KEYS: Cell<bool> = const { Cell::new(false) };
-    }
-    static TARGET: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+    static TARGET: AtomicIsize = AtomicIsize::new(0);
+    static KEYS: AtomicBool = AtomicBool::new(false);
+    /// The thread that our windows belong to, and the one with the hooks while there are any.
+    static OWNER: AtomicU32 = AtomicU32::new(0);
+    static HOOKED: AtomicU32 = AtomicU32::new(0);
 
     /// `all_nav` also claims the arrow keys and Enter (menus); otherwise only Escape is claimed.
     pub fn start(core: HWND, all_nav: bool) {
-        TARGET.store(id(core), std::sync::atomic::Ordering::Relaxed);
-        KEYS.set(all_nav);
-        HOOKS.with(|k| {
-            let mut k = k.borrow_mut();
-            if k.is_empty() {
-                unsafe {
-                    k.extend(SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), Some(instance()), 0));
-                    k.extend(SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(instance()), 0));
-                }
+        TARGET.store(id(core), Relaxed);
+        KEYS.store(all_nav, Relaxed);
+        OWNER.store(unsafe { GetCurrentThreadId() }, Relaxed);
+        if HOOKED.load(Relaxed) != 0 {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let hooks = [
+                SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), Some(instance()), 0),
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(instance()), 0),
+            ];
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+            let _ = tx.send(GetCurrentThreadId());
+            while GetMessageW(&mut MSG::default(), None, 0, 0).as_bool() {}
+            for h in hooks.into_iter().flatten() {
+                let _ = UnhookWindowsHookEx(h);
             }
         });
+        HOOKED.store(rx.recv().unwrap_or(0), Relaxed);
     }
 
     pub fn stop() {
-        HOOKS.with(|k| {
-            for h in k.borrow_mut().drain(..) {
-                unsafe {
-                    let _ = UnhookWindowsHookEx(h);
-                }
+        let t = HOOKED.swap(0, Relaxed);
+        if t != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(t, WM_QUIT, WPARAM(0), LPARAM(0));
             }
-        });
+        }
+    }
+
+    /// One that has been stopped may still be called once or twice.
+    unsafe fn tell(g: Grab) {
+        if HOOKED.load(Relaxed) == GetCurrentThreadId() {
+            grabbed(TARGET.load(Relaxed), g);
+        }
     }
 
     unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if code >= 0 && matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN) {
             let m = &*(lp.0 as *const MSLLHOOKSTRUCT);
             // Title strips and the desktop belong to threads of their own, and count as outside too.
-            if window_pid(WindowFromPoint(m.pt)).1 != windows::Win32::System::Threading::GetCurrentThreadId() {
-                push(TARGET.load(std::sync::atomic::Ordering::Relaxed), Ev::OutsideClick(m.pt.x, m.pt.y));
+            if window_pid(WindowFromPoint(m.pt)).1 != OWNER.load(Relaxed) {
+                tell(Grab::Outside(m.pt.x, m.pt.y));
             }
         }
         CallNextHookEx(None, code, wp, lp)
     }
 
     unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        if code >= 0 {
+        if code >= 0 && HOOKED.load(Relaxed) == GetCurrentThreadId() {
             let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
-            let vk = VIRTUAL_KEY(k.vkCode as u16);
-            let nav = vk == VK_ESCAPE || (KEYS.get() && matches!(vk, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_RETURN));
+            let (vk, keys) = (VIRTUAL_KEY(k.vkCode as u16), KEYS.load(Relaxed));
+            let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+            let nav = vk == VK_ESCAPE || (keys && matches!(vk, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_RETURN));
             // Win+Left is not for a menu, and nor is Ctrl+Esc. They go where they always do, and close it.
             let held = [VK_LWIN, VK_RWIN, VK_CONTROL, VK_MENU].iter().any(|k| GetAsyncKeyState(k.0 as i32) < 0);
             if nav && held {
-                if matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
-                    push(TARGET.load(std::sync::atomic::Ordering::Relaxed), Ev::GrabbedKey(VK_ESCAPE.0 as u32));
+                if down {
+                    tell(Grab::Key(VK_ESCAPE.0 as u32));
                 }
             } else if nav {
-                if matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
-                    push(TARGET.load(std::sync::atomic::Ordering::Relaxed), Ev::GrabbedKey(k.vkCode));
+                if down {
+                    tell(Grab::Key(k.vkCode));
                 }
                 return LRESULT(1);
             }
-            if !KEYS.get() && matches!(wp.0 as u32, WM_KEYUP | WM_SYSKEYUP) {
-                push(TARGET.load(std::sync::atomic::Ordering::Relaxed), Ev::PassedKey);
+            if !keys && !down {
+                tell(Grab::Passed);
             }
         }
         CallNextHookEx(None, code, wp, lp)

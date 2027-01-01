@@ -70,7 +70,9 @@ unsafe extern "system" fn seen(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             VK_ESCAPE if ctrl && shift && !win && !alt => ACTIVITY,
             _ => 0,
         };
-        if which & WANTED.load(Relaxed) != 0 {
+        // Should the dock ever hang, these are Windows' again. They may be what is needed then.
+        let to = HWND(TO.load(Relaxed) as *mut _);
+        if which & WANTED.load(Relaxed) != 0 && !IsHungAppWindow(to).as_bool() {
             if HELD.swap(k.vkCode, Relaxed) == k.vkCode {
                 return LRESULT(1);
             }

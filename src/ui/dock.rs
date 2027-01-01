@@ -87,6 +87,8 @@ pub struct Dock {
     slots: Vec<Slot>,
     span: (f32, f32),
     expanded: bool,
+    /// Icons are on their way to where they belong, since some have come or gone.
+    moving: bool,
     /// Icon size in use; smaller than the setting when the dock is full.
     size: f32,
     capacity: usize,
@@ -124,6 +126,7 @@ impl Default for Dock {
             slots: vec![],
             span: (0.0, 0.0),
             expanded: false,
+            moving: false,
             size: 0.0,
             capacity: 0,
             menu: None,
@@ -854,8 +857,11 @@ impl Dock {
                     v.push(Item::separator());
                 }
                 jump = Some((key.clone(), v.len(), cx.now));
-                v.push(Item::new(if e.windows > 0 { "New Window" } else { "Open" }, Cmd::NewWindow(key.clone())));
-                if let Some(o) = crate::logic::ours::by_key(&key) {
+                let ours = crate::logic::ours::by_key(&key);
+                if e.windows == 0 || ours.is_none_or(|o| o.many) {
+                    v.push(Item::new(if e.windows > 0 { "New Window" } else { "Open" }, Cmd::NewWindow(key.clone())));
+                }
+                if let Some(o) = ours {
                     if let Some(k) = cx.apps.original(&key) {
                         v.push(Item::new(format!("Open Windows’ {}", o.of), Cmd::Launch(k)));
                     }
@@ -985,8 +991,9 @@ impl Dock {
         let was_hiding = self.hide.value;
         busy |= self.hide.step(dt);
         for e in &mut self.entries {
-            busy |= e.grow.step(dt);
+            self.moving |= e.grow.step(dt);
         }
+        busy |= self.moving;
         let before = self.entries.len();
         self.entries.retain(|e| !(e.leaving && e.grow.value <= 0.02));
         if before != self.entries.len() {
@@ -1015,6 +1022,12 @@ impl Dock {
                 busy = true;
                 self.dirty = true;
             }
+        }
+        if self.moving && self.entries.iter().all(|e| e.grow.settled()) && !self.expanded {
+            // At rest again, and elsewhere than before.
+            self.moving = false;
+            self.arrange(cx);
+            self.publish_min_rects(cx);
         }
         if !busy && !self.dirty && self.label.settled() && self.label_x.settled() && self.label_w.settled() {
             return false;

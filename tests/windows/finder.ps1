@@ -13,7 +13,7 @@ foreach ($i in 1, 2) {
 }
 function Window { [U]::Find("WapplesFinder") }
 # It may have left and come back since it was last looked at
-function Its-Process { Get-Process wapples | Where-Object { $_.Id -ne $p.Id -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1 }
+function Its-Process { $q = 0; [U]::GetWindowThreadProcessId((Window), [ref]$q) | Out-Null; if ($q) { Get-Process -Id $q } }
 # The first one started is the Finder, and stays. Later ones only pass the word on
 function Open-Here($path, $title = (Split-Path $path -Leaf)) { Start-Process $Exe -ArgumentList "--files", "`"$path`"" | Out-Null; Until { [U]::Text((Window)) -eq $title } 12 | Out-Null; Start-Sleep 1; Window }
 function Spot($n) { Place "finder at" $n }
@@ -60,7 +60,7 @@ Check "dropped where it came from, nothing happens" ((Test-Path "$docs/cherry.tx
 $x = Spot "cherry$txt"; Click $x[0] $x[1]; Start-Sleep -Milliseconds 300; Chord 0x11, 0x43; Start-Sleep 1.5; $y = Spot "Inside"; Double $y[0] $y[1]; Start-Sleep 1.5
 Check "a folder opens in place" ([U]::Text($f) -eq "Inside"); Chord 0x11, 0x56
 Check "copy and paste" (Until { (Test-Path "$docs/Inside/cherry.txt") -and (Test-Path "$docs/cherry.txt") } 10); Shot "09-pasted"
-Chord 0x12, 0x25; Start-Sleep 1.5; Check "Alt+Left goes back" ([U]::Text($f) -eq "Tests")
+Until { [U]::GetForegroundWindow() -eq $f } 8 | Out-Null; Start-Sleep -Milliseconds 300; Chord 0x12, 0x25; Start-Sleep 1.5; Check "Alt+Left goes back" ([U]::Text($f) -eq "Tests")
 $x = Spot "cherry$txt"; Click $x[0] $x[1]; Start-Sleep -Milliseconds 300; Key 0x2E; Check "Delete moves to the Trash" (Until { -not (Test-Path "$docs/cherry.txt") }); Start-Sleep 1
 Chord 0x11, 0x5A; Check "Ctrl+Z brings it back" (Until { Test-Path "$docs/cherry.txt" } 12); Start-Sleep 1
 $x = Spot "apricot$txt"; Click $x[0] $x[1]; Start-Sleep -Milliseconds 300; Chord 0x11, 0x44; Check "duplicate" (Until { Test-Path "$docs/apricot copy.txt" }); Start-Sleep 1
@@ -100,7 +100,10 @@ $c0 = Spent $q; Start-Sleep 10; $t = Since $q $c0
 "idle with a window open: $t ms CPU in 10 s; $(Memory $q)"; Check "idle CPU under 0.5% of a core" ($t -lt 50)
 Stop-Process $q -Force; Start-Sleep 2; Check "if it crashes, the dock does not notice" (-not $p.HasExited -and [U]::Shown("Dock"))
 $f = Open-Here $docs; Check "and it opens again" ($f -ne [IntPtr]::Zero)
-& $Exe --quit; Check "quitting closes it as well" (Until { (Window) -eq [IntPtr]::Zero -and -not (Get-Process wapples -ErrorAction SilentlyContinue) } 12)
+# The shell may hold on to a process that has taken something back
+$x = Spot "cherry$txt"; Click $x[0] $x[1]; Start-Sleep -Milliseconds 300; Key 0x71; Start-Sleep -Milliseconds 500; Write-Keys "plum{ENTER}"; Until { Test-Path "$docs/plum.txt" } | Out-Null; Start-Sleep 1
+Chord 0x11, 0x5A; Check "a name is taken back" (Until { Test-Path "$docs/cherry.txt" } 12); Start-Sleep 1
+& $Exe --quit; Check "quitting closes it as well" (Until { (Window) -eq [IntPtr]::Zero -and -not (Get-Process wapples -ErrorAction SilentlyContinue) } 15); Get-CimInstance Win32_Process -Filter "Name='wapples.exe'" | ForEach-Object { "left: $($_.CommandLine)" }
 Chord 0x5B, 0x45; Start-Sleep 4; Shot "17-explorer-again"; Check "and Win+E is File Explorer's again" ([U]::Find("CabinetWClass") -ne [IntPtr]::Zero)
 Finish
 if ($script:fail) { exit 1 }

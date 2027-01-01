@@ -116,9 +116,9 @@ $np = Start-App "notepad.exe"; Start-Sleep 2; $nh = Window-Of $np
 [U]::MoveWindow($nh, 420, 220, 1000, 600, $true) | Out-Null
 $p = Start-Wapples
 function Login { (Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run" -ErrorAction SilentlyContinue).Wapples }
-Click 1293 737; Start-Sleep 1; "open at login: $(Login)"
+$x = Place "window System Settings:" "Open at login"; Click $x[0] $x[1]; Start-Sleep 1; "open at login: $(Login)"
 Check "open at login can be turned on" ("$(Login)" -like "*wapples.exe*")
-Click 1293 737; Start-Sleep 1
+Click $x[0] $x[1]; Start-Sleep 1
 Check "and off" (-not (Login))
 Key 0x1B; Start-Sleep 1
 
@@ -191,7 +191,7 @@ Move-To 960 500; Start-Sleep 0.5; Shot "31-badge"
 Get-Content $Log | Select-String "taskbar button:" | Select-Object -Last 6
 Check "dock: programs' progress arrives" ($null -ne (Get-Content $Log | Select-String "taskbar button: 64 "))
 Check "dock: programs' badges arrive" ($null -ne (Get-Content $Log | Select-String "taskbar button: 79 \w+ [1-9a-f]"))
-Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 $l = Last-Log "dock slots:"; "$l"
 $shellName = if ("$l" -like "*Windows PowerShell 5.1*") { "Windows PowerShell 5.1" } else { "Windows PowerShell" }
 Click (Slot $shellName) ($H - 40) -Right; Start-Sleep 1.2; Shot "32-jump-list"; "$(Last-Log 'jump list of')"
@@ -239,7 +239,7 @@ Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Millis
 "with the taskbar: visible $([U]::Taskbar()), work area $([U]::Work())"; Shot "45-with-taskbar"
 Check "the Windows taskbar can be shown alongside" ([U]::Taskbar())
 Check "and the dock stands on top of it" ([int]([U]::Bounds("Dock").Split(",")[3]) -eq [int]([U]::Bounds("", [U]::Tray()).Split(",")[1]))
-Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Milliseconds 70 }; Key 0x0D; Start-Sleep 3
+Click 24 14; Start-Sleep 1; foreach ($i in 1..8) { Key 0x28; Start-Sleep -Milliseconds 70 }; Start-Sleep -Milliseconds 200; Shot "45b-hide-it-again"; Key 0x0D; Start-Sleep 3
 Check "and hidden again" ((-not [U]::Taskbar()) -and [U]::Work() -eq "0,58,$W,$($H - 81)")
 
 # ---- Gone without a trace

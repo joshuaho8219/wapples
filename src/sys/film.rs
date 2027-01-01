@@ -94,9 +94,7 @@ impl Film {
             }
             a.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
             let f: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
-            // Without this, it looks for speakers for seconds where there are none.
-            let mute = if super::pc::sound::ports(false).is_empty() { MF_MEDIA_ENGINE_FORCEMUTE.0 as u32 } else { 0 };
-            let e = f.CreateInstance(mute, &a)?;
+            let e = f.CreateInstance(0, &a)?;
             e.SetSource(&BSTR::from(path))?;
             e.Play()?;
             Ok(Film { e, _card: card, frame: None, rx })

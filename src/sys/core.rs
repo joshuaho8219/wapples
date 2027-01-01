@@ -19,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const CLASS: PCWSTR = w!("WapplesCore");
 const FINDER_CLASS: PCWSTR = w!("WapplesFinderCore");
 pub const WM_WAKE: u32 = WM_APP + 1;
+const WM_GRAB: u32 = WM_APP + 2;
 
 struct Msgs {
     taskbar_created: u32,
@@ -191,6 +192,27 @@ pub fn pressed(core: isize, which: u32) {
     }
 }
 
+/// What the hooks in `window::grab` see.
+pub enum Grab {
+    Key(u32),
+    /// Some other key was let go, which went to where it was meant for.
+    Passed,
+    /// A click on something that is not ours.
+    Outside(i32, i32),
+}
+
+/// Hand one of these to the main loop, from the thread that the hooks are on.
+pub fn grabbed(core: isize, g: Grab) {
+    let (kind, v) = match g {
+        Grab::Key(vk) => (0, vk as u64),
+        Grab::Passed => (1, 0),
+        Grab::Outside(x, y) => (2, x as u32 as u64 | (y as u32 as u64) << 32),
+    };
+    unsafe {
+        let _ = PostMessageW(Some(hw(core)), WM_GRAB, WPARAM(kind), LPARAM(v as isize));
+    }
+}
+
 /// Ask the main loop to collect worker replies. Callable from any thread.
 pub fn wake(core: isize) {
     unsafe {
@@ -229,6 +251,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WTS_SESSION_UNLOCK => push(me, Ev::SessionLock(false)),
             _ => {}
         },
+        WM_GRAB => push(
+            me,
+            match (wp.0, lp.0 as u64) {
+                (0, vk) => Ev::GrabbedKey(vk as u32),
+                (1, _) => Ev::PassedKey,
+                (_, p) => Ev::OutsideClick(p as u32 as i32, (p >> 32) as u32 as i32),
+            },
+        ),
         WM_QUERYENDSESSION => return LRESULT(1),
         WM_ENDSESSION if wp.0 != 0 => {
             // Windows may end the process as soon as this returns, so everything is done here and now.

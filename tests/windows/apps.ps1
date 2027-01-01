@@ -155,7 +155,7 @@ Check "and keeps the part that was marked" ($ok -and $size -eq "400x300"); Check
 $env:WAPPLES_MIC = "tone"; $t = Open-App "recorder"; Hit "Voice Memos" "Record"; Start-Sleep 3; Shot "34-recording"; Hit "Voice Memos" "Done"
 $sounds = "$([Environment]::GetFolderPath('MyDocuments'))\Sound Recordings"; $memo = "$sounds\New Recording.m4a"; $ok = Until { (Test-Path $memo) -and (Get-Item $memo).Length -gt 8000 } 8; Start-Sleep 1.5; Shot "35-memo"
 $long = if ($ok) { (New-Object -ComObject Shell.Application).NameSpace($sounds).ParseName("New Recording.m4a").ExtendedProperty("System.Media.Duration") / 1e7 }; "recorded $long s, $((Get-Item $memo -ErrorAction SilentlyContinue).Length) bytes"
-Check "Voice Memos records" ($ok -and $long -gt 2.5 -and $long -lt 8); Hit "Voice Memos" "Play"; Start-Sleep 4; Shot "36-memo-played"
+Check "Voice Memos records" ($ok -and $long -gt 2.5 -and $long -lt 8); Hit "Voice Memos" "Play"; Start-Sleep 4; Shot "36-memo-played"; Key 0x0D; Start-Sleep 0.5
 Hit "Voice Memos" "Name"; Chord 0x11, 0x41; Write-Keys "Idea{ENTER}"; Check "and renames" (Until { (Test-Path "$sounds\Idea.m4a") -and -not (Test-Path $memo) } 6); Start-Sleep 0.5; Hit "Voice Memos" "Move to Trash"; Check "and throws away" (Until { -not (Test-Path "$sounds\Idea.m4a") } 6); Shut "recorder"
 
 # ---- Photo Booth, which sees the film
@@ -177,6 +177,8 @@ $b1 = [U]::Bounds("", (App "stickies")); "note at $b0, then $b1"; Check "and com
 "first line" | Set-Content "$docs/plain.txt"; Start-Process $Exe -ArgumentList "--files", "`"$docs`""; Until { [U]::Find("WapplesFinder") -ne [IntPtr]::Zero } 12 | Out-Null; Start-Sleep 2.5
 $x = Place "finder at" $(if ("$(Last-Log 'finder at')" -match "plain\.txt=") { "plain.txt" } else { "plain" }); Double $x[0] $x[1]; Check "a text file opens in TextEdit" (Until { (App "textedit") -ne [IntPtr]::Zero } 10); Start-Sleep 1; Shot "30-from-finder"
 Check "and the dock knows it" ((Slot "TextEdit") -gt 0); "$(Last-Log 'dock slots:')"
+[U]::SetForegroundWindow([U]::Find("WapplesFinder")) | Out-Null; Start-Sleep 0.8; $x = Place "finder at" $(if ("$(Last-Log 'finder at')" -match "letter\.txt=") { "letter.txt" } else { "letter" }); Drag $x[0] $x[1] (Slot "TextEdit") ($H - 40) 30
+Check "a file dropped on its icon opens in it" (Until { [U]::Titled("letter.txt") -ne [IntPtr]::Zero } 8); Shot "30b-dropped-on-dock"
 & $Exe --library | Out-Null; Start-Sleep 3.5; Shot "31-launchpad"; Key 0x1B; Start-Sleep 0.5; & $Exe --search | Out-Null; Start-Sleep 1; Write-Keys "display"; Start-Sleep 1.2; Shot "32-search"; Key 0x1B; Key 0x1B; Start-Sleep 0.5
 
 # ---- Terminal is offered colors for as long as we are here

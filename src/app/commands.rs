@@ -200,6 +200,8 @@ impl App {
             Cmd::OpenWith(k, files) => {
                 if let Some(p) = k.strip_prefix("runas:") {
                     shell::open(p, None, Some("runas"));
+                } else if let Some(o) = crate::logic::ours::by_key(&k) {
+                    files.iter().take(if o.many { 20 } else { 1 }).for_each(|f| crate::apps::show(o.id, f));
                 } else if let Some(a) = cx.apps.get(&k) {
                     let args = files.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(" ");
                     let target = if a.path.is_empty() { format!(r"shell:AppsFolder\{}", a.aumid) } else { a.path.clone() };

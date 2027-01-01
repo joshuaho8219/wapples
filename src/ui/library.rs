@@ -238,7 +238,12 @@ impl Library {
                                 Item::new("Keep in Dock", Cmd::Pin(key.clone()))
                             },
                         ];
-                        if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty()) {
+                        if let Some(o) = crate::logic::ours::by_key(&key) {
+                            if let Some(k) = cx.apps.original(&key) {
+                                v.push(Item::separator());
+                                v.push(Item::new(format!("Open Windows’ {}", o.of), Cmd::Launch(k)));
+                            }
+                        } else if let Some(a) = cx.apps.get(&key).filter(|a| !a.path.is_empty()) {
                             v.push(Item::separator());
                             v.push(Item::new("Run as Administrator", Cmd::OpenWith(format!("runas:{}", a.path), vec![])));
                             v.push(Item::new("Show in Finder", Cmd::Reveal(a.path.clone())));

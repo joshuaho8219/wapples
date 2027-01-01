@@ -1,9 +1,12 @@
 //! Keeps a process going until its work on files is done. The shell copies and moves files on
 //! threads of its own, and ending the process would cut them off half way.
 
+use super::win::{now, window_pid};
 use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
 use std::sync::OnceLock;
-use windows::core::IUnknown;
+use windows::core::{IUnknown, BOOL};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -61,11 +64,46 @@ impl Drop for Work {
 }
 
 /// Wait for everything to be finished. The shell may need this thread to answer in the meantime.
+///
+/// It does not always let go of what it holds, such as after an undo. Work on files has a window that
+/// shows how far it is, or at least it reads and writes, so without either there is none.
 pub fn finish() {
+    let (mut was, mut since) = (traffic(), now());
     while busy() {
         unsafe { MsgWaitForMultipleObjectsEx(None, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
         attend();
+        let n = traffic();
+        if OURS.load(SeqCst) > 0 || n != was || shows_something() {
+            (was, since) = (n, now());
+        } else if now() - since > 5.0 {
+            return;
+        }
     }
+}
+
+/// How much this process has read, written and otherwise asked of files.
+fn traffic() -> [u64; 3] {
+    let mut c = IO_COUNTERS::default();
+    unsafe {
+        let _ = GetProcessIoCounters(GetCurrentProcess(), &mut c);
+    }
+    [c.ReadOperationCount, c.WriteOperationCount, c.OtherOperationCount]
+}
+
+/// Whether any window of this process is on screen.
+fn shows_something() -> bool {
+    unsafe extern "system" fn look(h: HWND, found: LPARAM) -> BOOL {
+        let ours = window_pid(h).0 == GetCurrentProcessId() && IsWindowVisible(h).as_bool();
+        if ours {
+            *(found.0 as *mut bool) = true;
+        }
+        BOOL(!ours as i32)
+    }
+    let mut found = false;
+    unsafe {
+        let _ = EnumWindows(Some(look), LPARAM(&mut found as *mut _ as isize));
+    }
+    found
 }
 
 /// Deal with whatever messages have come in for this thread.
