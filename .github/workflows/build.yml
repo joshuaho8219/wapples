@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
     paths: ["src/**", "assets/**", "tests/windows/**", "Cargo.*", "build.rs", ".github/workflows/build.yml"]
   workflow_dispatch:
 
