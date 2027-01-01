@@ -625,6 +625,9 @@ struct Deck {
     core: isize,
     moving: isize,
     hover: Option<(isize, Option<Button>, bool)>,
+    /// Where the pointer was when it last brought up the tiling menu. It has to move to do so again, or
+    /// the menu would be back as soon as it is dismissed.
+    offered: (i32, i32),
     press: Option<Press>,
     drag: Option<Drag>,
     /// Shows where a dragged window would go.
@@ -677,6 +680,7 @@ impl Deck {
             core,
             moving: 0,
             hover: None,
+            offered: (i32::MIN, 0),
             press: None,
             drag: None,
             ghost: None,
@@ -952,6 +956,7 @@ impl Deck {
             Later::Corners => self.freshen(),
             Later::Tile => {
                 if let Some((t, Some(Button::Zoom), _)) = self.hover.filter(|v| v.0 == h) {
+                    self.offered = cursor();
                     if let Some(i) = self.find(t) {
                         let (f, s) = (&self.frames[i], self.frames[i].spot(self.want.round));
                         let x = f.at.l + ((FIRST + PITCH * 2.0) * f.k) as i32;
@@ -1142,6 +1147,8 @@ impl Deck {
         let sizable = f.form.style & WS_THICKFRAME.0 != 0 && !f.form.zoomed;
         let (w, mid) = (f.at.w(), f.middle(&s));
         let dip = |x: i32, y: i32| (x as f32 / k, (y as f32 - mid) / k);
+        // Where something happened, on screen. The pointer may have moved on since.
+        let corner = (f.at.l, f.at.t - s.above);
         // The window is made taller by its top edge, and turned by the two corners there.
         let edge = |x: i32, y: i32| -> Option<u32> {
             let near = (4.0 * k) as i32;
@@ -1159,7 +1166,8 @@ impl Deck {
                 let on = (target, button_at(dx, dy), near_buttons(dx, dy));
                 if self.hover != Some(on) {
                     let was = self.hover.replace(on);
-                    if on.1 == Some(Button::Zoom) && was.is_none_or(|v| v.1 != on.1) && self.press.is_none() {
+                    let rested = cursor() == self.offered;
+                    if on.1 == Some(Button::Zoom) && was.is_none_or(|v| v.1 != on.1) && self.press.is_none() && !rested {
                         self.after(0.55, target, Later::Tile);
                     }
                     self.draw(i);
@@ -1203,8 +1211,8 @@ impl Deck {
                     }
                 }
                 match edge(x, y).filter(|_| button.is_none()) {
-                    Some(way) => self.drag_start(target, cursor(), Some(way)),
-                    None => self.press = Some(Press { target, button, at: cursor() }),
+                    Some(way) => self.drag_start(target, (corner.0 + x, corner.1 + y), Some(way)),
+                    None => self.press = Some(Press { target, button, at: (corner.0 + x, corner.1 + y) }),
                 }
                 self.draw(i);
             }

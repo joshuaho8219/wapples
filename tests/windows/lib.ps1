@@ -68,6 +68,7 @@ public static class U {
     }
     return IntPtr.Zero;
   }
+  public static IntPtr DeskView() { return GetAncestor(DeskList(), 1); }
   public static bool Taskbar() { IntPtr h = Tray(); return h != IntPtr.Zero && IsWindowVisible(h); }
   // How many of Wapples' own surfaces with this name are on screen.
   public static int Surfaces(string name) {

@@ -64,7 +64,10 @@ Shot "04-zoomed"
 Click-Dot $n1 2; Move-To 900 900; Start-Sleep 1.5
 Check "green again puts it back" ((-not [U]::IsZoomed($n1)) -and [U]::Frame($n1) -eq $was)
 $d = Dot $n1 2; Move-To $d[0] $d[1]; Start-Sleep 1.5; Shot "05-tile-menu"
-Check "resting on green offers places to go" ([U]::Shown("Menu")); Key 0x1B; Start-Sleep -Milliseconds 500; Move-To 900 900
+Check "resting on green offers places to go" ([U]::Shown("Menu")); Key 0x1B; Start-Sleep 1.5
+Check "Esc dismisses them for good" (-not [U]::Shown("Menu")); Move-To 900 900; Start-Sleep -Milliseconds 300
+Move-To $d[0] $d[1]; Start-Sleep 1.5; $open = [U]::Shown("Menu"); $f = Rect $n1; Click ($f[0] + 450) ($f[1] + 4); Start-Sleep -Milliseconds 800
+Check "a press on a title bar closes an open menu" ($open -and -not [U]::Shown("Menu")); Move-To 900 900; Start-Sleep -Milliseconds 300
 if ($wins.Contains("Chrome")) {
   $c = $wins["Chrome"]; [U]::SetForegroundWindow($c) | Out-Null; Start-Sleep 1; Click-Dot $c 2; Move-To 900 900; Start-Sleep 2
   "chrome zoomed: $([U]::Frame($c)) strip $([U]::Bounds('', [U]::Strip($c)))"; Shot "06-chrome-zoomed"

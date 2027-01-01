@@ -481,6 +481,7 @@ impl App {
                     if again {
                         self.cx.after(Tick::Edges, 1.5);
                     }
+                    self.edges_known = true;
                     self.sync_desktop();
                 }
             }
@@ -496,7 +497,7 @@ impl App {
                 }
             }
             // These belong to the Finder.
-            Tick::FilesReload | Tick::FilesFind | Tick::FilesRename => {}
+            Tick::FilesReload | Tick::FilesFind | Tick::FilesRename | Tick::FilesReach => {}
         }
     }
 }

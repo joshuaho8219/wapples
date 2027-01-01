@@ -151,6 +151,8 @@ pub enum Tick {
     FilesReload,
     FilesFind,
     FilesRename,
+    /// See to it that a maximised window has all the room there is.
+    FilesReach,
 }
 
 #[derive(Default)]

@@ -233,7 +233,7 @@ pub fn main(args: &[String]) -> i32 {
     let path = args.get(1).cloned().unwrap_or_default();
     unsafe {
         // Two copies started at the same moment must not both become the Finder.
-        let _turn = CreateMutexW(None, true, w!("Local\\Wapples.Finder.Start")).inspect(|m| {
+        let _turn = CreateMutexW(None, false, w!("Local\\Wapples.Finder.Start")).inspect(|m| {
             WaitForSingleObject(*m, 5000);
         });
         if core::ask_finder(what, &path, true) {
@@ -626,6 +626,7 @@ impl Host {
                     w.find_now(sh);
                 }
             }
+            Tick::FilesReach => self.wins.iter().filter(|w| w.zoomed).for_each(|w| unsafe { crate::ui::window::reach_up(w.win.hwnd) }),
             Tick::FilesRename => {
                 if let Some(w) = self.wins.iter_mut().find(|w| w.active) {
                     w.rename_slowly(cx);

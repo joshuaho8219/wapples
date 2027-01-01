@@ -27,7 +27,7 @@ Check "in a process of its own" ($null -ne $fp)
 Check "and in front" ([U]::GetForegroundWindow() -eq $f)
 Check "the menu bar shows its menus" ((Cell "File") -gt 0 -and (Cell "Go") -gt 0 -and (Cell "View") -gt 0)
 Close-It $f; Check "it closes" ((Window) -eq [IntPtr]::Zero)
-Chord 0x5B, 0x45; Check "Win+E opens it" (Until { (Window) -ne [IntPtr]::Zero } 12); "File Explorer windows: $([U]::Find('CabinetWClass'))"
+$t0 = Get-Date; Chord 0x5B, 0x45; Check "Win+E opens it" (Until { (Window) -ne [IntPtr]::Zero } 12); "after $([int]((Get-Date) - $t0).TotalMilliseconds) ms; File Explorer windows: $([U]::Find('CabinetWClass'))"
 if ((Window) -ne [IntPtr]::Zero) { Close-It (Window) }
 
 # ---- Places that are not folders
@@ -41,6 +41,11 @@ Check "the folder asked for" ([U]::Text($f) -eq "Tests")
 $txt = if ("$(Last-Log 'finder at')" -match "apple\.txt=") { ".txt" } else { "" }
 Chord 0x11, 0x32; Start-Sleep 1; Shot "03-list"; Chord 0x11, 0x33; Start-Sleep 1; $x = Spot "Photos"; Click $x[0] $x[1]; Start-Sleep 1; Shot "04-columns"
 $x = Spot "View 1$(if ($txt) { '.png' })"; Click $x[0] $x[1]; Start-Sleep 1.5; Shot "05-column-details"; Chord 0x11, 0x34; Start-Sleep 1.5; Shot "06-gallery"; Chord 0x11, 0x31; Start-Sleep 1
+
+# ---- A second request goes to the same window, and at once
+$t0 = Get-Date; Start-Process $Exe -ArgumentList "--select", "`"$docs\cherry.txt`""; $ok = Until { "$(Last-Log 'finder picked')" -match "cherry" } 6; $ms = [int]((Get-Date) - $t0).TotalMilliseconds
+Check "a file shown in its folder is picked" $ok; "it took $ms ms"; Check "without delay" ($ms -lt 2500)
+Check "in the window that is open already" ([U]::Text([U]::FindWindowEx([IntPtr]::Zero, $f, "WapplesFinder", [NullString]::Value)) -eq "")
 
 # ---- Changing things
 $x = Spot "apple$txt"; Click $x[0] $x[1]; Start-Sleep -Milliseconds 300; Key 0x71; Start-Sleep -Milliseconds 500; Shot "07-rename"; Write-Keys "apricot{ENTER}"

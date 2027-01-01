@@ -351,6 +351,9 @@ impl FileWindow {
         let wanted = std::mem::take(&mut c.wanted);
         let found: Vec<usize> = wanted.0.iter().filter_map(|p| c.files.iter().position(|e| e.path.eq_ignore_ascii_case(p))).collect();
         if let Some(&first) = found.first() {
+            if crate::log::verbose() {
+                crate::log!("finder picked {}", c.files[first].name);
+            }
             c.picks.clear();
             found.iter().for_each(|i| c.picks.toggle(*i));
             self.at = col;
@@ -810,6 +813,10 @@ impl FileWindow {
             Ev::Resized | Ev::Dpi(_) => {
                 let k = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(self.win.hwnd) } as f32 / 96.0;
                 self.zoomed = unsafe { IsZoomed(self.win.hwnd).as_bool() };
+                if self.zoomed {
+                    // Once Windows is done with it.
+                    cx.after(Tick::FilesReach, 0.06);
+                }
                 if let Err(e) = self.win.fit(&cx.gpu, k) {
                     crate::log!("finder resize: {e}");
                 }

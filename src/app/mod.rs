@@ -70,6 +70,8 @@ pub struct App {
     frames: Option<Frames>,
     /// Mac-style icons on the desktop.
     desktop: Option<Desktop>,
+    /// The screen edges have been claimed, so it is known where icons may go.
+    edges_known: bool,
     /// A thread that is still finishing what was begun on the desktop.
     leaving: Option<std::thread::JoinHandle<()>>,
     /// Room for title strips at the top of displays that have no menu bar.
@@ -130,6 +132,7 @@ impl App {
             prefs: None,
             frames: None,
             desktop: None,
+            edges_known: false,
             leaving: None,
             bands: vec![],
             corners: vec![],
@@ -665,6 +668,11 @@ impl App {
             self.relayout_bars();
         }
         self.sync_frames();
+        // "Show desktop icons" can be switched at any time, and Windows does not always say so.
+        let icons = self.cx.cfg.desktop.icons && sys_desktop::icons_wanted();
+        if self.edges_known && icons != self.desktop.is_some() && !self.cx.timers.pending(Tick::Desktop) {
+            self.cx.after(Tick::Desktop, 0.2);
+        }
         self.check_fullscreen();
         self.update_live(false);
         self.check_space();

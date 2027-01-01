@@ -418,7 +418,7 @@ fn headroom(h: HWND) -> i32 {
 
 /// Have a maximised window take the room above it that others need for their strip. On the main display
 /// it does so by itself, going by WM_GETMINMAXINFO; on others, Windows may have ideas of its own.
-unsafe fn reach_up(h: HWND) {
+pub unsafe fn reach_up(h: HWND) {
     let room = headroom(h);
     if room == 0 || !IsZoomed(h).as_bool() || IsIconic(h).as_bool() || REACHING.get() {
         return;
@@ -429,8 +429,11 @@ unsafe fn reach_up(h: HWND) {
     if (r.t, r.b) != (top, bottom) {
         // Only once: whatever comes of it has to do.
         REACHING.set(true);
-        let _ = SetWindowPos(h, None, r.l, top, r.w(), bottom - top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        let done = SetWindowPos(h, None, r.l, top, r.w(), bottom - top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         REACHING.set(false);
+        if crate::log::verbose() {
+            crate::log!("maximised at {r:?}, asked for {top} to {bottom}: {done:?}, {:?}", window_rect(h));
+        }
     }
 }
 
@@ -470,10 +473,13 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             let (w, k) = (SMALLEST.get(), GetDpiForWindow(h) as f32 / 96.0);
             let m = &mut *(lp.0 as *mut MINMAXINFO);
             m.ptMinTrackSize = POINT { x: (w.0 as f32 * k) as i32, y: (w.1 as f32 * k) as i32 };
-            // A maximised window can be no larger than this.
-            let room = headroom(h);
-            m.ptMaxPosition.y -= room;
-            m.ptMaxSize.y += room;
+            // What is there already is the whole display, and Windows makes the work area of it afterwards.
+            // Anything smaller is taken as it is, measured from the corner of the display.
+            let (room, b) = (headroom(h), border(h));
+            if let Some(i) = monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)).filter(|_| room > 0) {
+                m.ptMaxPosition = POINT { x: i.work.l - i.rect.l - b, y: i.work.t - i.rect.t - room - b };
+                m.ptMaxSize = POINT { x: i.work.w() + 2 * b, y: i.work.h() + room + 2 * b };
+            }
             Some(LRESULT(0))
         }
         WM_WINDOWPOSCHANGED => {
@@ -719,9 +725,8 @@ pub mod grab {
     unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if code >= 0 && matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN) {
             let m = &*(lp.0 as *const MSLLHOOKSTRUCT);
-            let h = WindowFromPoint(m.pt);
-            let ours = window_pid(h).0 == windows::Win32::System::Threading::GetCurrentProcessId();
-            if !ours || class_name(h) == "WapplesDesktop" {
+            // Title strips and the desktop belong to threads of their own, and count as outside too.
+            if window_pid(WindowFromPoint(m.pt)).1 != windows::Win32::System::Threading::GetCurrentThreadId() {
                 push(TARGET.load(std::sync::atomic::Ordering::Relaxed), Ev::OutsideClick(m.pt.x, m.pt.y));
             }
         }
@@ -733,7 +738,13 @@ pub mod grab {
             let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
             let vk = VIRTUAL_KEY(k.vkCode as u16);
             let nav = vk == VK_ESCAPE || (KEYS.get() && matches!(vk, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_RETURN));
-            if nav {
+            // Win+Left is not for a menu, and nor is Ctrl+Esc. They go where they always do, and close it.
+            let held = [VK_LWIN, VK_RWIN, VK_CONTROL, VK_MENU].iter().any(|k| GetAsyncKeyState(k.0 as i32) < 0);
+            if nav && held {
+                if matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+                    push(TARGET.load(std::sync::atomic::Ordering::Relaxed), Ev::GrabbedKey(VK_ESCAPE.0 as u32));
+                }
+            } else if nav {
                 if matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
                     push(TARGET.load(std::sync::atomic::Ordering::Relaxed), Ev::GrabbedKey(k.vkCode));
                 }

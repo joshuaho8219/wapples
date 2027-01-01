@@ -88,6 +88,12 @@ Chord 0x5B, 0x44; Start-Sleep 2; Shot "14-windows-back"
 Check "again, and the window is back in front" ([U]::At(1500, 500) -eq $nw)
 Stop-Process $np; Start-Sleep 1
 
+# ---- "Show desktop icons", switched off and on the way Explorer's own menu does it
+function Toggle-Icons { $r = [IntPtr]::Zero; $v = [U]::DeskView(); [U]::SendMessageTimeout($v, 0x111, [IntPtr]0x7402, $null, 2, 3000, [ref]$r) | Out-Null }
+Toggle-Icons; Start-Sleep 1; Click 1300 900; $off = Until { [U]::Surfaces("Icon") -eq 0 } 6; Start-Sleep 1; Shot "14b-icons-off"
+Check "switched off in Explorer, ours go as well" ($off -and -not [U]::IsWindowVisible([U]::DeskList()))
+Toggle-Icons; Start-Sleep 1; Click 1300 900; Check "and come back when it is on again" (Until { [U]::Surfaces("Icon") -gt 0 -and -not [U]::IsWindowVisible([U]::DeskList()) } 8); Start-Sleep 1
+
 # ---- Something new from elsewhere, and Explorer starting afresh
 "new" | Set-Content "$desk/arrived.txt"
 Check "a new file turns up by itself" (Until { "$(Last-Log 'desktop icons:')" -match "arrived" } 6)
