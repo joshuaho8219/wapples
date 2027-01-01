@@ -21,6 +21,17 @@ public static class W {
   }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
   public static IntPtr Theirs() { IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) != IntPtr.Zero) if (h != Ours) return h; return IntPtr.Zero; }
+  [StructLayout(LayoutKind.Sequential)] struct AB { public int cb; public IntPtr h; public uint m; public uint e; public int l, t, r, b; public IntPtr p; }
+  [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint m, ref AB d);
+  public static long AutoHide(bool on) { var d = new AB(); d.cb = Marshal.SizeOf(typeof(AB)); d.h = Theirs(); d.p = (IntPtr)(on ? 1 : 0); return SHAppBarMessage(10, ref d).ToInt64(); }
+  public static long State() { var d = new AB(); d.cb = Marshal.SizeOf(typeof(AB)); return SHAppBarMessage(4, ref d).ToInt64(); }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern uint RegisterWindowMessage(string s);
+  [DllImport("user32.dll")] static extern bool SendNotifyMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static void Announce() { SendNotifyMessage((IntPtr)0xffff, RegisterWindowMessage("TaskbarCreated"), IntPtr.Zero, IntPtr.Zero); }
+  public static void Buttons() { uint m = RegisterWindowMessage("TaskbarButtonCreated"); EnumWindows((h, l) => { if (IsWindowVisible(h)) SendNotifyMessage(h, m, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero); }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool SetProp(IntPtr h, string n, IntPtr v);
+  public static void Prop(bool on) { SetProp(Ours, "TaskbandHWND", on ? Ours : IntPtr.Zero); }
+  public static void Down(IntPtr h) { SetWindowPos(h, (IntPtr)1, 0, 0, 0, 0, 0x80 | 0x13 | 0x4000); }
   public static void Last() { SetWindowPos(Ours, (IntPtr)(-2), 0, 0, 0, 0, 0x13); SetWindowPos(Ours, (IntPtr)1, 0, 0, 0, 0, 0x13); }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
@@ -43,16 +54,18 @@ function Fresh {
   [W]::Theirs()
 }
 function Age($id) { ((Get-Date) - (Get-Process -Id $id).StartTime).TotalSeconds }
-"build $([Environment]::OSVersion.Version)"; Start-Sleep 5
-$h = Fresh; $id = [W]::Pid($h); $seen = @{}; $t = [Diagnostics.Stopwatch]::StartNew()
-while ($t.ElapsedMilliseconds -lt 9000) { $a = Age $id; foreach ($w in [W]::All($id)) { if (-not $seen[$w]) { $seen[$w] = 1; "{0:0.00} s  {1}" -f $a, $w } }; Start-Sleep -Milliseconds 25 }
-foreach ($wait in 0, 0.3, 0.6, 1, 1.5, 2, 3, 4, 6) {
-  $h = Fresh; $id = [W]::Pid($h); $began = Get-Date; $a = Age $id; Start-Sleep -Milliseconds ($wait * 1000); $b = Age $id; [W]::ShowWindow($h, 0) | Out-Null; $alive = $true; $t = [Diagnostics.Stopwatch]::StartNew()
-  while ($alive -and $t.ElapsedMilliseconds -lt 7000) { Start-Sleep -Milliseconds 50; $alive = [bool](Get-Process -Id $id -ErrorAction SilentlyContinue) }
-  "a taskbar at {0:0.00} s, hidden at {1:0.00} s: {2} after {3:0.0} s; visible again {4}; crashes {5}" -f $a, $b, $(if ($alive) { "alive" } else { "GONE" }), ($t.ElapsedMilliseconds / 1000), $(if ($alive) { [W]::IsWindowVisible($h) }), (Crashes $began)
-}
 
-[W]::Stand()
-foreach ($k in 1..3) { [W]::First = $true; $h = Fresh; $id = [W]::Pid($h); $began = Get-Date; Start-Sleep 7; "another window by that name in front all the time: $(if (Get-Process -Id $id -ErrorAction SilentlyContinue) { 'alive' } else { 'GONE' }), crashes $(Crashes $began)" }
-foreach ($wait in 0.3, 1, 2, 3, 4, 6) { [W]::First = $false; [W]::Last(); $h = Fresh; $id = [W]::Pid($h); $began = Get-Date; Start-Sleep -Milliseconds ($wait * 1000); $b = Age $id; [W]::First = $true; Start-Sleep 6
-  "in front from {0:0.00} s on: {1}, crashes {2}" -f $b, $(if (Get-Process -Id $id -ErrorAction SilentlyContinue) { "alive" } else { "GONE" }), (Crashes $began) }
+"build $([Environment]::OSVersion.Version)"; Start-Sleep 5; [W]::Stand()
+function Try($name, $wait, [scriptblock]$do, $times = 2) {
+  foreach ($k in 1..$times) { $h = Fresh; $id = [W]::Pid($h); $began = Get-Date; Start-Sleep -Milliseconds ($wait * 1000); $b = Age $id; & $do; Start-Sleep 6
+    "{0} at {1:0.00} s: {2}, crashes {3}, autohide {4}" -f $name, $b, $(if (Get-Process -Id $id -ErrorAction SilentlyContinue) { "alive" } else { "GONE" }), (Crashes $began), [W]::State() }
+  [W]::First = $false; [W]::Last(); [W]::Prop($false); [W]::AutoHide($false) | Out-Null; Start-Sleep 1
+}
+Try "nothing" 0.5 { }
+Try "autohide" 0.5 { [W]::AutoHide($true) | Out-Null }
+Try "autohide" 1.5 { [W]::AutoHide($true) | Out-Null }
+Try "announcing" 0.5 { [W]::Announce() }
+Try "buttons" 0.5 { [W]::Buttons() }
+Try "a stand-in that says it has the buttons" 0 { [W]::Prop($true); [W]::First = $true }
+Try "autohide, then hidden" 0.5 { [W]::AutoHide($true) | Out-Null; [W]::Down([W]::Theirs()) }
+Try "all of it" 0.5 { [W]::Prop($true); [W]::First = $true; [W]::Announce(); [W]::Buttons(); [W]::First = $false; [W]::Last(); [W]::AutoHide($true) | Out-Null; [W]::First = $true; [W]::Down([W]::Theirs()) }

@@ -1,4 +1,4 @@
-# Temporary: questions about Explorer, and a window by the name of its own.
+# Temporary: questions about Explorer, and what else is done to it.
 name: probe
 on:
   push:
@@ -10,7 +10,7 @@ jobs:
   explorer:
     strategy:
       fail-fast: false
-      matrix: { os: [windows-latest, windows-2022] }
+      matrix: { os: [windows-latest] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
