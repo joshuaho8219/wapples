@@ -21,15 +21,13 @@ READ = ["The old lighthouse stands on a cliff above the sea and has shown ships 
         "She opened the window and listened. Somewhere down the street a radio played an old song, and a dog barked at a passing car. Then everything was quiet again, and she went back to her book.",
         "To make the soup, cut the onions and the carrots into small pieces and fry them gently in butter. Add the stock and let it simmer for twenty minutes, then season it with salt, pepper and a little lemon."]
 
-def voice():
-    c = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(vits=so.OfflineTtsVitsModelConfig(model=glob.glob(f"{TTS}/*.onnx")[0], lexicon="", data_dir=f"{TTS}/espeak-ng-data", tokens=f"{TTS}/tokens.txt"), num_threads=1, provider="cpu"))
-    return so.OfflineTts(c)
-
 def speak(jobs):
-    t, out = voice(), []
+    from piper import PiperVoice, SynthesisConfig
+    v, out = PiperVoice.load(glob.glob(f"{TTS}/*.onnx")[0]), []
     for text, sid, pace in jobs:
-        a = t.generate(text, sid=sid, speed=pace); s = np.array(a.samples, dtype=np.float32)
-        n = int(len(s) * 16000 / a.sample_rate); out.append((text, sid, np.interp(np.arange(n) * a.sample_rate / 16000, np.arange(len(s)), s).astype(np.float32)))
+        c = list(v.synthesize(text, syn_config=SynthesisConfig(speaker_id=sid, length_scale=1 / pace)))
+        s, rate = np.concatenate([x.audio_float_array for x in c]), c[0].sample_rate
+        n = int(len(s) * 16000 / rate); out.append((text, sid, np.interp(np.arange(n) * rate / 16000, np.arange(len(s)), s).astype(np.float32)))
     return out
 
 def noise(n, rng):

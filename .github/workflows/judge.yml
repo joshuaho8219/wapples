@@ -13,8 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          pip install -q sherpa-onnx numpy 2>&1 | tail -1
+          pip install -q sherpa-onnx numpy piper-tts 2>&1 | tail -1
           at=https://github.com/k2-fsa/sherpa-onnx/releases/download
           curl -sfL $at/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2 | tar xj
           curl -sfL $at/tts-models/vits-piper-en_US-libritts_r-medium.tar.bz2 | tar xj
-          ls sherpa-onnx-kws*; python3 .github/wake.py
+          ls vits-piper*/*.json; python3 .github/wake.py
