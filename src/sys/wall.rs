@@ -131,9 +131,13 @@ pub fn is_built_in() -> Option<bool> {
 
 pub fn show_built_in(path: &Path) {
     set_wallpaper(path);
-    // It is made to fill the main display, whatever the user's own picture was set to do.
     unsafe {
         if let Ok(dw) = CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL) {
+            // A slide show that has only just begun may go on all the same, unless whoever runs it is told.
+            if dw.GetStatus().is_ok_and(|s| s.contains(DSS_SLIDESHOW)) {
+                let _ = dw.SetWallpaper(None, &HSTRING::from(path));
+            }
+            // It is made to fill the main display, whatever the user's own picture was set to do.
             if dw.GetPosition().is_ok_and(|p| p != DWPOS_FILL) {
                 let _ = dw.SetPosition(DWPOS_FILL);
             }
@@ -199,19 +203,30 @@ pub fn remember() -> OwnWallpaper {
     })
 }
 
+/// What a slide show is made of, or nothing if there is none.
+fn slides(dw: &IDesktopWallpaper) -> Result<Vec<String>> {
+    let mut all = vec![];
+    unsafe {
+        if dw.GetStatus()?.contains(DSS_SLIDESHOW) {
+            if let Ok(items) = dw.GetSlideshow() {
+                for i in 0..items.GetCount()? {
+                    all.push(take(items.GetItemAt(i)?.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING)?));
+                }
+            }
+        }
+    }
+    Ok(all)
+}
+
 fn describe() -> Result<OwnWallpaper> {
     unsafe {
         let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
         let mut o = OwnWallpaper { fit: dw.GetPosition()?.0, ..Default::default() };
-        if dw.GetStatus()?.contains(DSS_SLIDESHOW) {
-            if let Ok(items) = dw.GetSlideshow() {
-                for i in 0..items.GetCount()? {
-                    o.slides.push(take(items.GetItemAt(i)?.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING)?));
-                }
-                let mut options = DESKTOP_SLIDESHOW_OPTIONS::default();
-                let _ = dw.GetSlideshowOptions(&mut options, &mut o.slide_ms);
-                o.slide_options = options.0;
-            }
+        o.slides = slides(&dw)?;
+        if !o.slides.is_empty() {
+            let mut options = DESKTOP_SLIDESHOW_OPTIONS::default();
+            let _ = dw.GetSlideshowOptions(&mut options, &mut o.slide_ms);
+            o.slide_options = options.0;
         }
         for i in 0..dw.GetMonitorDevicePathCount()? {
             let device = take(dw.GetMonitorDevicePathAt(i)?);
@@ -255,9 +270,23 @@ fn put_back(o: &OwnWallpaper) -> Result<()> {
     Err(E_NOTIMPL.into())
 }
 
+/// A slide show that has come back by itself is the user's own, but not the way its pictures fit.
+fn refit(o: &OwnWallpaper) -> Result<()> {
+    unsafe {
+        let dw: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
+        if o.fit != DWPOS_FILL.0 && dw.GetPosition()? == DWPOS_FILL && slides(&dw)? == o.slides {
+            dw.SetPosition(DESKTOP_WALLPAPER_POSITION(o.fit))?;
+        }
+    }
+    Ok(())
+}
+
 /// Put the user's own wallpaper back, unless they have since picked another themselves.
 pub fn restore(w: &Wallpaper) {
     if is_built_in() == Some(false) {
+        if let Some(o) = w.own.clone().filter(|o| !o.slides.is_empty()) {
+            limited(move || refit(&o));
+        }
         return;
     }
     if let Some(o) = w.own.clone() {

@@ -112,7 +112,9 @@ Start-Sleep 1.6; Shot "12-previews"; Move-To ([int]($W / 2)) 400; Start-Sleep 1
 $t = "$env:USERPROFILE\Documents\peek-test"; New-Item -ItemType Directory -Force $t | Out-Null
 "Second file" | Set-Content "$t/second.txt"
 "Peek test`r`n`r`nThis file is selected in File Explorer, and Space shows what is inside." | Set-Content "$t/notes.txt"
-Start-Process explorer.exe "/select,`"$t\notes.txt`""; Start-Sleep 4
+Start-Process explorer.exe "/select,`"$t\notes.txt`""; $sh = New-Object -ComObject Shell.Application
+function Selected { foreach ($x in $sh.Windows()) { try { $x.Document.SelectedItems() | ForEach-Object { $_.Name } } catch { } } }
+$null = Until { "$(Selected)" -match "notes" } 25; Start-Sleep 2; "selected in File Explorer: $(Selected)"
 Key 0x20; Start-Sleep 1.5; Shot "13-peek"; Key 0x28; Start-Sleep 1.2; Shot "13b-peek-next"
 function Peeked { (Get-Content $Log | Select-String " peek: " | ForEach-Object { ("$_" -split "peek: ")[1] }) -join "," }
 Check "peek: shows the file, then follows the arrow keys" ((Peeked) -eq "notes.txt,second.txt"); "peeked at: $(Peeked)"

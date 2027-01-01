@@ -50,7 +50,7 @@ public static class U {
   // PowerShell cannot pass a missing title: it becomes an empty one, which matches almost nothing.
   public static IntPtr Find(string cls) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, cls, null); }
   public static IntPtr Titled(string title) { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, null, title); }
-  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   // What "Exit Explorer" does: it saves its settings and goes, as at the end of a session.
   public static void ExitShell() { PostMessage(Tray(), 0x400 + 436, IntPtr.Zero, IntPtr.Zero); }
   // Explorer's taskbar, as opposed to the window that stands in for it.

@@ -522,6 +522,13 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             if most.1 > 0 {
                 m.ptMaxTrackSize.y = (most.1 as f32 * k) as i32 + border(h);
             }
+            if ex_style(h) & WS_EX_LAYERED.0 != 0 {
+                // Without edges of its own, nothing of it may hang over the edges of the screen.
+                if let Some(d) = monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) {
+                    m.ptMaxPosition = POINT { x: d.work.l - d.rect.l, y: d.work.t - d.rect.t };
+                    m.ptMaxSize = POINT { x: d.work.w(), y: d.work.h() };
+                }
+            }
             Some(LRESULT(0))
         }
         WM_WINDOWPOSCHANGED => {

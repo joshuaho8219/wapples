@@ -152,6 +152,12 @@ impl Form {
     }
 }
 
+/// What is left for windows of the screen that one is on.
+fn work_area(h: HWND) -> Option<IRect> {
+    let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m) }.as_bool().then(|| m.rcWork.into())
+}
+
 fn on_monitor(h: HWND) -> Option<Monitor> {
     monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })
 }
@@ -304,23 +310,42 @@ fn examine(h: HWND, form: &Form, k: f32, way: Way) -> Result<Option<Kind>, Busy>
     Ok(match way.bars {
         _ if free => Some(Kind::Over(deep)),
         true => (!form.cramped).then_some(Kind::Above(Some(own))),
-        false => Some(Kind::Within { own, left: way.left.map_or_else(|| room_at_left(h, &f, own, k), Ok)? }),
+        false => {
+            let left = match way.left {
+                // A program may put something there once it has finished loading.
+                Some(Some(_)) if !idle_at_left(h, &f, own, k)? => None,
+                Some(known) => known,
+                None => room_at_left(h, &f, own, k)?,
+            };
+            Some(Kind::Within { own, left })
+        }
     })
 }
+
+/// Whether there is nothing to click on where the round buttons would be at the left end of a title row.
+fn idle_at_left(h: HWND, f: &IRect, own: (i32, i32), k: f32) -> Result<bool, Busy> {
+    let px = |v: f32| (v * k) as i32;
+    for x in (px(4.0)..px(ROOM) + px(4.0)).step_by(px(9.0).max(1) as usize) {
+        for y in [own.1 / 4, own.1 / 2, own.1 * 3 / 4] {
+            if !idle(h, f.l + x, f.t + y)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// How much of a row has to be empty after a name to be sure that it has ended. What hides the name ends
+/// a little before that, so that the colours of the row can be seen right beside it.
+const GAP: f32 = 12.0;
+const SHY: f32 = 4.0;
 
 /// Whether the round buttons can go to the left end of a title row, and up to where to clear it for them.
 fn room_at_left(h: HWND, f: &IRect, own: (i32, i32), k: f32) -> Result<Option<i32>, Busy> {
     let px = |v: f32| (v * k) as i32;
     let (need, mid) = (px(ROOM) + px(4.0), f.t + own.1 / 2);
-    if f.w() < own.0 + need + px(140.0) {
+    if f.w() < own.0 + need + px(140.0) || !idle_at_left(h, f, own, k)? {
         return Ok(None);
-    }
-    for x in (px(4.0)..need).step_by(px(9.0).max(1) as usize) {
-        for y in [own.1 / 4, own.1 / 2, own.1 * 3 / 4] {
-            if !idle(h, f.l + x, f.t + y)? {
-                return Ok(None);
-            }
-        }
     }
     // With something in front of it, that is what would be looked at.
     let seen = |x: i32| unsafe { GetAncestor(WindowFromPoint(POINT { x: f.l + x, y: mid }), GA_ROOT) == h };
@@ -330,14 +355,22 @@ fn room_at_left(h: HWND, f: &IRect, own: (i32, i32), k: f32) -> Result<Option<i3
     let from = px(4.0);
     let Some(row) = grab(irect(f.l + from, f.t, f.l + px(320.0).min(f.w() / 2), f.t + own.1)) else { return Ok(None) };
     let bare: Vec<[u8; 3]> = (0..row.h).map(|y| row.at(0, y)).map(|p| [p[0], p[1], p[2]]).collect();
-    let Some(to) = cleared(&row, &bare, need - from, px(12.0)) else { return Ok(None) };
-    // A name can reach past where the first of the clicks were tried.
-    for x in (need..from + to).step_by(px(9.0).max(1) as usize) {
-        if !idle(h, f.l + x, mid)? {
-            return Ok(None);
+    Ok(match cleared(&row, &bare, need - from, px(GAP)) {
+        Some(0) => Some(0),
+        // A name can reach past where clicks have been tried.
+        Some(to) if idle_along(h, f.l + need, f.l + from + to, mid, k)? => Some(from + to - px(SHY)),
+        _ => None,
+    })
+}
+
+/// Whether there is nothing to click on along a part of a title row.
+fn idle_along(h: HWND, from: i32, to: i32, y: i32, k: f32) -> Result<bool, Busy> {
+    for x in (from..to).step_by(((9.0 * k) as i32).max(1) as usize) {
+        if !idle(h, x, y)? {
+            return Ok(false);
         }
     }
-    Ok(Some(if to > 0 { from + to } else { 0 }))
+    Ok(true)
 }
 
 /// Find a window's buttons by what they look like: width in from the right, and height.
@@ -379,11 +412,16 @@ struct Frame {
     side: Option<Cover>,
     /// Its title bar was hidden behind something when it was to be looked at, so the colours may be wrong.
     unsure: bool,
+    /// How often it has been looked at again because something may have turned up under the buttons.
+    looks: usize,
     /// What the strip was last drawn from, to avoid drawing it again for nothing.
-    drawn: Option<(IRect, bool, Lights, Option<Color>, u32)>,
+    drawn: Option<Drawn>,
     stamp: u32,
     shown: bool,
 }
+
+/// Width and height of the window, how far up the strip reaches, and what it looks like.
+type Drawn = ((i32, i32, i32), bool, Lights, Color, u32);
 
 /// A patch over one corner of a window.
 struct Foot {
@@ -437,6 +475,7 @@ impl Frame {
             cover: None,
             side: None,
             unsure: false,
+            looks: 0,
             drawn: None,
             stamp: 0,
             shown: false,
@@ -458,11 +497,18 @@ impl Frame {
             Kind::Above(_) => (self.band, 0),
             Kind::Within { .. } => (0, 0),
             Kind::Over(h) if self.form.zoomed => (if self.form.cramped { 0 } else { self.band }, h),
-            // Far enough up that the window's own corners stay inside the rounder ones.
-            Kind::Over(h) => ((radius - native).ceil() as i32, h),
+            // Far enough up that the window's own corners stay inside the rounder ones, but never under the
+            // menu bar. A window that begins right below that is as round as Windows makes it.
+            Kind::Over(h) => (((radius - native).ceil() as i32).min(self.at.t - self.ceiling()).max(0), h),
         };
+        let radius = if matches!(self.kind, Kind::Over(_)) { radius.min(native + above as f32) } else { radius };
         let margin = if self.form.zoomed || matches!(self.kind, Kind::Within { .. }) { 0 } else { (24.0 * k) as i32 };
         Spot { above, over, margin, radius, native }
+    }
+
+    /// Where the menu bar ends, or the top of the screen if there is none.
+    fn ceiling(&self) -> i32 {
+        work_area(self.target).map_or(i32::MIN / 2, |w| w.t - self.band)
     }
 
     /// The strip's buttons are centred on this row, measured from the top of the strip.
@@ -500,6 +546,7 @@ impl Frame {
     /// Everything that was drawn for what the window was before.
     fn forget(&mut self) {
         (self.label, self.cover, self.side) = (None, None, None);
+        self.looks = 0;
         self.stamp += 1;
         // The place for clicks has to be cut out anew.
         self.pad.rect = IRect::default();
@@ -645,20 +692,50 @@ impl Frame {
         to.max((ROOM * self.k) as i32) + 2
     }
 
-    /// A name at the left end of the row may be longer now, and stick out from under what hides it.
+    /// A name at the left end of the row may be longer now, and stick out from under what hides it. If there
+    /// is no end to it, the buttons have to go to the other side.
     fn stretch(&mut self) {
         let (Kind::Within { own, left: Some(to) }, Some(side)) = (self.kind, &self.side) else { return };
-        let (r, from) = (self.at, self.past(to));
-        let end = (from + (240.0 * self.k) as i32).min(r.w() - own.0);
-        if end <= from || !self.seen(r.l + from, r.t + own.1 / 2) {
+        let (r, from, px) = (self.at, self.past(to), |v: f32| (v * self.k) as i32);
+        let (end, mid) = ((from + px(260.0)).min(r.w() - own.0), r.t + own.1 / 2);
+        if end - from < px(GAP) || side.rows.len() != own.1 as usize || !self.seen(r.l + from, mid) {
             return;
         }
-        let row = grab(irect(r.l + from, r.t, r.l + end, r.t + own.1));
-        let more = row.and_then(|row| cleared(&row, &side.rows, 0, (12.0 * self.k) as i32));
-        if let Some(more) = more.filter(|m| *m > 0) {
-            self.kind = Kind::Within { own, left: Some(from + more) };
-            self.stamp += 1;
+        let Some(row) = grab(irect(r.l + from, r.t, r.l + end, r.t + own.1)) else { return };
+        // All of the row may have another colour by now, which says nothing about a name.
+        let same = |y: usize| (0..3).all(|c| row.at(0, y as u32)[c].abs_diff(side.rows[y][c]) <= 9);
+        if !same(3) || !same(side.rows.len() - 3) {
+            return;
         }
+        let left = match cleared(&row, &side.rows, 0, px(GAP)) {
+            Some(0) => return,
+            Some(more) => match idle_along(self.target, r.l + from, r.l + from + more, mid, self.k) {
+                Ok(idle) => idle.then_some(from + more - px(SHY)),
+                Err(Busy) => return,
+            },
+            None => None,
+        };
+        self.reseat(left);
+    }
+
+    /// Have the buttons in the window's own row somewhere else, or clear it further for them.
+    fn reseat(&mut self, to: Option<i32>) {
+        if let Kind::Within { left, .. } = &mut self.kind {
+            *left = to;
+            self.forget();
+        }
+    }
+
+    /// Something may have turned up under the buttons at the left end that was not there when they were put
+    /// there. Then they have to go to the other side.
+    fn recheck(&mut self) -> bool {
+        let Kind::Within { own, left: Some(_) } = self.kind else { return false };
+        let filled = matches!(idle_at_left(self.target, &self.at, own, self.k), Ok(false));
+        if filled {
+            self.reseat(None);
+            self.sample();
+        }
+        filled
     }
 
     /// Whether there is nothing in front of the window at a point of the screen.
@@ -800,6 +877,8 @@ enum Later {
     /// Work out a window's title bar, perhaps again.
     Examine,
     Sample,
+    /// A program that is still loading may put something where the round buttons are.
+    Filled,
     Feet,
     /// The pointer has rested on the green button.
     Tile,
@@ -1237,13 +1316,15 @@ impl Deck {
             self.settle(h);
             return;
         }
-        let resized = r.w() != f.at.w();
+        let (round, size) = (self.want.round, r.w());
+        let (was, resized) = (f.spot(round).above, size != f.at.w());
         f.at = r;
         f.drop_feet();
-        if resized {
+        // Close to the menu bar, the strip reaches less far up.
+        if resized || f.spot(round).above != was {
             self.draw(i);
         }
-        self.frames[i].place(self.want.round);
+        self.frames[i].place(round);
         self.uncover();
         self.after(0.16, h, Later::Feet);
     }
@@ -1251,10 +1332,10 @@ impl Deck {
     /// Keep the strip out from under the menu bar.
     fn keep_clear(&mut self, h: isize) {
         let Some(f) = self.find(h).map(|i| &self.frames[i]).filter(|f| !f.form.zoomed) else { return };
-        let (r, s) = (frame_rect(f.target), f.spot(self.want.round));
+        let r = frame_rect(f.target);
         let Some(m) = on_monitor(f.target) else { return };
-        // The top of the work area already leaves room for a bar, if there are to be any.
-        let least = m.work.t - f.band + s.above;
+        // The top of the work area already leaves room for a bar, which only some windows have.
+        let least = if matches!(f.kind, Kind::Above(_)) { m.work.t } else { m.work.t - f.band };
         if m.work.t > m.rect.t && r.t < least && r.b > least {
             let o = window_rect(f.target);
             unsafe {
@@ -1269,7 +1350,16 @@ impl Deck {
             Later::Examine => self.examine(h),
             Later::Sample => {
                 if let Some(i) = self.find(h).filter(|i| self.frames[*i].shown) {
-                    if self.frames[i].sample() {
+                    if self.frames[i].recheck() {
+                        self.frames[i].place(self.want.round);
+                        self.draw(i);
+                    }
+                    let kind = self.frames[i].kind;
+                    let news = self.frames[i].sample();
+                    if self.frames[i].kind != kind {
+                        self.frames[i].place(self.want.round);
+                    }
+                    if news {
                         self.draw(i);
                         self.after(0.05, h, Later::Feet);
                     }
@@ -1278,6 +1368,10 @@ impl Deck {
                         self.after(4.0, h, Later::Sample);
                     }
                 }
+            }
+            Later::Filled => {
+                self.due(h, Later::Sample);
+                self.watch_left(h);
             }
             Later::Feet => self.feet(),
             Later::Order => self.refocus(),
@@ -1400,6 +1494,17 @@ impl Deck {
         self.after(0.05, h, Later::Feet);
         // Programs often colour their title bar only once they have finished loading.
         self.after(0.8, h, Later::Sample);
+        self.watch_left(h);
+    }
+
+    /// Where the round buttons are at the left end of a window's own row, look a few more times whether
+    /// anything turns up there.
+    fn watch_left(&mut self, h: isize) {
+        let Some(f) = self.find(h).map(|i| &mut self.frames[i]).filter(|f| f.left().is_some()) else { return };
+        if let Some(secs) = [2.0, 6.0, 20.0].get(f.looks) {
+            f.looks += 1;
+            self.after(*secs, h, Later::Filled);
+        }
     }
 
     /// No buttons were found, but the window may just not have been ready. Look again, less and less often.
@@ -1488,11 +1593,8 @@ impl Deck {
         let color = f.color.unwrap_or(usual);
         let (dark, look) = (color.luma() < 0.5, self.lights(f, color.luma() < 0.5));
         let (active, k) = (look.active, f.k);
-        let key = (f.at, round, look, Some(color), f.stamp);
-        let same = |d: &(IRect, bool, Lights, Option<Color>, u32)| {
-            (d.0.w(), d.0.h(), d.1, d.2, d.3, d.4) == (key.0.w(), key.0.h(), key.1, key.2, key.3, key.4)
-        };
-        if f.drawn.as_ref().is_some_and(same) {
+        let key = ((f.at.w(), f.at.h(), f.spot(round).above), round, look, color, f.stamp);
+        if f.drawn == Some(key) {
             return;
         }
         let bits = look.able.iter().fold(look.pressed.map_or(3, |b| b as u32), |v, a| v << 1 | *a as u32);
@@ -1578,6 +1680,12 @@ impl Deck {
         match ev {
             Ev::Move(x, y) => {
                 let on = (target, button_at(x, y), near_buttons(x, y));
+                if self.hover.is_none_or(|v| v.0 != target) && self.frames[i].recheck() {
+                    // Whoever comes to click finds what the program has put there in the meantime.
+                    self.frames[i].place(self.want.round);
+                    self.draw(i);
+                    return;
+                }
                 if self.hover != Some(on) {
                     let was = self.hover.replace(on);
                     let rested = cursor() == self.offered;
@@ -1753,8 +1861,9 @@ impl Deck {
             // Moving is left to the window's own thread; while sizing, the strip has to fit the result.
             let _ = SetWindowPos(t, None, to.l, to.t, to.w(), to.h(), if edge.is_some() { flags } else { flags | SWP_ASYNCWINDOWPOS });
         }
-        let now = frame_rect(t);
+        let (now, round) = (frame_rect(t), self.want.round);
         let f = &mut self.frames[i];
+        let above = f.spot(round).above;
         if edge.is_some() {
             f.at = now;
             self.draw(i);
@@ -1773,8 +1882,11 @@ impl Deck {
                     self.show_ghost(zone.map(|z| z.1), hw(h));
                 }
             }
+            if self.frames[i].spot(round).above != above {
+                self.draw(i);
+            }
         }
-        self.frames[i].place(self.want.round);
+        self.frames[i].place(round);
     }
 
     /// Draw a pane of light where the window would go.

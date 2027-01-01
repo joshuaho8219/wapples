@@ -75,6 +75,13 @@ if ($wins.Contains("Named")) {
   $h = $wins["Named"]; $f = Rect $h; function Name-Seen { (12, 16, 20, 24 | ForEach-Object { Colours ($f[0] + 72) ($f[0] + 330) ($f[1] + $_) } | Measure-Object -Maximum).Maximum }
   Check "an icon and a name make way for them" ((Name-Seen) -le 2); [U]::SetWindowText($h, "A Good Shop with a longer name") | Out-Null; Start-Sleep 2; "after it got a longer name: $(Name-Seen) colours"; Shot "02b-longer-name"
   Check "and so does a longer name later on" ((Name-Seen) -le 2)
+  Click-Dot $h 0; Check "red closes, at the left of a row as well" (Until { -not [U]::IsWindow($h) } 5); $wins.Remove("Named")
+}
+if ($wins.Contains("Roomy")) {
+  # A program that is still loading has nothing in its title row yet
+  $h = $wins["Roomy"]; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1; $d = Dot $h 0; $f = Rect $h; [U]::PostMessage($h, 0x8001, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 300
+  Move-To $d[0] $d[1]; Start-Sleep -Milliseconds 500; $e = Dot $h 0; "red at $($d -join ','), and at $($e -join ',') once the program had put something there"; Shot "02c-filled"
+  Check "the buttons step aside for what a program puts in their place" ([U]::At($d[0], $d[1]) -eq $h -and [math]::Abs($e[0] - $f[2] + 21) -le 2 -and (Lit $h))
 }
 # The same buttons do the same things there
 function Wait-Here($ms) { foreach ($i in 1..($ms / 50)) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 } }
@@ -91,7 +98,7 @@ if ($wins.Contains("Chrome")) {
   Check "Chrome: its upper corners are round" (@($a, $b | Where-Object { $v = [int[]]$_.Split(","); $v[1] -gt 130 -and $v[0] -lt 90 }).Count -eq 2)
   Click-Dot $c 1; Start-Sleep 1; Check "Chrome: yellow minimises" ([U]::IsIconic($c)); [U]::ShowWindow($c, 9) | Out-Null; [U]::SetForegroundWindow($c) | Out-Null; Start-Sleep 1.5
 }
-if ($wins.Contains("Roomy")) { $h = $wins["Roomy"]; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1; Click-Dot $h 0; Check "red closes, at the left of a row as well" (Until { -not [U]::IsWindow($h) } 5); $wins.Remove("Roomy") }
+if ($wins.Contains("Roomy")) { $h = $wins["Roomy"]; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1; Click-Dot $h 0; Check "red closes, at the right of a row" (Until { -not [U]::IsWindow($h) } 5); $wins.Remove("Roomy") }
 
 # ---- Buttons
 $n1 = $wins["Notepad"]; [U]::SetForegroundWindow($n1) | Out-Null; Start-Sleep 1
@@ -185,7 +192,7 @@ Check "idle CPU under 0.5% of a core" ($t -lt 50)
 Start-Process $Exe -ArgumentList "--app", "settings", "desktop"; $null = Until { [U]::Find("WapplesApp.settings") -ne [IntPtr]::Zero } 12; Start-Sleep 2
 $at = Row "Windows with tabs or tools at the top"; Click $at[0] $at[1]; Start-Sleep 0.6; Shot "14-choice"; Key 0x28; Start-Sleep 0.1; Key 0x0D
 Check "with bars, windows are kept that much lower" (Until { [U]::Work() -eq "0,58,$W,$($H - 81)" } 8); "work area $([U]::Work())"; Close-Settings; Start-Sleep 2
-foreach ($n in "Chrome", "Edge", "Firefox", "Chatter", "Named") {
+foreach ($n in "Chrome", "Edge", "Firefox", "Chatter") {
   if (-not $wins.Contains($n)) { continue }
   $h = $wins[$n]; [U]::SetForegroundWindow($h) | Out-Null; Move-To 960 1060; Start-Sleep -Milliseconds 900; $f = Rect $h; $s = [int[]]([U]::Bounds('', [U]::Strip($h)).Split(","))
   $c = Traces $h $wide[$n] 4; $t = (-19, -14, -9 | ForEach-Object { Colours ($f[0] + 120) ($f[2] - 40) ($f[1] + $_) } | Measure-Object -Maximum).Maximum
