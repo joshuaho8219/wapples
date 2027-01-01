@@ -51,7 +51,8 @@ Check "people: who is using it" ((Fact "people") -match "login: `"$env:USERNAME`
 Check "disks: how full they are" ((Fact "disks") -match "main: true"); Check "programs: what is installed" (([regex]::Matches((Fact "programs"), "name: ")).Count -gt 10)
 Check "printers: those that Windows has" (-not (Get-Printer -ErrorAction SilentlyContinue) -or (Fact "printers").Contains((Get-Printer)[0].Name))
 
-# ---- First start, and every page of System Settings
+# ---- First start, and every page of System Settings. What the machine itself has open would only show through the glass
+foreach ($c in "CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass") { $win = [U]::Find($c); if ($win -ne [IntPtr]::Zero) { [U]::ShowWindow($win, 6) | Out-Null } }
 $p = Start-Process $Exe -PassThru; $ok = Until { (App "settings") -ne [IntPtr]::Zero } 20; Start-Sleep 2; Shot "01-welcome"
 Check "the first start says hello" ($ok -and [U]::Text((App "settings")) -eq "System Settings")
 Key 0x1B; Check "and Esc ends that" (Until { (App "settings") -eq [IntPtr]::Zero }); Start-Sleep 1

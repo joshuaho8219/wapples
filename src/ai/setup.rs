@@ -14,8 +14,8 @@ pub struct Progress {
     pub total: u64,
     /// What is being fetched at the moment.
     pub name: &'static str,
-    /// Bytes a second, as they come lately.
-    pub speed: f64,
+    /// Bytes a second, as they come lately, once that is known.
+    pub speed: Option<f64>,
     pub over: Option<Result<(), Why>>,
 }
 
@@ -23,10 +23,11 @@ impl Progress {
     /// How much longer it takes, in words.
     pub fn left(&self) -> String {
         let rest = self.total.saturating_sub(self.done) as f64;
-        if self.speed < 1000.0 {
-            return String::new();
+        let Some(speed) = self.speed else { return String::new() };
+        if speed < 1000.0 {
+            return "waiting for the server".into();
         }
-        match rest / self.speed {
+        match rest / speed {
             s if s < 60.0 => "less than a minute left".into(),
             s if s < 90.0 => "about a minute left".into(),
             s if s < 3600.0 => format!("about {:.0} minutes left", s / 60.0),
@@ -77,7 +78,7 @@ impl Fetching {
                     }
                     set(&|s| {
                         s.done = all;
-                        s.speed = speed.unwrap_or(s.speed);
+                        s.speed = speed.or(s.speed);
                     });
                 });
                 if let Err(e) = r {
@@ -117,10 +118,11 @@ mod tests {
     #[test]
     fn time_left_in_words() {
         let p = |done, speed| Progress { done, total: 1_000_000_000, speed, ..Default::default() }.left();
-        assert_eq!(p(0, 0.0), "");
-        assert_eq!(p(0, 1e6), "about 17 minutes left");
-        assert_eq!(p(930_000_000, 1e6), "about a minute left");
-        assert_eq!(p(990_000_000, 1e6), "less than a minute left");
-        assert_eq!(p(0, 1e5), "about 2.8 hours left");
+        assert_eq!(p(0, None), "");
+        assert_eq!(p(0, Some(0.0)), "waiting for the server");
+        assert_eq!(p(0, Some(1e6)), "about 17 minutes left");
+        assert_eq!(p(930_000_000, Some(1e6)), "about a minute left");
+        assert_eq!(p(990_000_000, Some(1e6)), "less than a minute left");
+        assert_eq!(p(0, Some(1e5)), "about 2.8 hours left");
     }
 }

@@ -71,8 +71,9 @@ impl Way {
     /// What to tell the model.
     pub fn rule(&self) -> String {
         match self {
-            Way::Proofread => "Correct the spelling, grammar and punctuation of the text. Change nothing else: keep the wording, the \
-style and the line breaks."
+            // Small models overlook the words that sound alike, unless they are told of them.
+            Way::Proofread => "Correct every mistake in the text: spelling, grammar, punctuation, and words that were mixed up because \
+they sound alike, such as their, there and they're. Change nothing else: keep the wording, the style and the line breaks."
                 .into(),
             Way::Rewrite => "Rewrite the text so that it reads better, with the same meaning, tone and length.".into(),
             Way::Friendly => "Rewrite the text in a warm and friendly tone, with the same meaning.".into(),

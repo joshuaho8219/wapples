@@ -651,7 +651,7 @@ impl Thinker {
         let mut notes = vec![];
         for (i, p) in some.iter().enumerate() {
             self.out.tell(News::Busy(format!("Reading part {} of {n}", i + 1)));
-            let a = self.stream(&self.running()?.engine, &rework(writing::PIECE, p), &mut |_| {})?;
+            let a = self.stream(&self.running()?.engine, &rework(writing::PIECE, p, true), &mut |_| {})?;
             if self.stopped() {
                 break;
             }
@@ -707,7 +707,7 @@ impl Thinker {
         self.talk.shorten(Manner::default().longest);
         self.talk.user(&now, &format!("{question}\n\n{text}"));
         // Nothing has to be done for that, so nothing is offered.
-        let body = rework(question, &text);
+        let body = rework(question, &text, true);
         let a = self.stream(&self.running()?.engine, &body, &mut |a| {
             if !a.text.trim().is_empty() {
                 out.tell(News::Says(a.text.clone()));
@@ -744,7 +744,7 @@ impl Thinker {
                 if n > 1 {
                     out.tell(News::Busy(format!("Part {} of {n}", i + 1)));
                 }
-                let a = self.stream(&self.running()?.engine, &rework(&way.rule(), p), &mut |a| {
+                let a = self.stream(&self.running()?.engine, &rework(&way.rule(), p, way != Way::Proofread), &mut |a| {
                     if !a.text.trim().is_empty() {
                         out.tell(News::Says(format!("{before}{}", a.text)));
                     }
@@ -760,7 +760,8 @@ impl Thinker {
         } else {
             let r = Read { text: text.to_string(), ..Default::default() };
             let notes = self.digest(&r)?;
-            let a = self.stream(&self.running()?.engine, &rework(&way.rule(), &notes), &mut |a| out.tell(News::Says(a.text.clone())))?;
+            let a =
+                self.stream(&self.running()?.engine, &rework(&way.rule(), &notes, true), &mut |a| out.tell(News::Says(a.text.clone())))?;
             done = writing::bare(&a.text, text).to_string();
         }
         out.tell(News::Says(done.clone()));

@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Networking::WinHttp::*;
@@ -55,7 +56,7 @@ pub fn piece(p: &Piece, to: &Path, stop: &AtomicBool, tell: &mut dyn FnMut(u64))
     let (mut tries, mut broken, mut most) = (0, 0, 0);
     loop {
         let mut reached = 0;
-        let r = attempt(p, to, stop, &mut |n| {
+        let r = attempt(p, to, tries % 2 == 0, stop, &mut |n| {
             reached = n;
             tell(n);
         });
@@ -90,8 +91,17 @@ pub fn piece(p: &Piece, to: &Path, stop: &AtomicBool, tell: &mut dyn FnMut(u64))
 
 /// Seconds from one try to the next.
 const WAITS: [u64; 6] = [1, 2, 4, 8, 15, 30];
+/// For how long nothing at all may come before it is tried again. Windows has limits of its own, but now and then
+/// it waits forever all the same.
+const PATIENCE: Duration = Duration::from_secs(40);
 
-fn attempt(p: &Piece, to: &Path, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -> std::result::Result<(), Why> {
+/// What a thread that fetches something hears from the server.
+enum Came {
+    Status(u32),
+    Data(Vec<u8>),
+}
+
+fn attempt(p: &Piece, to: &Path, proxy: bool, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -> std::result::Result<(), Why> {
     let mut file = OpenOptions::new().read(true).append(true).create(true).open(to).map_err(disk)?;
     let mut sum = Sum::new()?;
     let mut buf = vec![0u8; 256 * 1024];
@@ -113,31 +123,44 @@ fn attempt(p: &Piece, to: &Path, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -
     }
     tell(at);
     if at < p.size {
-        let a = ask(p.url, at)?;
-        match a.status {
-            206 => {}
-            200 if at == 0 => {}
-            // It only sends all of it.
-            200 => {
-                file.set_len(0).map_err(disk)?;
-                (at, sum) = (0, Sum::new()?);
-            }
-            s => return Err(Why::Refused(s)),
-        }
+        let (url, from) = (p.url, at);
+        // Nobody waits for that thread, so it does no harm if it never comes back. Without anybody to give
+        // something to, it ends.
+        let (give, came) = sync_channel(16);
+        let run = move || listen(url, from, proxy, &give);
+        std::thread::Builder::new().name("wapples-fetch".into()).spawn(run).map_err(disk)?;
+        let mut heard = Instant::now();
         while at < p.size {
             if stop.load(Relaxed) {
                 return Err(Why::Stopped);
             }
-            let mut n = 0;
-            unsafe { WinHttpReadData(a.request.0, buf.as_mut_ptr() as _, buf.len() as u32, &mut n) }.map_err(|_| Why::Offline)?;
-            if n == 0 {
-                return Err(Why::Offline);
+            match came.recv_timeout(Duration::from_millis(100)) {
+                Ok(Came::Status(206)) => {}
+                Ok(Came::Status(200)) if from == 0 => {}
+                // It only sends all of it.
+                Ok(Came::Status(200)) => {
+                    file.set_len(0).map_err(disk)?;
+                    (at, sum) = (0, Sum::new()?);
+                }
+                Ok(Came::Status(s)) => return Err(Why::Refused(s)),
+                Ok(Came::Data(new)) => {
+                    file.write_all(&new).map_err(disk)?;
+                    sum.add(&new);
+                    at += new.len() as u64;
+                    tell(at);
+                }
+                Err(RecvTimeoutError::Timeout) if heard.elapsed() < PATIENCE => {
+                    // So that it is seen how slow it is.
+                    tell(at);
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    crate::log!("nothing comes any more");
+                    return Err(Why::Offline);
+                }
+                Err(RecvTimeoutError::Disconnected) => return Err(Why::Offline),
             }
-            let new = &buf[..n as usize];
-            file.write_all(new).map_err(disk)?;
-            sum.add(new);
-            at += n as u64;
-            tell(at);
+            heard = Instant::now();
         }
     }
     file.flush().map_err(disk)?;
@@ -149,6 +172,19 @@ fn attempt(p: &Piece, to: &Path, stop: &AtomicBool, tell: &mut dyn FnMut(u64)) -
 }
 
 // ---- Asking ---------------------------------------------------------------------------------------
+
+/// Ask for a file, and hand on what comes, until there is no more of it or nobody wants it.
+fn listen(url: &str, from: u64, proxy: bool, to: &SyncSender<Came>) {
+    let Some(a) = ask(url, from, proxy).ok().filter(|a| to.send(Came::Status(a.status)).is_ok()) else { return };
+    let mut buf = vec![0u8; 256 * 1024];
+    while matches!(a.status, 200 | 206) {
+        let mut n = 0;
+        let r = unsafe { WinHttpReadData(a.request.0, buf.as_mut_ptr() as _, buf.len() as u32, &mut n) };
+        if r.is_err() || n == 0 || to.send(Came::Data(buf[..n as usize].to_vec())).is_err() {
+            return;
+        }
+    }
+}
 
 struct Handle(*mut c_void);
 
@@ -167,12 +203,14 @@ struct Answer {
     status: u32,
 }
 
-/// Ask for a file, from some byte on.
-fn ask(url: &str, from: u64) -> std::result::Result<Answer, Why> {
+/// Ask for a file, from some byte on. Should it not work in the way in which Windows would do it, it may without
+/// looking for a proxy.
+fn ask(url: &str, from: u64, proxy: bool) -> std::result::Result<Answer, Why> {
     let (host, path) = url.strip_prefix("https://").and_then(|r| r.split_once('/')).ok_or(Why::Refused(0))?;
     let some = |h: *mut c_void| if h.is_null() { Err(Why::Offline) } else { Ok(Handle(h)) };
     unsafe {
-        let session = some(WinHttpOpen(w!("Wapples"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        let way = if proxy { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY } else { WINHTTP_ACCESS_TYPE_NO_PROXY };
+        let session = some(WinHttpOpen(w!("Wapples"), way, None, None, 0))?;
         let _ = WinHttpSetTimeouts(session.0, 15_000, 20_000, 30_000, 30_000);
         let server = some(WinHttpConnect(session.0, &HSTRING::from(host), 443, 0))?;
         let path = HSTRING::from(format!("/{path}"));

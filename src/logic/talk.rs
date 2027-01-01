@@ -163,7 +163,7 @@ pub fn look(question: &str, about: &str, jpeg: &str, slot: u32) -> String {
 
 /// What to send for a piece of text to be worked on. Nothing in it can make the model do anything, because
 /// nothing is offered: the text may be from somebody else.
-pub fn rework(how: &str, text: &str) -> String {
+pub fn rework(how: &str, text: &str, freely: bool) -> String {
     json!({
         "messages": [
             {"role": "system", "content": format!("{how} Keep the language of the text unless told otherwise. Reply with the result only, \
@@ -172,7 +172,8 @@ pub fn rework(how: &str, text: &str) -> String {
         ],
         "stream": true,
         "id_slot": WORK,
-        "temperature": 0.3,
+        // There is only one way to be correct.
+        "temperature": if freely { 0.3 } else { 0.0 },
         "max_tokens": 2048,
         "chat_template_kwargs": {"enable_thinking": false},
     })

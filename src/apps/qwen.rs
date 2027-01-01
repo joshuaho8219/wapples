@@ -125,8 +125,10 @@ pub fn hear(_: &mut Ctx) -> bool {
         h.go_on();
         if let Some(over) = h.fetching.as_ref().and_then(|f| f.look().over) {
             h.fetching = None;
-            h.trouble = over.err().map(|e| e.words()).unwrap_or_default();
-            if h.trouble.is_empty() {
+            let all = over.is_ok();
+            // Whoever has stopped it knows that.
+            h.trouble = over.err().filter(|e| *e != crate::ai::fetch::Why::Stopped).map(|e| e.words()).unwrap_or_default();
+            if all {
                 h.brain.tell(Order::Warm);
                 (h.awake, h.choosing) = (true, false);
                 // The shortcut for dictation depends on what there is.
