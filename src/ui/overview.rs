@@ -30,6 +30,8 @@ struct Card {
 }
 
 pub struct Sheet {
+    /// The desktop as it is, over everything there is on it.
+    desk: Option<(Window, isize, RECT)>,
     /// Backdrop, labels and highlights.
     back: Window,
     /// Hosts the thumbnails, above the backdrop.
@@ -170,10 +172,18 @@ impl Overview {
 impl Sheet {
     fn new(cx: &mut Ctx, m: &Monitor) -> Option<Sheet> {
         let k = m.scale;
+        let desk = Window::bare(&cx.gpu, "Overview Desktop", m.rect, k).and_then(|mut w| {
+            let from = crate::sys::desktop::background()?;
+            let thumb = unsafe { DwmRegisterThumbnail(w.hwnd, from) }.ok()?;
+            let (o, r) = (window_rect(from), m.rect);
+            w.show();
+            w.raise();
+            Some((w, thumb, RECT { left: r.l - o.l, top: r.t - o.t, right: r.r - o.l, bottom: r.b - o.t }))
+        });
         let back = Window::new(&cx.gpu, Kind::Focus, "Overview", m.rect, k).map_err(|e| crate::log!("overview: {e}")).ok()?;
         let mut glass = Window::bare(&cx.gpu, "Overview Windows", m.rect, k);
-        // The backdrop is the wallpaper alone, softly blurred, so the windows themselves stand out.
-        let plate = cx.back.small.get(&m.handle).and_then(|px| {
+        // Where the compositor has no picture of the desktop, there is the wallpaper, softly blurred.
+        let plate = cx.back.small.get(&m.handle).filter(|_| desk.is_none()).and_then(|px| {
             let p = Plate::new(&cx.gpu, irect(0, 0, px.w as i32, px.h as i32), 9.0 * k).ok()?;
             p.upload(&cx.gpu, &px.data);
             Some(p)
@@ -198,7 +208,7 @@ impl Sheet {
         if let Some(g) = &mut glass {
             g.show();
         }
-        let mut s = Sheet { back, glass, plate, cards, dirty: true };
+        let mut s = Sheet { desk, back, glass, plate, cards, dirty: true };
         s.draw(cx, if cx.calm { 1.0 } else { 0.0 }, None);
         s.back.show();
         if let Some(g) = &s.glass {
@@ -243,18 +253,31 @@ impl Sheet {
                 let _ = DwmUpdateThumbnailProperties(c.thumb, &p);
             }
         }
+        let a = clamp01(t * 1.6);
+        if let Some((w, thumb, from)) = &self.desk {
+            let p = DWM_THUMBNAIL_PROPERTIES {
+                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
+                rcDestination: RECT { left: 0, top: 0, right: w.rect.w(), bottom: w.rect.h() },
+                rcSource: *from,
+                opacity: (a * 255.0) as u8,
+                fVisible: true.into(),
+                ..Default::default()
+            };
+            unsafe {
+                let _ = DwmUpdateThumbnailProperties(*thumb, &p);
+            }
+        }
         let Some(s) = &self.back.surface else { return };
         let gpu = cx.gpu.clone();
         s.clear(&gpu);
         let mut c = s.canvas(&gpu);
         let (w, h) = self.back.size();
-        let a = clamp01(t * 1.6);
         c.set_opacity(a);
         if let Some(p) = &self.plate {
             if let Ok(b) = image_of(&gpu, p.soft()) {
                 c.bitmap(&b, rect(0.0, 0.0, w, h), 1.0);
             }
-        } else {
+        } else if self.desk.is_none() {
             c.fill(rect(0.0, 0.0, w, h), hex(if cx.dark { 0x16181d } else { 0xdfe3ea }));
         }
         c.fill(rect(0.0, 0.0, w, h), if cx.dark { Color::BLACK.alpha(0.34) } else { Color::BLACK.alpha(0.16) });
@@ -309,6 +332,11 @@ fn image_of(gpu: &Gpu, t: &Tex) -> windows::core::Result<windows::Win32::Graphic
 
 impl Drop for Sheet {
     fn drop(&mut self) {
+        if let Some((_, thumb, _)) = &self.desk {
+            unsafe {
+                let _ = DwmUnregisterThumbnail(*thumb);
+            }
+        }
         for c in &self.cards {
             if c.thumb != 0 {
                 unsafe {

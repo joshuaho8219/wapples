@@ -52,7 +52,7 @@ cbuffer Glass : register(b0)
     float4 tint;      // rgb, amount
     float4 lens;      // bezel px, thickness px, dispersion, frost
     float4 light;     // direction xy, specular, rim width px
-    float4 tone;      // saturation, brightness, has plate, inner glow
+    float4 tone;      // saturation, brightness, 1 if there is a plate and 2 to let through what is behind, inner glow
     float4 shade;     // shadow sigma px, shadow alpha, shadow drop px, opacity
     float4 misc;      // merge radius px, shape count, dark outline, unused
     float4 rects[16]; // centre xy, half size xy
@@ -142,7 +142,8 @@ float4 ps_glass(V i) : SV_Target
 
     float3 col = tint.rgb;
     float alpha = 1;
-    if (tone.z > 0.5)
+    if (tone.z > 1.5) alpha = tint.a;
+    else if (tone.z > 0.5)
     {
         float2 uv = (p + uvMap.xy) * uvMap.zw;
         float2 o = shift * uvMap.zw;
@@ -163,6 +164,13 @@ float4 ps_glass(V i) : SV_Target
     float spec = pow(saturate(facing), 1.6) + 0.55 * pow(saturate(-facing), 2.2);
     float glow = inv * inv * inv * tone.w;
     float shine = light.z * (rim * (0.16 + spec) + glow * (0.35 + 0.65 * abs(facing)));
+    if (tone.z > 1.5)
+    {
+        // Light lies on top of the glass, however much of it is see-through.
+        float s = saturate(shine);
+        col = lerp(saturate(col) * alpha, 1, s) + noise(p) / 255;
+        return float4(saturate(col), lerp(alpha, 1, s)) * inside * presence * shade.w;
+    }
     col = 1 - (1 - saturate(col)) * (1 - saturate(shine));
     col += noise(p) / 255;
 

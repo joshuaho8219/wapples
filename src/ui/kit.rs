@@ -15,6 +15,7 @@ use crate::sys::win::*;
 use crate::ui::field::Field;
 use crate::ui::menu::{on_accent, Item, MenuRequest, Place};
 use crate::ui::shadow::Shadow;
+use crate::ui::veil::Veil;
 use crate::ui::window::{set_cursor, set_drag_area, set_largest, set_smallest, Kind, Window};
 use std::collections::HashMap;
 use windows::core::{HSTRING, PCWSTR};
@@ -840,8 +841,7 @@ pub struct Pane {
     pub app: Box<dyn App>,
     spec: Spec,
     shadow: Option<Shadow>,
-    plate: Option<Plate>,
-    stamp: u32,
+    veil: Option<Veil>,
     menu: HMENU,
     lines: Menus,
     titled: String,
@@ -898,8 +898,7 @@ impl Pane {
             app,
             spec,
             shadow: Shadow::new(),
-            plate: None,
-            stamp: u32::MAX,
+            veil: None,
             menu: Default::default(),
             lines: vec![],
             titled: title,
@@ -950,7 +949,7 @@ impl Pane {
         if let Some((w, h)) = self.app.resized() {
             self.resize(w, h);
             let _ = self.win.fit(&cx.gpu, self.win.scale);
-            (self.plate, self.dirty) = (None, true);
+            self.dirty = true;
         }
     }
 
@@ -1011,7 +1010,11 @@ impl Pane {
                 let _ = self.win.fit(&cx.gpu, self.win.scale);
                 self.placed();
                 self.app.moved(self.win.rect);
-                self.dirty = true;
+                if let Some(v) = &mut self.veil {
+                    v.moved();
+                }
+                self.dirty |= !self.veil.as_ref().is_some_and(Veil::through);
+                self.unsaid = true;
             }
             Ev::Active(on) => {
                 self.st.active = on;
@@ -1253,9 +1256,8 @@ impl Pane {
         for r in self.st.rolls.values_mut() {
             busy |= r.pos.step(dt);
         }
-        if self.stamp != cx.back.stamp {
-            (self.stamp, self.plate) = (cx.back.stamp, None);
-            self.dirty |= self.spec.look == Look::Glass;
+        if let Some(v) = &mut self.veil {
+            self.dirty |= v.fresh(cx, &self.win);
         }
         self.fit_app(cx);
         if busy || self.dirty {
@@ -1283,21 +1285,9 @@ impl Pane {
         let (w, h) = self.win.size();
         let radius = if self.zoomed || self.st.full || spec.look == Look::Cover { 0.1 } else { self.radius };
         let luma = if spec.look == Look::Glass {
-            let m = cx.monitor_at(self.win.rect.l + self.win.rect.w() / 2, self.win.rect.t + self.win.rect.h() / 2);
-            if self.plate.as_ref().is_none_or(|p| p.region != m.rect) {
-                self.plate = cx.back.small.get(&m.handle).and_then(|px| {
-                    let p = Plate::scaled(&cx.gpu, m.rect, px.w, px.h, 7.0 * self.win.scale).ok()?;
-                    p.upload(&cx.gpu, &px.data);
-                    Some(p)
-                });
-            }
-            cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(rect(0.0, 0.0, w, h), radius)], |l| {
-                l.amount = l.amount.max(spec.dense);
-                l.frost = 1.0;
-                // The shadow is a window of its own.
-                (l.shadow, l.outline) = (0.0, 0.0);
-            });
-            self.plate.as_ref().map_or(if cx.dark { 0.15 } else { 0.85 }, |p| p.luma.get())
+            let v = self.veil.get_or_insert_with(|| Veil::new(cx, &self.win));
+            v.draw(cx, &self.win, radius, spec.dense);
+            v.luma(cx)
         } else {
             0.5
         };
@@ -1374,8 +1364,15 @@ impl Pane {
             );
         }
         let Ui { c, busy, hits, .. } = ui;
+        let veil = self.veil.as_mut().filter(|_| spec.look == Look::Glass);
+        if let Some(r) = veil.as_ref().and_then(|v| v.hole(&self.win)) {
+            c.punch(r);
+        }
         let _ = c.end();
         let _ = s.present(&gpu);
+        if let Some(v) = veil {
+            v.drawn(cx, &self.win);
+        }
         self.st.hits = hits;
         self.st.rolls.retain(|_, r| r.drawn);
         let new = std::mem::take(&mut self.st.new);
@@ -1444,6 +1441,13 @@ impl Pane {
             but.push(px(band));
         }
         set_drag_area(self.win.hwnd, vec![px(band)], but);
+    }
+
+    /// Something about Windows changed that its glass may depend on.
+    pub fn reconsider(&mut self, cx: &Ctx) {
+        if let Some(v) = &mut self.veil {
+            v.reconsider(cx, &self.win);
+        }
     }
 
     /// Say where everything is, for the tests to find it.

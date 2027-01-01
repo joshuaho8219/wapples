@@ -8,6 +8,7 @@ use crate::gfx::*;
 use crate::sys::services::{MediaCmd, RadioWhich};
 use crate::sys::work::Job;
 use crate::ui::bar::volume_symbol;
+use crate::ui::behind::Behind;
 use crate::ui::menu::on_accent;
 use crate::ui::window::{grab, Kind, Window};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -43,8 +44,7 @@ struct Tile {
 
 pub struct Control {
     win: Window,
-    plate: Option<Plate>,
-    luma: f32,
+    back: Behind,
     tiles: Vec<Tile>,
     open: Spring,
     seed: Rect,
@@ -65,8 +65,7 @@ impl Control {
         let x = (anchor.r + (60.0 * k) as i32 - pw + e).min(m.rect.r - pw + e - (10.0 * k) as i32);
         let y = anchor.b + (8.0 * k) as i32 - e;
         let win = Window::new(&cx.gpu, Kind::Panel, "Control Center", irect(x, y, x + pw, y + ph), k).ok()?;
-        let plate = cx.snapshot(&win);
-        let luma = plate.as_ref().map_or(0.5, |p| p.luma.get());
+        let back = cx.behind(&win);
         let ax = ((anchor.l + anchor.r) / 2 - x) as f32 / k;
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.42, 0.80);
         open.to(1.0);
@@ -77,8 +76,7 @@ impl Control {
         grab::start(cx.core, false);
         let mut c = Control {
             win,
-            plate,
-            luma,
+            back,
             tiles: vec![],
             open,
             seed: rect(ax - 16.0, EDGE - 26.0, 32.0, 20.0),
@@ -296,6 +294,7 @@ impl Control {
 
     pub fn frame(&mut self, cx: &mut Ctx, dt: f32) -> bool {
         let busy = self.open.step(dt);
+        self.dirty |= self.back.fresh(&cx.gpu, cx.now);
         if busy || self.dirty {
             self.dirty = false;
             self.draw(cx);
@@ -318,7 +317,7 @@ impl Control {
                 Shape { rect: r, radius: lerp(12.0, if tile.rect.h < 50.0 { 23.0 } else { 20.0 }, clamp01(q)), presence: 1.0 }
             })
             .collect();
-        cx.glass(&self.win, self.plate.as_ref(), &shapes, |l| {
+        cx.glass(&self.win, self.back.plate(), &shapes, |l| {
             l.merge = 34.0 * clamp01(1.0 - t) + 0.01;
             l.opacity = clamp01(t * 4.0);
             l.amount = l.amount.max(0.36);
@@ -326,7 +325,7 @@ impl Control {
         });
         let Some(s) = &self.win.surface else { return };
         let gpu = cx.gpu.clone();
-        let ink = cx.ink(self.luma);
+        let ink = cx.ink(self.back.luma);
         let mut c = s.canvas(&gpu);
         c.set_opacity(clamp01((t - 0.55) * 2.4));
         for tile in &self.tiles {

@@ -1,6 +1,7 @@
 //! On-screen components.
 
 pub mod bar;
+pub mod behind;
 pub mod calendar;
 pub mod control;
 pub mod desktop;
@@ -18,4 +19,5 @@ pub mod pics;
 pub mod previews;
 pub mod search;
 pub mod shadow;
+pub mod veil;
 pub mod window;

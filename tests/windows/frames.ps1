@@ -8,6 +8,7 @@ $page = "data:text/html,<title>Frames</title><body style='font:20px sans-serif;p
 $temp = "$env:TEMP/frames"; New-Item -ItemType Directory -Force $temp | Out-Null
 $web = @(
   @{ n = "Chrome"; exe = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; class = "Chrome_WidgetWin_1"; args = @("--user-data-dir=$temp/chrome", "--no-first-run", "--no-default-browser-check", "--window-size=900,560", $page) },
+  @{ n = "Edge"; exe = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"; class = "Chrome_WidgetWin_1"; args = @("--user-data-dir=$temp/edge", "--no-first-run", "--window-size=900,560", $page) },
   @{ n = "Firefox"; exe = "$env:ProgramFiles\Mozilla Firefox\firefox.exe"; class = "MozillaWindowClass"; args = @("-profile", "$temp/firefox", "-no-remote", "-url", $page) }
 )
 New-Item -ItemType Directory -Force "$temp/firefox" | Out-Null
@@ -16,36 +17,55 @@ $wins = [ordered]@{}
 $np = Start-Process notepad.exe -PassThru; $rg = Start-Process regedit.exe -PassThru
 foreach ($app in $web) { if (Test-Path $app.exe) { Start-Process $app.exe -ArgumentList ($app.args | ForEach-Object { if ($_ -match " ") { "`"$_`"" } else { $_ } }) } else { "no $($app.n) here" } }
 Start-Process explorer.exe $env:USERPROFILE; Start-Process "ms-settings:about"
+$null = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$PSScriptRoot\own-buttons.ps1" -WindowStyle Hidden
 Start-Sleep 16
 $wins["Notepad"] = Window-Of $np; $wins["Registry Editor"] = Window-Of $rg
 # Browsers can take a while to open on a busy machine, and a while more to answer
-function Seen($class) { $x = [U]::Find($class); while ($x -ne [IntPtr]::Zero -and -not [U]::IsWindowVisible($x)) { $x = [U]::FindWindowEx([IntPtr]::Zero, $x, $class, [NullString]::Value) }; $x }
-foreach ($app in $web) { if (Test-Path $app.exe) { $null = Until { (Seen $app.class) -ne [IntPtr]::Zero } 45; $x = Seen $app.class; Check "$($app.n) opens" ($x -ne [IntPtr]::Zero); if ($x -ne [IntPtr]::Zero) { $wins[$app.n] = $x } } }
+function Seen($app) { $own = [IO.Path]::GetFileNameWithoutExtension($app.exe); $x = [U]::Find($app.class); while ($x -ne [IntPtr]::Zero -and -not ([U]::IsWindowVisible($x) -and [U]::Owner($x) -eq $own)) { $x = [U]::FindWindowEx([IntPtr]::Zero, $x, $app.class, [NullString]::Value) }; $x }
+foreach ($app in $web) { if (Test-Path $app.exe) { $null = Until { (Seen $app) -ne [IntPtr]::Zero } 45; $x = Seen $app; Check "$($app.n) opens" ($x -ne [IntPtr]::Zero); if ($x -ne [IntPtr]::Zero) { $wins[$app.n] = $x } } }
 $x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { $wins["Explorer"] = $x }
 $x = [U]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "ApplicationFrameWindow", "Settings"); if ($x -ne [IntPtr]::Zero -and [U]::IsWindowVisible($x)) { $wins["Settings"] = $x } else { "no Settings window here" }
+$null = Until { [U]::Titled("Own Buttons") -ne [IntPtr]::Zero } 10; $x = [U]::Titled("Own Buttons"); if ($x -ne [IntPtr]::Zero) { $wins["Chatter"] = $x }
 $wins.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value) $([U]::Class($_.Value)) '$([U]::Text($_.Value))'" }
 $i = 0; foreach ($win in $wins.Values) { [U]::ShowWindow($win, 9) | Out-Null; [U]::MoveWindow($win, 40 + 190 * $i, 110 + 95 * $i, 900, 520, $true) | Out-Null; $i++ }
 Start-Sleep 1; Shot "00-before"
+# One browser fills the screen already, all the way to the top
+if ($wins.Contains("Edge")) { [U]::ShowWindow($wins["Edge"], 3) | Out-Null; Start-Sleep 1; "Edge fills the screen: $([U]::Frame($wins["Edge"]))" }
 
 $p = Start-Process $Exe -PassThru; Start-Sleep 9; Key 0x1B; Start-Sleep 1; Shot "01-framed"
 Check "still running" (-not $p.HasExited)
 "work area $([U]::Work())"; [U]::Ours()
+# How many colours there are along a line, which tells whether anything is written there
+function Colours($x0, $x1, $y) { $b = New-Object System.Drawing.Bitmap ($x1 - $x0), 1; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x0, $y, 0, 0, $b.Size); $g.Dispose(); $s = @{}; foreach ($i in 0..($b.Width - 1)) { $s[$b.GetPixel($i, 0).ToArgb()] = 1 }; $b.Dispose(); $s.Count }
+if ($wins.Contains("Edge")) {
+  $e = $wins["Edge"]; $null = Until { (Rect $e)[1] -eq 58 -and [U]::Strip($e) -ne [IntPtr]::Zero } 10; [U]::SetForegroundWindow($e) | Out-Null; Start-Sleep 1
+  "Edge, which filled the screen first: $([U]::Frame($e)) strip $([U]::Bounds('', [U]::Strip($e)))"; Shot "01b-edge-zoomed"
+  Check "a browser that filled the screen before makes room" ((Rect $e)[1] -eq 58 -and [U]::Strip($e) -ne [IntPtr]::Zero)
+  Check "and its own buttons are covered there" ([U]::At($W - 20, 70) -ne $e)
+  [U]::ShowWindow($e, 9) | Out-Null; Start-Sleep 1.5
+}
 foreach ($n in $wins.Keys) {
   $null = Until { [U]::Strip($wins[$n]) -ne [IntPtr]::Zero } 20; $s = [U]::Strip($wins[$n]); "${n}: window $([U]::Frame($wins[$n])) strip $([U]::Bounds('', $s))"
   Check "a strip for $n" ($s -ne [IntPtr]::Zero)
 }
 # Windows that keep tabs up there are left whole: the strip goes on top, so their tabs stay clickable
-foreach ($n in "Chrome", "Firefox", "Explorer") {
+foreach ($n in "Chrome", "Edge", "Firefox", "Explorer", "Chatter") {
   if (-not $wins.Contains($n)) { continue }
   $f = Rect $wins[$n]; [U]::SetForegroundWindow($wins[$n]) | Out-Null; Start-Sleep -Milliseconds 700
   Check "${n}: its own tabs are not covered" ([U]::At($f[0] + 200, $f[1] + 20) -eq $wins[$n])
   Check "${n}: its own buttons are" ([U]::At($f[2] - 20, $f[1] + 12) -ne $wins[$n])
+  $c = foreach ($y in 8, 12, 15, 18, 22) { Colours ($f[2] - 92) ($f[2] - 4) ($f[1] + $y) }; $t = foreach ($y in -19, -14, -9) { Colours ($f[0] + 120) ($f[2] - 40) ($f[1] + $y) }
+  "${n}: colours where its buttons were: $($c -join ' '), and along the strip: $($t -join ' ')"
+  Check "${n}: nothing of them shows" (($c | Measure-Object -Maximum).Maximum -le 2)
+  Check "${n}: no title above its tabs" (($t | Measure-Object -Maximum).Maximum -le 2)
   Shot "02-$($n.ToLower())"
 }
 
 # ---- Buttons
 $n1 = $wins["Notepad"]; [U]::SetForegroundWindow($n1) | Out-Null; Start-Sleep 1
 $d = Dot $n1 0; Move-To $d[0] $d[1]; Start-Sleep -Milliseconds 400; Shot "03-hover"
+$f = Rect $n1; $t = foreach ($y in 8, 11, 14, 17) { Colours ($f[0] + 120) ($f[2] - 120) ($f[1] + $y) }; "Notepad's title: $($t -join ' ')"
+Check "a window with nothing but a title keeps it" (($t | Measure-Object -Maximum).Maximum -gt 4)
 Click-Dot $n1 1; Start-Sleep 1
 Check "yellow minimises" ([U]::IsIconic($n1))
 Check "and takes the strip away" ([U]::Strip($n1) -eq [IntPtr]::Zero)
@@ -130,6 +150,6 @@ Move-To 960 900; Start-Sleep 3; $b0 = By-Thread $p; $c0 = Spent $p; Start-Sleep 
 Check "idle CPU under 0.5% of a core" ($t -lt 50)
 & $Exe --quit | Out-Null; Start-Sleep 3
 Check "nothing is left behind" ($p.HasExited -and [U]::Strip($n1) -eq [IntPtr]::Zero); Shot "13-after"
-Get-Process chrome, firefox, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process chrome, msedge, firefox, notepad, powershell -ErrorAction SilentlyContinue | Stop-Process -Force
 Finish
 exit $script:fail

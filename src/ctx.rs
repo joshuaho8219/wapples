@@ -3,6 +3,7 @@
 use crate::event::{Tick, Timers};
 use crate::finder::FileCmd;
 use crate::geom::*;
+use crate::gfx::live::{self, Hub};
 use crate::gfx::surface::Dib;
 use crate::gfx::*;
 use crate::logic::pixels::Pixels;
@@ -17,10 +18,12 @@ use crate::sys::tray::TrayHost;
 use crate::sys::wall::{WallJob, WallResult};
 use crate::sys::win::{Monitor, *};
 use crate::sys::work::{Job, Workers};
+use crate::ui::behind::{halvings, Behind};
 use crate::ui::menu::MenuRequest;
 use crate::ui::window::Window;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 
@@ -187,6 +190,7 @@ pub struct Ctx {
     pub buttons: Buttons,
     pub status: Status,
     pub back: Backdrops,
+    pub live: Hub,
     pub tray: Option<TrayHost>,
     pub dark: bool,
     pub accent: Color,
@@ -195,14 +199,16 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn new(gpu: Rc<Gpu>, cfg: Settings, core: HWND) -> Ctx {
+        let work = Workers::new(id(core));
         Ctx {
+            live: Hub::new(work.tx.clone(), id(core)),
+            work,
             gpu,
             cfg,
             core,
             now: now(),
             timers: Timers::default(),
             cmds: vec![],
-            work: Workers::new(id(core)),
             monitors: monitors(),
             apps: Default::default(),
             desk: Default::default(),
@@ -294,16 +300,42 @@ impl Ctx {
         }
     }
 
-    /// Glass sampled from what is on screen right now, for panels that open over other windows.
-    pub fn snapshot(&self, win: &Window) -> Option<Plate> {
+    /// What the glass of a panel sees, which is about to open over whatever is there.
+    pub fn behind(&self, win: &Window) -> Behind {
         let m = self.monitor_at(win.rect.l + win.rect.w() / 2, win.rect.t + win.rect.h() / 2);
         let region = glass::plate_region(win.rect, (32.0 * win.scale) as i32, m.rect);
-        let dib = Dib::new(region.w(), region.h()).ok()?;
-        dib.grab_screen(region).ok()?;
         // Panels carry text over arbitrary windows, so they blur more than the dock does.
-        let plate = Plate::new(&self.gpu, region, 36.0 * win.scale).ok()?;
-        plate.upload(&self.gpu, dib.pixels());
-        Some(plate)
+        let blur = 36.0 * win.scale;
+        let still = || {
+            let dib = Dib::new(region.w(), region.h()).ok()?;
+            dib.grab_screen(region).ok()?;
+            let plate = Plate::new(&self.gpu, region, blur).ok()?;
+            plate.upload(&self.gpu, dib.pixels());
+            Some((plate, live::mean(dib.pixels())))
+        };
+        let (plate, have) = still().unzip();
+        let mut b = Behind::new(plate, region, blur);
+        if self.may_look() && self.stirs(region) {
+            b.follow(self, win.hwnd, halvings(win.scale, 1.0), have, self.pace());
+        }
+        b
+    }
+
+    /// Whether glass may look at the screen at all.
+    pub fn may_look(&self) -> bool {
+        self.cfg.glass.live == LiveGlass::Auto && !self.status.battery.saver
+    }
+
+    /// Whether anything that can move lies within an area of the screen. Only the dock keeps account of
+    /// that; the menus of our other apps open over a window that can.
+    pub fn stirs(&self, r: IRect) -> bool {
+        !self.desk.kept || self.desk.alive || self.desk.others.iter().any(|o| o.1.intersects(&r)) || crate::ui::dock::covered(self, r)
+    }
+
+    /// The least time between two pictures of what is behind glass. About sixty a second is all the eye
+    /// needs, and fewer will do where drawing glass is work for the processor.
+    pub fn pace(&self) -> Duration {
+        Duration::from_millis(if self.gpu.software { 90 } else { 15 })
     }
 
     /// Glass sampled from the wallpaper.

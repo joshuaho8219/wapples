@@ -11,9 +11,11 @@ use crate::logic::text::duration;
 use crate::sys::appbar::{AppBar, Edge};
 use crate::sys::win::Monitor;
 use crate::sys::{clock, menus, tray};
+use crate::ui::behind::{halvings, Behind};
 use crate::ui::menu::{Item, Kind as MenuKind, MenuRequest, Place};
 use crate::ui::window::{Kind, Window};
 use std::collections::HashMap;
+use std::time::Duration;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -63,7 +65,9 @@ pub struct Bar {
     edge: Option<AppBar>,
     pub monitor: Monitor,
     tag: u32,
+    /// From the wallpaper's file, until the bar has looked for itself.
     plate: Option<Plate>,
+    back: Option<Behind>,
     stamp: u32,
     /// Text colours for the left and right halves, which may sit over different parts of the wallpaper.
     ink: (Color, Color),
@@ -103,6 +107,7 @@ impl Bar {
             monitor: m.clone(),
             tag,
             plate: None,
+            back: None,
             stamp: u32::MAX,
             ink: (Color::WHITE, Color::WHITE),
             cells: vec![],
@@ -509,9 +514,9 @@ impl Bar {
         let x = (a.l + a.w() / 2 - pw / 2).clamp(self.win.rect.l - (e * k) as i32 + 4, self.win.rect.r - pw + (e * k) as i32 - 4);
         let y = self.win.rect.b + gap;
         let Ok(mut w) = Window::new(&cx.gpu, Kind::Overlay, "Tip", irect(x, y, x + pw, y + ph), k) else { return };
-        let plate = cx.snapshot(&w);
+        let back = cx.behind(&w);
         let r = rect(e, e, tw, th);
-        cx.glass(&w, plate.as_ref(), &[Shape::new(r, th * 0.5)], |l| {
+        cx.glass(&w, back.plate(), &[Shape::new(r, th * 0.5)], |l| {
             l.amount = l.amount.max(0.45);
             l.shadow *= 0.8;
             l.shadow_sigma *= 0.6;
@@ -519,7 +524,7 @@ impl Bar {
         if let Some(sf) = &w.surface {
             let gpu = cx.gpu.clone();
             let c = sf.canvas(&gpu);
-            c.text(&text, r.inset(10.0, 0.0), st, cx.ink(plate.as_ref().map_or(0.5, |p| p.luma.get())));
+            c.text(&text, r.inset(10.0, 0.0), st, cx.ink(back.luma));
             let _ = c.end();
             let _ = sf.present(&gpu);
         }
@@ -788,6 +793,14 @@ impl Bar {
         if self.suspended {
             return;
         }
+        let news = self.back.as_mut().is_some_and(|b| b.fresh(&cx.gpu, cx.now));
+        if let Some(b) = self.back.as_ref().filter(|b| b.seen && (news || self.stamp != cx.back.stamp)) {
+            self.stamp = cx.back.stamp;
+            let ink = self.inks(cx, b.sides);
+            // Without a background of its own, nothing but the colour of its text depends on this.
+            self.dirty |= ink != self.ink || cx.cfg.bar.background;
+            self.ink = ink;
+        }
         if self.stamp != cx.back.stamp {
             self.stamp = cx.back.stamp;
             let region = glass::plate_region(self.win.rect, (24.0 * self.win.scale) as i32, self.monitor.rect);
@@ -795,7 +808,7 @@ impl Bar {
                 let half = px.w / 2;
                 let l = glass::mean_luma(&px.crop(0, 0, half.max(1), px.h).data);
                 let r = glass::mean_luma(&px.crop(half as i32, 0, half.max(1), px.h).data);
-                self.ink = if cx.cfg.bar.background { (cx.ink(l), cx.ink(r)) } else { (clear_ink(l), clear_ink(r)) };
+                self.ink = self.inks(cx, (l, r));
                 self.dirty = true;
             }
             self.plate = if cx.cfg.bar.background { cx.wall_plate(self.tag, region, self.win.scale) } else { None };
@@ -803,6 +816,52 @@ impl Bar {
         if self.dirty {
             self.dirty = false;
             self.draw(cx);
+        }
+    }
+
+    /// Colours for the text on the left half and on the right, over a background this bright.
+    fn inks(&self, cx: &Ctx, (l, r): (f32, f32)) -> (Color, Color) {
+        if cx.cfg.bar.background {
+            (cx.ink(l), cx.ink(r))
+        } else {
+            (clear_ink(l, self.ink.0), clear_ink(r, self.ink.1))
+        }
+    }
+
+    /// Something may look different behind the bar from now on.
+    pub fn look(&mut self, now: f64) {
+        if let Some(b) = &mut self.back {
+            b.look(now);
+        }
+    }
+
+    /// Have the bar follow what is behind it for as long as there is a reason to, and a little longer.
+    /// Returns true if it is worth asking again.
+    pub fn mind(&mut self, cx: &Ctx) -> bool {
+        let (k, glass) = (self.win.scale, cx.cfg.bar.background);
+        let r = if glass { glass::plate_region(self.win.rect, (24.0 * k) as i32, self.monitor.rect) } else { self.win.rect };
+        let on = cx.may_look() && !self.suspended;
+        if self.back.as_ref().is_none_or(|b| b.region != r) {
+            let mut b = Behind::new(None, r, 22.0 * k);
+            b.look(cx.now);
+            self.back = Some(b);
+        }
+        let Some(b) = &mut self.back else { return false };
+        let reason = on && cx.stirs(self.win.rect);
+        if !on || !b.needed(cx.now, reason) {
+            b.rest();
+            return false;
+        }
+        // For nothing but the colour of the text, a rough idea now and then will do.
+        let (halve, every) = if glass { (halvings(k, cx.look(1.0).frost), cx.pace()) } else { (3, Duration::from_millis(400)) };
+        b.follow(cx, self.win.hwnd, halve, None, every);
+        b.following() && !reason
+    }
+
+    /// Stop watching, until asked again.
+    pub fn rest(&mut self) {
+        if let Some(b) = &mut self.back {
+            b.rest();
         }
     }
 
@@ -818,7 +877,8 @@ impl Bar {
         let k = self.win.scale;
         if cx.cfg.bar.background {
             // Only the lower edge of the strip is visible, so the lens runs along it.
-            cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(rect(-40.0, -40.0, w + 80.0, h + 40.0), 10.0)], |l| {
+            let plate = self.back.as_ref().and_then(Behind::plate).or(self.plate.as_ref());
+            cx.glass(&self.win, plate, &[Shape::new(rect(-40.0, -40.0, w + 80.0, h + 40.0), 10.0)], |l| {
                 l.shadow = 0.0;
                 l.bezel *= 0.5;
             });
@@ -876,9 +936,10 @@ impl Bar {
     }
 }
 
-/// Text straight on the wallpaper: white unless the wallpaper is properly bright.
-fn clear_ink(luma: f32) -> Color {
-    if luma > 0.62 {
+/// Text straight on the wallpaper: white unless the wallpaper is properly bright. Where that changes all
+/// the time, it takes a little more to change the text as well.
+fn clear_ink(luma: f32, was: Color) -> Color {
+    if luma > if was.luma() < 0.5 { 0.54 } else { 0.62 } {
         hex(0x111217)
     } else {
         Color::WHITE

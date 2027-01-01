@@ -7,7 +7,6 @@ use crate::anim::Spring;
 use crate::ctx::*;
 use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
-use crate::gfx::*;
 use crate::logic::files::*;
 use crate::logic::framing::{button_at, near_buttons, Button, STRIP};
 use crate::logic::pace::Pace;
@@ -17,6 +16,7 @@ use crate::sys::win::{cursor, has_headroom, key_down, now};
 use crate::ui::field::Field;
 use crate::ui::menu::{Item, MenuRequest, Place as At};
 use crate::ui::shadow::Shadow;
+use crate::ui::veil::Veil;
 use crate::ui::window::{set_drag_regions, Kind, Window, WM_CHANGED};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -78,8 +78,7 @@ pub struct FileWindow {
     pub win: Window,
     shadow: Option<Shadow>,
     menu: HMENU,
-    pub(super) plate: Option<Plate>,
-    pub(super) stamp: u32,
+    pub(super) veil: Option<Veil>,
     back: Vec<String>,
     ahead: Vec<String>,
     pub view: View,
@@ -143,8 +142,7 @@ impl FileWindow {
             win,
             shadow: Shadow::new(),
             menu,
-            plate: None,
-            stamp: u32::MAX,
+            veil: None,
             back: vec![],
             ahead: vec![],
             view: sh.prefs.view,
@@ -876,7 +874,11 @@ impl FileWindow {
             Ev::Moved(..) => {
                 let _ = self.win.fit(&cx.gpu, self.win.scale);
                 self.placed();
-                self.dirty = true;
+                if let Some(v) = &mut self.veil {
+                    v.moved();
+                }
+                // Where things are now is for the tests to read.
+                self.dirty |= !self.veil.as_ref().is_some_and(Veil::through) || crate::log::verbose();
             }
             Ev::Active(on) => {
                 self.active = on;
@@ -1325,13 +1327,20 @@ impl FileWindow {
         set_drag_regions(self.win.hwnd, self.handles().into_iter().map(px).collect());
     }
 
+    /// Something about Windows changed that its glass may depend on.
+    pub fn reconsider(&mut self, cx: &Ctx) {
+        if let Some(v) = &mut self.veil {
+            v.reconsider(cx, &self.win);
+        }
+    }
+
     pub fn frame(&mut self, cx: &mut Ctx, sh: &mut Shared, dt: f32) -> bool {
         let mut busy = self.slide.step(dt);
         for c in &mut self.cols {
             busy |= c.scroll.step(dt);
         }
-        if self.stamp != cx.back.stamp {
-            (self.stamp, self.plate, self.dirty) = (cx.back.stamp, None, true);
+        if let Some(v) = &mut self.veil {
+            self.dirty |= v.fresh(cx, &self.win);
         }
         if busy || self.dirty {
             self.dirty = false;

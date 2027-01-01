@@ -421,13 +421,6 @@ impl Window {
     pub fn dip(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
     }
-
-    /// Keep this window out of screen captures. Only used while the glass is showing live screen
-    /// content, where it would otherwise see itself.
-    /// Returns false where Windows cannot do this.
-    pub fn exclude_from_capture(&self, on: bool) -> bool {
-        unsafe { SetWindowDisplayAffinity(self.hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }).is_ok() }
-    }
 }
 
 impl Drop for Window {

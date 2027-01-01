@@ -22,6 +22,7 @@ pub mod pace;
 pub mod panes;
 pub mod pixels;
 pub mod pocket;
+pub mod spot;
 pub mod subs;
 pub mod svgpath;
 pub mod symbols;

@@ -13,12 +13,12 @@ use crate::settings::Pin;
 use crate::sys::appbar::{AppBar, Edge};
 use crate::sys::apps::{LIBRARY, SETTINGS, TRASH, TRASH_FULL};
 use crate::sys::jumplist::Section;
-use crate::sys::win::{frame_rect, hw, id, monitor_info, Monitor};
+use crate::sys::win::{frame_rect, hw, id, monitor_info, without, Monitor};
+use crate::ui::behind::{halvings, Behind};
 use crate::ui::menu::{Item, MenuRequest, Place, ROW};
 use crate::ui::window::{Kind, Window};
 use std::collections::HashMap;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::Dwm::DwmFlush;
 
 pub const TAG: u32 = 1;
 const GAP: f32 = 5.0;
@@ -68,8 +68,8 @@ pub struct Dock {
     bar: Option<AppBar>,
     monitor: Option<Monitor>,
     pub plate: Option<Plate>,
-    /// Used instead of `plate` while something is moving under the dock.
-    live: Option<Plate>,
+    /// What is really there, once the dock has looked. It comes before `plate`.
+    back: Option<Behind>,
     stamp: u32,
     entries: Vec<Entry>,
     cursor: Option<(f32, f32)>,
@@ -108,7 +108,7 @@ impl Default for Dock {
             bar: None,
             monitor: None,
             plate: None,
-            live: None,
+            back: None,
             stamp: 0,
             entries: vec![],
             cursor: None,
@@ -169,8 +169,8 @@ impl Dock {
     }
 
     /// The dock's visible bar in screen pixels, for deciding whether anything sits beneath it.
-    pub fn screen_rect(&self) -> Option<IRect> {
-        let w = self.win.as_ref().filter(|w| w.visible())?;
+    fn bar_rect(&self) -> Option<IRect> {
+        let w = self.win.as_ref()?;
         let (l, r) = self.rest_span();
         let k = w.scale;
         let top = w.size().1 - FLOAT - self.bar_h();
@@ -181,54 +181,52 @@ impl Dock {
         self.win.as_ref()
     }
 
-    /// Switch to a live backdrop, returning the strip to capture and the display it is on.
-    pub fn go_live(&mut self, cx: &Ctx) -> Option<(IRect, String)> {
-        let (r, w, m) = (self.region()?, self.win.as_ref()?, self.monitor.as_ref()?);
-        if !w.exclude_from_capture(true) {
-            return None;
+    /// Something may look different behind the dock from now on.
+    pub fn look(&mut self, now: f64) {
+        if let Some(b) = &mut self.back {
+            b.look(now);
         }
-        self.live = Plate::new(&cx.gpu, r, 22.0 * w.scale).ok();
-        let device = m.device.clone();
-        // Wait until the dock has really left the picture, then take the first one directly: change
-        // notifications say nothing about a window that has already come to rest.
-        unsafe {
-            let _ = DwmFlush();
-            let _ = DwmFlush();
-        }
-        self.look_beneath(cx);
-        self.live.as_ref().map(|p| (p.region, device))
     }
 
-    pub fn is_live(&self) -> bool {
-        self.live.is_some()
-    }
-
-    /// Take a picture of what is under the dock right now.
-    pub fn look_beneath(&mut self, cx: &Ctx) {
-        let Some(p) = &self.live else { return };
-        let r = p.region;
-        if let Ok(d) = Dib::new(r.w(), r.h()) {
-            if d.grab_screen(r).is_ok() {
-                p.upload(&cx.gpu, d.pixels());
-                self.dirty |= p.changed(&cx.gpu);
+    /// Have the glass follow what is behind it for as long as there is a reason to, and a little longer.
+    /// `moved` when a window has just come to rest after moving. Returns true if it is worth asking again.
+    pub fn mind(&mut self, cx: &Ctx, moved: bool) -> bool {
+        let (Some(r), Some(bar), Some(w)) = (self.region(), self.bar_rect(), &self.win) else { return false };
+        // A dock that has hidden itself shows nothing.
+        let on = cx.may_look() && !self.suspended && (self.hide.target < 0.5 || self.hide.value < 0.98);
+        if self.back.as_ref().is_none_or(|b| b.region != r) {
+            // Until there is a new picture, the last one is closer to the truth than the wallpaper's file.
+            let mut b = Behind::new(self.back.take().and_then(Behind::leave), r, 22.0 * w.scale);
+            b.look(cx.now);
+            self.back = Some(b);
+        }
+        let Some(b) = &mut self.back else { return false };
+        let reason = on && cx.stirs(bar);
+        if !on || !b.needed(cx.now, reason) {
+            b.rest();
+            return false;
+        }
+        b.follow(cx, w.hwnd, halvings(w.scale, cx.look(1.0).frost), None, cx.pace());
+        if b.blind() && (moved || !b.seen) {
+            // Without word of changes, taking a picture now and then is the only way to see any.
+            let d = Dib::new(r.w(), r.h()).ok().filter(|d| without(w.hwnd, || d.grab_screen(r).is_ok()) == Some(true));
+            if let Some(d) = d {
+                b.take(&cx.gpu, r.w() as u32, r.h() as u32, d.pixels());
+                self.dirty = true;
             }
         }
+        b.following() && !reason
     }
 
-    pub fn end_live(&mut self) {
-        if self.live.take().is_some() {
-            if let Some(w) = &self.win {
-                w.exclude_from_capture(false);
-            }
-            self.dirty = true;
-        }
+    /// Changes behind the dock cannot be watched.
+    pub fn blind(&self) -> bool {
+        self.back.as_ref().is_some_and(Behind::blind)
     }
 
-    /// Something changed beneath the dock, and this is what it looks like now.
-    pub fn live_frame(&mut self, cx: &Ctx, px: &[u8]) {
-        if let Some(p) = self.live.as_ref().filter(|p| px.len() == p.region.w() as usize * p.region.h() as usize * 4) {
-            p.upload(&cx.gpu, px);
-            self.dirty = true;
+    /// Stop watching, until asked again.
+    pub fn rest(&mut self) {
+        if let Some(b) = &mut self.back {
+            b.rest();
         }
     }
 
@@ -987,6 +985,9 @@ impl Dock {
                 self.stamp = cx.back.stamp;
             }
         }
+        if let Some(b) = &mut self.back {
+            self.dirty |= b.fresh(&cx.gpu, cx.now);
+        }
         let mut busy = self.mag.step(dt);
         let was_hiding = self.hide.value;
         busy |= self.hide.step(dt);
@@ -1069,7 +1070,7 @@ impl Dock {
             shapes.push(Shape { rect: r, radius: LABEL_H * 0.5, presence: clamp01(lv * 2.5) });
             label = Some(r);
         }
-        let plate = self.live.as_ref().or(self.plate.as_ref());
+        let plate = self.back.as_ref().and_then(Behind::plate).or(self.plate.as_ref());
         cx.glass(win, plate, &shapes, |l| {
             l.merge = 26.0 * clamp01(1.0 - lv) + 0.01;
         });
@@ -1123,12 +1124,6 @@ impl Dock {
             c.text(&self.label_text, r.inset(8.0, 0.0), LABEL, ink.alpha(clamp01((lv - 0.5) * 2.4)));
         }
         let _ = c.end();
-        // The dock cannot be seen in screenshots while it is live, so tests ask it for a picture.
-        if let (Some(_), Some(p)) = (&self.live, std::env::var_os("WAPPLES_LIVE_PNG")) {
-            if let Ok(px) = surface.read(&gpu) {
-                let _ = image::save_png(&gpu.wic, std::path::Path::new(&p), surface.w, surface.h, &px);
-            }
-        }
         let _ = surface.present(&gpu);
         self.badges = badges;
     }

@@ -7,6 +7,7 @@ use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::cal;
 use crate::sys::clock;
+use crate::ui::behind::Behind;
 use crate::ui::menu::on_accent;
 use crate::ui::window::{grab, Kind, Window};
 use windows::Win32::Foundation::SYSTEMTIME;
@@ -27,8 +28,7 @@ enum Hit {
 
 pub struct Calendar {
     win: Window,
-    plate: Option<Plate>,
-    luma: f32,
+    back: Behind,
     open: Spring,
     from_x: f32,
     year: i32,
@@ -48,16 +48,14 @@ impl Calendar {
         let x = (anchor.r - pw + e).min(m.rect.r - pw + e - (10.0 * k) as i32);
         let y = anchor.b + (8.0 * k) as i32 - e;
         let win = Window::new(&cx.gpu, Kind::Panel, "Calendar", irect(x, y, x + pw, y + ph), k).ok()?;
-        let plate = cx.snapshot(&win);
-        let luma = plate.as_ref().map_or(0.5, |p| p.luma.get());
+        let back = cx.behind(&win);
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.34, 0.84);
         open.to(1.0);
         let st = clock::local();
         grab::start(cx.core, false);
         let mut c = Calendar {
             win,
-            plate,
-            luma,
+            back,
             open,
             from_x: ((anchor.l + anchor.r) / 2 - x) as f32 / k,
             year: st.wYear as i32,
@@ -150,6 +148,7 @@ impl Calendar {
 
     pub fn frame(&mut self, cx: &mut Ctx, dt: f32) -> bool {
         let busy = self.open.step(dt);
+        self.dirty |= self.back.fresh(&cx.gpu, cx.now);
         if busy || self.dirty {
             self.dirty = false;
             self.draw(cx);
@@ -161,14 +160,14 @@ impl Calendar {
         let t = self.open.value;
         let p = Self::panel();
         let seed = rect(self.from_x - 40.0, p.y - 10.0, 80.0, 24.0);
-        cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(seed.lerp(&p, t), lerp(12.0, 24.0, clamp01(t)))], |l| {
+        cx.glass(&self.win, self.back.plate(), &[Shape::new(seed.lerp(&p, t), lerp(12.0, 24.0, clamp01(t)))], |l| {
             l.opacity = clamp01(t * 4.0);
             l.amount = l.amount.max(0.38);
             l.frost = l.frost.max(0.85);
         });
         let Some(s) = &self.win.surface else { return };
         let gpu = cx.gpu.clone();
-        let ink = cx.ink(self.luma);
+        let ink = cx.ink(self.back.luma);
         let mut c = s.canvas(&gpu);
         c.set_opacity(clamp01((t - 0.5) * 2.2));
         let now = clock::local();

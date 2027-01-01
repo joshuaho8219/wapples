@@ -16,7 +16,6 @@ foreach ($i in 0..($apps.Count - 1)) {
 Shot "00-before"
 
 # The first-run welcome is covered by its own screenshot; the rest of the tour starts from a set-up desktop.
-$env:WAPPLES_LIVE_PNG = "$Out/15c-live-dock.png"
 # Animation is off by default without a graphics card, but it is part of what this tests.
 $env:WAPPLES_MOTION = "1"
 $p = Start-Process $Exe -PassThru
@@ -132,7 +131,7 @@ Shot "15-maximised"; [U]::ShowWindow($n.MainWindowHandle, 9) | Out-Null
 # A window under the dock, which switches the glass to live screen content where that is supported
 [U]::MoveWindow($n.MainWindowHandle, 620, 560, 760, 480, $true) | Out-Null; Start-Sleep 2; Shot "15b-under-dock"
 # Notepad is pale and the wallpaper is deep blue, so the upper part of the glass says which one it shows
-function Glass { $i = [System.Drawing.Bitmap]::FromFile($env:WAPPLES_LIVE_PNG); $c = $i.GetPixel([int]($i.Width / 2), 90); $i.Dispose(); "$($c.R),$($c.G),$($c.B)"; }
+function Glass { $d = [int[]]([U]::Bounds("Dock").Split(",")); Pixel ([int](($d[0] + $d[2]) / 2)) ($d[1] + 90) }
 $g1 = Glass; "live glass over a pale window: $g1"
 Check "live glass shows the window beneath" ([int]$g1.Split(",")[0] -gt 215)
 [U]::MoveWindow($n.MainWindowHandle, 620, 420, 760, 480, $true) | Out-Null; Start-Sleep -Milliseconds 450

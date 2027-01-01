@@ -373,5 +373,26 @@ pub fn set_composition<T>(h: HWND, what: u32, v: &T) -> bool {
 /// without seeing itself. Ordinary screenshots show the window all the same.
 pub fn hide_from_duplication(h: HWND) -> bool {
     const EXCLUDED_FROM_DDA: u32 = 24;
-    set_composition(h, EXCLUDED_FROM_DDA, &BOOL::from(true))
+    os_build() >= 19041 && set_composition(h, EXCLUDED_FROM_DDA, &BOOL::from(true))
+}
+
+/// How bright ordinary white is shown on a display with more range, in units of 80 candela.
+pub fn sdr_white(device: &str) -> f32 {
+    super::pc::displays::white(device).unwrap_or(2.5)
+}
+
+/// Do something while a window of ours is missing from every picture of the screen, though not from
+/// the screen itself. Returns nothing where Windows cannot do that.
+pub fn without<T>(h: HWND, f: impl FnOnce() -> T) -> Option<T> {
+    unsafe {
+        // Older ones would show a black rectangle instead.
+        if os_build() < 19041 || SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE).is_err() {
+            return None;
+        }
+        let _ = DwmFlush();
+        let _ = DwmFlush();
+        let v = f();
+        let _ = SetWindowDisplayAffinity(h, WDA_NONE);
+        Some(v)
+    }
 }

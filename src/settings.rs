@@ -17,7 +17,7 @@ pub enum Appearance {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveGlass {
-    /// Refract the wallpaper, and switch to live screen content only while a window sits under the glass.
+    /// Show what is behind the glass as it is at every moment, for as long as anything there can move.
     #[default]
     Auto,
     /// Never capture the screen; the glass always shows the wallpaper.
@@ -238,11 +238,14 @@ pub struct Windows {
     /// Mac-style title bars: round buttons on the left, a centred title, and rounder corners.
     #[serde(alias = "beads")]
     pub frames: bool,
+    /// Show the title where there is nothing but a title bar. Programs that keep tabs or tools up there
+    /// never get one.
+    pub titles: bool,
 }
 
 impl Default for Windows {
     fn default() -> Self {
-        Windows { frames: true }
+        Windows { frames: true, titles: true }
     }
 }
 

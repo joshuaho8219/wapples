@@ -1,93 +1,42 @@
-# Temporary: asks a real Windows a few questions.
-param([string]$Exe = "wapples.exe", [string]$Probe = "probe.exe", [string]$Out = "shots", [string]$Part = "glass")
+# Temporary: real programs with title bars of their own making, and what becomes of their buttons.
+param([string]$Exe = "wapples.exe", [string]$Out = "shots")
 . "$PSScriptRoot/lib.ps1"
-$Probe = (Resolve-Path $Probe).Path; $temp = $env:TEMP
-Add-Type @"
-using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
-public struct PT { public int X, Y; }
-public static class P {
-  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
-  [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr h, PT p, uint f);
-  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref PT p);
-  [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] public static extern IntPtr GetLong(IntPtr h, int i);
-  public static int Hit(IntPtr h, int x, int y) { IntPtr r; if (SendMessageTimeout(h, 0x84, IntPtr.Zero, (IntPtr)((y << 16) | (x & 0xffff)), 2, 200, out r) == IntPtr.Zero) return -1; return (int)r; }
-  public static IntPtr Child(IntPtr h, int x, int y) { for (int i = 0; i < 8; i++) { PT p; p.X = x; p.Y = y; ScreenToClient(h, ref p); IntPtr c = ChildWindowFromPointEx(h, p, 1); if (c == IntPtr.Zero || c == h) break; h = c; } return h; }
-  // What a window says about the points along its top, from the right, as code*count
-  public static string Row(IntPtr h, int r, int y, int n) { var s = new StringBuilder(); int last = -2, k = 0; for (int i = 0; i < n; i++) { int c = Hit(h, r - 2 - i * 4, y); if (c != last) { if (k > 0) s.Append(last + "*" + k + " "); last = c; k = 0; } k++; } s.Append(last + "*" + k); return s.ToString(); }
+$temp = "$env:TEMP/apps"; New-Item -ItemType Directory -Force $temp | Out-Null; $la = $env:LOCALAPPDATA; $pf = $env:ProgramFiles; $x86 = ${env:ProgramFiles(x86)}
+$apps = @(
+  @{ n = "Discord"; url = "https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64"; file = "discord.exe"; put = "-s"; exe = "$la\Discord\Update.exe"; a = "--processStart Discord.exe"; own = "Discord" },
+  @{ n = "GitHubDesktop"; url = "https://central.github.com/deployments/desktop/desktop/latest/win32"; file = "ghd.exe"; put = "-s"; exe = "$la\GitHubDesktop\GitHubDesktop.exe"; a = ""; own = "GitHubDesktop" },
+  @{ n = "Code"; url = "https://update.code.visualstudio.com/latest/win32-x64-archive/stable"; file = "code.zip"; exe = "$temp\code\Code.exe"; a = "--user-data-dir $temp\code-data --disable-workspace-trust"; own = "Code" },
+  @{ n = "Telegram"; url = "https://telegram.org/dl/desktop/win64_portable"; file = "telegram.zip"; exe = "$temp\telegram\Telegram\Telegram.exe"; a = ""; own = "Telegram" },
+  @{ n = "Steam"; url = "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe"; file = "steam.exe"; put = "/S"; exe = "$x86\Steam\steam.exe"; a = ""; own = "steamwebhelper"; early = $true },
+  @{ n = "Brave"; url = "https://github.com/brave/brave-browser/releases/latest/download/BraveBrowserStandaloneSilentSetup.exe"; file = "brave.exe"; put = ""; exe = "$pf\BraveSoftware\Brave-Browser\Application\brave.exe"; a = "--user-data-dir=$temp\brave-data --no-first-run about:blank"; own = "brave" },
+  @{ n = "Zen"; url = "https://github.com/zen-browser/desktop/releases/latest/download/zen.installer.exe"; file = "zen.exe"; put = "/S"; exe = "$pf\Zen Browser\zen.exe"; a = ""; own = "zen" }
+)
+"start"
+$t0 = Get-Date
+foreach ($a in $apps) { $a.get = Start-Process curl.exe -ArgumentList "-sL", "--max-time", "100", "-o", "$temp\$($a.file)", "`"$($a.url)`"" -PassThru -WindowStyle Hidden; $null = $a.get.Handle }
+foreach ($a in $apps) {
+  $null = $a.get.WaitForExit(110000); $f = Get-Item "$temp\$($a.file)" -ErrorAction SilentlyContinue; "$($a.n): $([math]::Round($f.Length / 1MB, 1)) MB"
+  if ($a.file -like "*.zip") { $a.in = Start-Process tar -ArgumentList "-xf", $f.FullName, "-C", (New-Item -ItemType Directory -Force "$temp\$($a.n.ToLower())").FullName -PassThru -WindowStyle Hidden }
+  elseif ($a.put) { $a.in = Start-Process $f.FullName -ArgumentList $a.put -PassThru } else { $a.in = Start-Process $f.FullName -PassThru }
 }
-"@
-function Crop($n, $x, $y, $w, $h) { $bmp = New-Object System.Drawing.Bitmap $w, $h; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size); $g.Dispose(); $bmp.Save("$Out/$n.png"); $bmp.Dispose() }
-# The largest visible window of a program
-function Main-Window($name) {
-  $best = [IntPtr]::Zero; $size = 0
-  foreach ($p in Get-Process $name -ErrorAction SilentlyContinue) {
-    $h = $p.MainWindowHandle; if ($h -eq [IntPtr]::Zero) { continue }
-    $r = Rect $h; $a = ($r[2] - $r[0]) * ($r[3] - $r[1]); if ($a -gt $size) { $best = $h; $size = $a }
-  }
-  $best
+foreach ($a in $apps) { if ($a.in) { $null = $a.in.WaitForExit(60000) }; "$($a.n) installed: $(Test-Path $a.exe)"; if ($a.early -and (Test-Path $a.exe)) { Start-Process $a.exe } }
+"ready after $([int]((Get-Date) - $t0).TotalSeconds) s"; Start-Sleep 5
+foreach ($a in $apps | Where-Object { -not $_.early }) { Get-Process $a.own -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+foreach ($pr in Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -notin "explorer", "steam", "steamwebhelper" }) { [U]::ShowWindow($pr.MainWindowHandle, 6) | Out-Null }
+$p = Start-Process $Exe -PassThru; $null = Until { [U]::Shown("Dock") } 20; Start-Sleep 4; Key 0x1B; Close-Settings
+function Main-Window($name) { $best = [IntPtr]::Zero; $size = 40000; foreach ($q in Get-Process $name -ErrorAction SilentlyContinue) { $h = $q.MainWindowHandle; if ($h -eq [IntPtr]::Zero) { continue }; $r = Rect $h; $a = ($r[2] - $r[0]) * ($r[3] - $r[1]); if ($a -gt $size) { $best = $h; $size = $a } }; $best }
+function Top($n, $h) { $r = Rect $h; $x = [math]::Max(0, $r[0]); $w = [math]::Min($W, $r[2]) - $x; $b = New-Object System.Drawing.Bitmap $w, 110; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x, [math]::Max(0, $r[1] - 32), 0, 0, $b.Size); $g.Dispose(); $b.Save("$Out/$n.png"); $b.Dispose() }
+foreach ($a in $apps | Sort-Object { [int][bool]$_.early }) {
+  if (-not (Test-Path $a.exe)) { "$($a.n): not there"; continue }
+  if (-not $a.early) { if ($a.a) { Start-Process $a.exe -ArgumentList $a.a } else { Start-Process $a.exe } }
+  $null = Until { (Main-Window $a.own) -ne [IntPtr]::Zero } 30; Start-Sleep 7; $h = Main-Window $a.own
+  if ($h -eq [IntPtr]::Zero) { "$($a.n): no window"; continue }
+  [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 3
+  "$($a.n): $([U]::Class($h)) '$([U]::Text($h))' at $([U]::Frame($h)) strip $([U]::Bounds('', [U]::Strip($h)))"; Top "$($a.n)-1" $h
+  [U]::ShowWindow($h, 3) | Out-Null; Start-Sleep 3; "  zoomed $([U]::IsZoomed($h)): $([U]::Frame($h)) strip $([U]::Bounds('', [U]::Strip($h)))"; Top "$($a.n)-2" $h
+  if ($a.n -in "Discord", "Steam") { Shot "$($a.n)-whole" }
+  if (-not $a.early) { Get-Process $a.own -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }; Start-Sleep 1
 }
-"start $Part"
-if ($Part -eq "glass") {
-  & $Probe hide
-  & $Probe behind $Out
-  $live = Start-Process powershell -ArgumentList "-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$PSScriptRoot\live-wallpaper.ps1" -PassThru -RedirectStandardOutput "$Out/live.txt" -RedirectStandardError "$Out/live-err.txt" -WindowStyle Hidden
-  Start-Sleep 5; Get-Content "$Out/live.txt", "$Out/live-err.txt"
-  & $Probe tree
-  Shot "10-live"
-  $pic = New-Item -ItemType Directory -Force "$Out/b"; & $Probe desk $pic; Get-ChildItem $pic | ForEach-Object { Move-Item $_ "$Out/b-$($_.Name)" }
-  Stop-Process $live
-}
-else {
-  $pf = $env:ProgramFiles; $x86 = ${env:ProgramFiles(x86)}; $la = $env:LOCALAPPDATA
-  $apps = @(
-    @{ n = "Edge"; p = "msedge"; exe = "$x86\Microsoft\Edge\Application\msedge.exe"; a = "--user-data-dir=$temp\edge --no-first-run --window-size=1000,600 about:blank" },
-    @{ n = "Brave"; id = "Brave.Brave"; p = "brave"; exe = "$pf\BraveSoftware\Brave-Browser\Application\brave.exe"; a = "--user-data-dir=$temp\brave --no-first-run --window-size=1000,600 about:blank" },
-    @{ n = "Opera"; id = "Opera.Opera"; p = "opera"; exe = "$la\Programs\Opera\opera.exe", "$pf\Opera\opera.exe"; a = "" },
-    @{ n = "OperaGX"; id = "Opera.OperaGX"; p = "opera"; exe = "$la\Programs\Opera GX\opera.exe", "$pf\Opera GX\opera.exe"; a = "" },
-    @{ n = "Vivaldi"; id = "Vivaldi.Vivaldi"; p = "vivaldi"; exe = "$pf\Vivaldi\Application\vivaldi.exe", "$la\Vivaldi\Application\vivaldi.exe"; a = "--user-data-dir=$temp\vivaldi --window-size=1000,600" },
-    @{ n = "Zen"; id = "Zen-Team.Zen-Browser"; p = "zen"; exe = "$pf\Zen Browser\zen.exe"; a = "" },
-    @{ n = "Discord"; id = "Discord.Discord"; p = "Discord"; exe = "$la\Discord\Update.exe"; a = "--processStart Discord.exe" },
-    @{ n = "Steam"; id = "Valve.Steam"; p = "steamwebhelper"; exe = "$x86\Steam\steam.exe"; a = "" },
-    @{ n = "Code"; id = "Microsoft.VisualStudioCode"; p = "Code"; exe = "$la\Programs\Microsoft VS Code\Code.exe", "$pf\Microsoft VS Code\Code.exe"; a = "--user-data-dir $temp\code --disable-workspace-trust" },
-    @{ n = "Telegram"; id = "Telegram.TelegramDesktop"; p = "Telegram"; exe = "$env:APPDATA\Telegram Desktop\Telegram.exe"; a = "" },
-    @{ n = "Slack"; id = "SlackTechnologies.Slack"; p = "slack"; exe = "$la\slack\slack.exe"; a = "" },
-    @{ n = "Obsidian"; id = "Obsidian.Obsidian"; p = "Obsidian"; exe = "$la\Programs\Obsidian\Obsidian.exe", "$pf\Obsidian\Obsidian.exe"; a = "" }
-  )
-  "winget: $((Get-Command winget -ErrorAction SilentlyContinue).Source)"
-  $t0 = Get-Date
-  $jobs = foreach ($a in $apps | Where-Object id) {
-    $p = Start-Process winget -ArgumentList "install --id $($a.id) -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$temp/get-$($a.n).txt"; $null = $p.Handle
-    @{ n = $a.n; p = $p }
-  }
-  while (((Get-Date) - $t0).TotalSeconds -lt 270 -and ($jobs | Where-Object { -not $_.p.HasExited })) { Start-Sleep 2 }
-  foreach ($j in $jobs) { "$($j.n): $(if ($j.p.HasExited) { "exit $($j.p.ExitCode)" } else { "still going" }) $((Get-Content "$temp/get-$($j.n).txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match '\w{4}' } | Select-Object -Last 1))" }
-  "installed after $([int]((Get-Date) - $t0).TotalSeconds) s"
-  # Close what the installers opened by themselves
-  foreach ($a in $apps) { Get-Process $a.p -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
-  Start-Sleep 2
-  $wins = [ordered]@{}
-  foreach ($a in $apps) {
-    $exe = @($a.exe) | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $exe) { "$($a.n): not there"; continue }
-    if ($a.a) { Start-Process $exe -ArgumentList $a.a } else { Start-Process $exe }
-  }
-  Start-Sleep 25
-  foreach ($a in $apps) {
-    $h = Main-Window $a.p; if ($h -eq [IntPtr]::Zero) { "$($a.n): no window"; continue }
-    $wins[$a.n] = $h; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 900
-    $r = Rect $h; $w = $r[2] - $r[0]; $k = [P]::Child($h, $r[2] - 14, $r[1] + 14)
-    "{0}: {1} '{2}' style {3:x8} ex {4:x8} at {5} zoomed {6}" -f $a.n, [U]::Class($h), [U]::Text($h), [long][P]::GetLong($h, -16), [long][P]::GetLong($h, -20), ($r -join ","), [U]::IsZoomed($h)
-    foreach ($y in 6, 14, 22) { "  y $y window $([P]::Row($h, $r[2], $r[1] + $y, 64))" }
-    if ($k -ne $h) { "  child $([U]::Class($k)) $([P]::Row($k, $r[2], $r[1] + 14, 64))" }
-    Crop "top-$($a.n)" ([math]::Max(0, $r[2] - 420)) ([math]::Max(0, $r[1] - 4)) 424 72
-  }
-  Start-Process $Exe; $null = Until { [U]::Shown("Dock") } 20; Start-Sleep 8
-  foreach ($n in $wins.Keys) {
-    $h = $wins[$n]; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2; $r = Rect $h
-    "$n framed: strip $([U]::Strip($h)) at $($r -join ',')"; Shot "app-$n"
-  }
-  Get-Content $Log | Select-String "frame: " | ForEach-Object { $_.Line.Substring(0, [math]::Min(220, $_.Line.Length)) } | Select-Object -Last 60
-  & $Exe --quit
-}
-"end $Part"
+Get-Content $Log -ErrorAction SilentlyContinue | Select-String "frame: |still covers" | ForEach-Object { $_.Line.Substring(11, [math]::Min(230, $_.Line.Length - 11)) } | Select-Object -Last 60
+"end"
 Finish

@@ -3,6 +3,7 @@
 use super::apps::Apps;
 use super::win::*;
 use super::work::Workers;
+use crate::geom::IRect;
 use std::collections::{HashMap, HashSet};
 use windows::core::BOOL;
 use windows::Win32::Foundation::*;
@@ -23,9 +24,43 @@ pub struct Desk {
     pub wins: Vec<Win>,
     /// The window being used, or 0 when the desktop itself has focus.
     pub active: isize,
+    /// Everything else of other programs that shows something, such as Rainmeter's skins.
+    pub others: Vec<(isize, IRect)>,
+    /// Those among them that belong to the desktop, where icons have to make room for them.
+    pub skins: Vec<IRect>,
+    /// The desktop has a background that may move.
+    pub alive: bool,
+    /// Somebody keeps all of this up to date.
+    pub kept: bool,
     known: HashMap<isize, (u32, String)>,
     /// Windows whose program asked for them not to have a taskbar button.
     unlisted: HashSet<isize>,
+}
+
+/// Where a window without a taskbar button shows something, if it does.
+fn shows(h: HWND) -> Option<IRect> {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || window_pid(h).0 == std::process::id() {
+            return None;
+        }
+        let r = window_rect(h);
+        let whole = r.w() >= GetSystemMetrics(SM_CXSCREEN) * 9 / 10 && r.h() >= GetSystemMetrics(SM_CYSCREEN) * 9 / 10;
+        // Overlays for games lie over everything all the time, mostly with nothing on them.
+        if r.w() < 8 || r.h() < 8 || (whole && ex_style(h) & (WS_EX_TRANSPARENT | WS_EX_LAYERED).0 != 0) || is_cloaked(h) {
+            return None;
+        }
+        let c = class_name(h);
+        let shell = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "WapplesSurface", "WapplesDesktop"];
+        (!shell.contains(&c.as_str())).then_some(r)
+    }
+}
+
+/// Whether a window is a piece of Rainmeter's that lies on the desktop. Some fill the screen with next to
+/// nothing, which is no reason for icons to go anywhere.
+fn is_skin(h: HWND, r: &IRect) -> bool {
+    let (w, t) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let small = r.w() as i64 * r.h() as i64 * 2 < w as i64 * t as i64;
+    small && r.w() >= 24 && r.h() >= 24 && ex_style(h) & WS_EX_TOPMOST.0 == 0 && class_name(h) == "RainmeterMeterWindow"
 }
 
 /// How the open windows differ from the last time.
@@ -41,15 +76,23 @@ impl Desk {
     /// Re-read the window list, and say what is different.
     pub fn refresh(&mut self, apps: &mut Apps, work: &Workers) -> Seen {
         unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
+            let found = &mut *(lp.0 as *mut (Vec<isize>, Vec<(isize, IRect)>));
             if is_app_window(h) {
-                (*(lp.0 as *mut Vec<isize>)).push(id(h));
+                found.0.push(id(h));
+            } else if let Some(r) = shows(h) {
+                found.1.push((id(h), r));
             }
             true.into()
         }
-        let mut hs: Vec<isize> = vec![];
+        let mut found: (Vec<isize>, Vec<(isize, IRect)>) = Default::default();
         unsafe {
-            let _ = EnumWindows(Some(cb), LPARAM(&mut hs as *mut _ as isize));
+            let _ = EnumWindows(Some(cb), LPARAM(&mut found as *mut _ as isize));
         }
+        let mut hs = found.0;
+        self.others = found.1;
+        self.skins = self.others.iter().filter(|o| is_skin(hw(o.0), &o.1)).map(|o| o.1).collect();
+        self.alive = super::desktop::alive();
+        self.kept = true;
         self.unlisted.retain(|h| unsafe { IsWindow(Some(hw(*h))).as_bool() });
         hs.retain(|h| !self.unlisted.contains(h));
         let me = std::process::id();

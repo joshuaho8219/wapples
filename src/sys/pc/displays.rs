@@ -139,6 +139,37 @@ fn paths() -> Vec<DISPLAYCONFIG_PATH_INFO> {
     }
 }
 
+/// How bright ordinary white is shown, in units of 80 candela.
+pub fn white(device: &str) -> Option<f32> {
+    for p in paths() {
+        let id = |a: LUID| (a.LowPart, a.HighPart);
+        let mut s = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+            header: header(
+                DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME.0,
+                size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(),
+                id(p.sourceInfo.adapterId),
+                p.sourceInfo.id,
+            ),
+            ..Default::default()
+        };
+        let mut w = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+            header: header(
+                DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL.0,
+                size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>(),
+                id(p.targetInfo.adapterId),
+                p.targetInfo.id,
+            ),
+            ..Default::default()
+        };
+        unsafe {
+            if DisplayConfigGetDeviceInfo(&mut s.header) == 0 && from_wide(&s.viewGdiDeviceName) == device {
+                return (DisplayConfigGetDeviceInfo(&mut w.header) == 0).then_some(w.SDRWhiteLevel as f32 / 1000.0);
+            }
+        }
+    }
+    None
+}
+
 fn mode_of(device: &str, which: ENUM_DISPLAY_SETTINGS_MODE) -> Option<DEVMODEW> {
     let mut m = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
     unsafe { EnumDisplaySettingsExW(&HSTRING::from(device), which, &mut m, Default::default()) }.as_bool().then_some(m)

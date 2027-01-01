@@ -9,6 +9,7 @@ use crate::logic::panes;
 use crate::logic::{calc, fuzzy};
 use crate::sys::services::FileHit;
 use crate::sys::work::Job;
+use crate::ui::behind::Behind;
 use crate::ui::field::Field;
 use crate::ui::menu::on_accent;
 use crate::ui::window::{Kind, Pointer, Window};
@@ -48,8 +49,7 @@ enum Act {
 
 pub struct Search {
     win: Window,
-    plate: Option<Plate>,
-    luma: f32,
+    back: Behind,
     field: Field,
     hits: Vec<Hit>,
     files: Vec<FileHit>,
@@ -115,8 +115,7 @@ impl Search {
         let x = m.rect.l + (m.rect.w() - pw) / 2;
         let y = m.rect.t + (m.rect.h() as f32 * 0.20) as i32 - (EDGE * k) as i32;
         let win = Window::new(&cx.gpu, Kind::Focus, "Search", irect(x, y, x + pw, y + ph), k).ok()?;
-        let plate = cx.snapshot(&win);
-        let luma = plate.as_ref().map_or(0.5, |p| p.luma.get());
+        let back = cx.behind(&win);
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.32, 0.80);
         open.to(1.0);
         let mut side = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.46, 0.74);
@@ -126,8 +125,7 @@ impl Search {
         }
         let mut s = Search {
             win,
-            plate,
-            luma,
+            back,
             field: Field::new(cx.now),
             hits: vec![],
             files: vec![],
@@ -401,6 +399,7 @@ impl Search {
         let mut busy = self.open.step(dt);
         busy |= self.height.step(dt);
         busy |= self.side.step(dt);
+        self.dirty |= self.back.fresh(&cx.gpu, cx.now);
         if busy || self.dirty {
             self.dirty = false;
             self.draw(cx);
@@ -422,7 +421,7 @@ impl Search {
                 shapes.push(Shape::new(Rect::from_center(r.cx(), r.cy(), r.w * grow, r.h * grow), BAR * 0.5));
             }
         }
-        cx.glass(&self.win, self.plate.as_ref(), &shapes, |l| {
+        cx.glass(&self.win, self.back.plate(), &shapes, |l| {
             // The buttons are drops that break off the field, and are drawn back in when typing starts.
             l.merge = 40.0 * clamp01(1.15 - sv) + 0.01;
             l.opacity = clamp01(t * 3.5);
@@ -431,7 +430,7 @@ impl Search {
         });
         let Some(s) = &self.win.surface else { return };
         let gpu = cx.gpu.clone();
-        let ink = cx.ink(self.luma);
+        let ink = cx.ink(self.back.luma);
         let mut c = s.canvas(&gpu);
         c.set_opacity(clamp01((t - 0.3) * 1.8));
         c.symbol(Sym::Search, rect(EDGE + 19.0, EDGE + 17.5, 23.0, 23.0), ink.alpha(0.75));

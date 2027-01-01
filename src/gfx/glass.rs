@@ -153,7 +153,7 @@ impl Pipeline {
             tint: [look.tint.r, look.tint.g, look.tint.b, look.amount],
             lens: [look.bezel, look.thickness, look.dispersion, look.frost],
             light: [-0.52, -0.854, look.specular, look.rim],
-            tone: [look.saturation, look.brightness, plate.is_some() as u32 as f32, look.glow],
+            tone: [look.saturation, look.brightness, if look.through { 2.0 } else { plate.is_some() as u32 as f32 }, look.glow],
             shade: [look.shadow_sigma.max(0.5), look.shadow, look.shadow_sigma * 0.42, look.opacity],
             misc: [look.merge, shapes.len() as f32, look.outline, 0.0],
             rects: [[0.0; 4]; MAX_SHAPES],
@@ -210,6 +210,8 @@ pub struct GlassLook {
     pub outline: f32,
     pub merge: f32,
     pub opacity: f32,
+    /// What is behind shows by itself, drawn by the compositor, so the glass only adds its colour and light.
+    pub through: bool,
 }
 
 impl GlassLook {
@@ -234,6 +236,7 @@ impl GlassLook {
             outline: if dark { 0.42 } else { 0.10 },
             merge: 0.0,
             opacity: 1.0,
+            through: false,
         }
     }
 }

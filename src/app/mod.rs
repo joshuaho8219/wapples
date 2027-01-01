@@ -6,7 +6,7 @@ mod events;
 use crate::ctx::*;
 use crate::event::{self, Ev, Tick};
 use crate::geom::*;
-use crate::gfx::{image, live::Live, wallpaper, Gpu};
+use crate::gfx::{image, wallpaper, Gpu};
 use crate::logic::framing::STRIP;
 use crate::settings::*;
 use crate::sys::appbar::AppBar;
@@ -20,7 +20,7 @@ use crate::ui::bar::{Bar, HEIGHT};
 use crate::ui::calendar::Calendar;
 use crate::ui::control::Control;
 use crate::ui::desktop::{Area, Desktop};
-use crate::ui::dock::{covered, Dock};
+use crate::ui::dock::Dock;
 use crate::ui::frames::{windows_rounds, Frames, Wanted};
 use crate::ui::library::Library;
 use crate::ui::menu::Menu;
@@ -53,8 +53,6 @@ pub mod ipc {
     pub const RESET: u32 = 10;
     /// An alarm or a timer was set or changed.
     pub const ALARMS: u32 = 11;
-    /// A picture of the screen is about to be taken, with everything of ours on it.
-    pub const CAPTURE: u32 = 12;
     /// One of the shortcuts of Windows' own that lead to an app of ours, and which one.
     pub const PRESSED: u32 = 100;
 }
@@ -89,9 +87,7 @@ pub struct App {
     /// Settings as last applied, to work out what an edit actually changed.
     applied: Settings,
     space_key: bool,
-    live: Option<Live>,
     /// Set after a failure, so an unsupported system is not asked again and again.
-    live_failed: bool,
     hooks: EventHooks,
     quit: bool,
     relaunch: bool,
@@ -149,8 +145,6 @@ impl App {
             corners: vec![],
             applied: Settings::default(),
             space_key: false,
-            live: None,
-            live_failed: false,
             hooks: EventHooks::new(core),
             quit: false,
             relaunch: false,
@@ -249,7 +243,6 @@ impl App {
     /// Go where the shell has made room, which can be beside a taskbar or another program's bar.
     fn settle_edges(&mut self) {
         if self.dock.misplaced() {
-            self.stop_live();
             self.dock.setup(&mut self.cx);
         }
         for b in &mut self.bars {
@@ -299,7 +292,7 @@ impl App {
         self.overview = None;
         self.corners.clear();
         self.unregister_keys();
-        self.stop_live();
+        self.rest_eyes();
         self.frames = None;
         self.bands.clear();
         wall::restore(&self.cx.cfg.wallpaper);
@@ -361,9 +354,9 @@ impl App {
 
     fn setup_all(&mut self) {
         self.setup_bars();
-        self.stop_live();
         self.dock.setup(&mut self.cx);
         self.cx.after(Tick::Clock, 0.0);
+        self.cx.after(Tick::Watch, 0.1);
     }
 
     fn setup_bars(&mut self) {
@@ -413,6 +406,9 @@ impl App {
             dark: cx.dark,
             calm: status::wants_less_motion(),
             round: windows_rounds(cx.gpu.software),
+            titles: cx.cfg.windows.titles,
+            alive: cx.desk.alive,
+            areas: monitors().iter().map(|m| m.work).collect(),
         });
     }
 
@@ -438,6 +434,7 @@ impl App {
             icon: cx.cfg.desktop.size,
             accent: cx.accent,
             no_bin: cx.cfg.dock.enabled && cx.cfg.dock.show_trash,
+            skins: cx.desk.skins.clone(),
             composed: cx.gpu.dcomp.is_some(),
         };
         if w.areas.is_empty() {
@@ -646,9 +643,8 @@ impl App {
             self.setup_bars();
         }
         if new.dock != old.dock || new.glass.live != old.glass.live {
-            self.stop_live();
             self.dock.setup(&mut self.cx);
-            self.update_live(false);
+            self.cx.after(Tick::Watch, 0.0);
         }
         if theme || new.glass != old.glass || new.font != old.font || new.accent != old.accent {
             self.theme_changed();
@@ -703,7 +699,9 @@ impl App {
     fn refresh_windows(&mut self) {
         self.check_shell();
         let Ctx { desk, apps, work, buttons, .. } = &mut self.cx;
+        let skins = std::mem::take(&mut desk.skins);
         let seen = desk.refresh(apps, work);
+        let pushed = desk.skins != skins;
         buttons.retain(|h| unsafe { IsWindow(Some(hw(h))).as_bool() });
         let fg = unsafe { id(GetForegroundWindow()) };
         let active = desk.set_active(fg);
@@ -714,7 +712,6 @@ impl App {
         if seen == desk::Seen::Windows || active {
             self.dock.sync(&mut self.cx);
             if self.dock.outgrown() {
-                self.stop_live();
                 self.dock.setup(&mut self.cx);
             }
             self.dock.redraw();
@@ -726,7 +723,7 @@ impl App {
         self.sync_frames();
         // "Show desktop icons" can be switched at any time, and Windows does not always say so.
         let icons = self.cx.cfg.desktop.icons && sys_desktop::icons_wanted();
-        if self.edges_known && icons != self.desktop.is_some() && !self.cx.timers.pending(Tick::Desktop) {
+        if self.edges_known && (pushed || icons != self.desktop.is_some()) && !self.cx.timers.pending(Tick::Desktop) {
             self.cx.after(Tick::Desktop, 0.2);
         }
         self.check_fullscreen();
@@ -755,38 +752,34 @@ impl App {
         }
     }
 
-    /// Show what is really behind the dock, but only while a window is actually under it.
-    /// `moved` when a window has just come to rest after moving.
+    /// Have the glass follow what is behind it, wherever something there can move. `moved` when a window
+    /// has just come to rest after moving.
     fn update_live(&mut self, moved: bool) {
-        const EXCLUDE_FROM_CAPTURE_BUILD: u32 = 19041;
-        let want = self.cx.cfg.glass.live == LiveGlass::Auto
-            && !self.cx.status.battery.saver
-            && os_build() >= EXCLUDE_FROM_CAPTURE_BUILD
-            && self.dock.screen_rect().is_some_and(|r| covered(&self.cx, r));
-        if !want {
-            if self.dock.is_live() && !self.cx.timers.pending(Tick::LiveStop) {
-                self.cx.after(Tick::LiveStop, 0.8);
-            }
+        if self.locked {
             return;
         }
-        self.cx.timers.cancel(Tick::LiveStop);
-        if self.dock.is_live() {
-            // Without change notifications this is the only way to see a move at all; with them it
-            // settles any doubt about the last one.
-            if moved || self.live.is_none() {
-                self.dock.look_beneath(&self.cx);
-            }
-            return;
+        let mut again = self.dock.mind(&self.cx, moved);
+        for b in &mut self.bars {
+            again |= b.mind(&self.cx);
         }
-        let Some((region, device)) = self.dock.go_live(&self.cx) else { return };
-        if !self.live_failed {
-            self.live = Live::start(device, region, self.cx.work.tx.clone(), id(self.cx.core));
+        if again && !self.cx.timers.pending(Tick::Watch) {
+            self.cx.after(Tick::Watch, 1.0);
         }
     }
 
-    fn stop_live(&mut self) {
-        self.live = None;
-        self.dock.end_live();
+    /// The background may have changed without a window doing so.
+    fn look_again(&mut self) {
+        self.dock.look(self.cx.now);
+        for b in &mut self.bars {
+            b.look(self.cx.now);
+        }
+        self.cx.after(Tick::Watch, 0.0);
+    }
+
+    /// Nobody is there to see any glass.
+    fn rest_eyes(&mut self) {
+        self.dock.rest();
+        self.bars.iter_mut().for_each(Bar::rest);
     }
 
     fn theme_changed(&mut self) {

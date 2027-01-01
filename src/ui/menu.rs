@@ -6,6 +6,7 @@ use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::sys::win::Monitor;
+use crate::ui::behind::Behind;
 use crate::ui::window::{grab, Kind as WinKind, Pointer, Window};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -104,7 +105,7 @@ fn chosen(items: &[Item]) -> Option<usize> {
 
 struct Level {
     win: Window,
-    plate: Option<Plate>,
+    back: Behind,
     items: Vec<Item>,
     /// Panel rect within the window, DIPs.
     panel: Rect,
@@ -116,7 +117,6 @@ struct Level {
     child: Option<usize>,
     open: Spring,
     from: (f32, f32),
-    luma: f32,
     dirty: bool,
 }
 
@@ -322,6 +322,7 @@ impl Menu {
         for l in &mut self.levels {
             let moving = l.open.step(dt);
             busy |= moving;
+            l.dirty |= l.back.fresh(&cx.gpu, cx.now);
             if moving || l.dirty {
                 l.dirty = false;
                 l.draw(cx);
@@ -373,13 +374,12 @@ impl Level {
         let e = (EDGE * k).round() as i32;
         let wr = irect(x - e, y - e, x + pw + e, y + ph + e);
         let win = Window::new(&cx.gpu, WinKind::Panel, "Menu", wr, k).ok()?;
-        let plate = cx.snapshot(&win);
-        let luma = plate.as_ref().map_or(0.5, |p| p.luma.get());
+        let back = cx.behind(&win);
         let panel = rect(EDGE, EDGE, pw as f32 / k, ph as f32 / k);
         let from = ((anchor.l + anchor.w() / 2 - wr.l) as f32 / k, if place == Place::Above { panel.bottom() } else { panel.y });
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.26, 0.86);
         open.to(1.0);
-        let mut l = Level { win, plate, items, panel, tops, total, scroll: 0.0, hover: None, child: None, open, from, luma, dirty: true };
+        let mut l = Level { win, back, items, panel, tops, total, scroll: 0.0, hover: None, child: None, open, from, dirty: true };
         l.draw(cx);
         l.win.show();
         l.win.raise();
@@ -412,14 +412,14 @@ impl Level {
             24.0,
         );
         let shape = seed.lerp(&self.panel, t);
-        cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(shape, lerp(12.0, 14.0, t))], |l| {
+        cx.glass(&self.win, self.back.plate(), &[Shape::new(shape, lerp(12.0, 14.0, t))], |l| {
             l.opacity = clamp01(t * 3.0);
             // Menus are for reading, so never let them get quite as clear as the dock.
             l.amount = l.amount.max(if l.tint.luma() < 0.5 { 0.60 } else { 0.58 });
             l.frost = 1.0;
         });
         let Some(s) = &self.win.surface else { return };
-        let ink = cx.ink(self.luma);
+        let ink = cx.ink(self.back.luma);
         let mut c = s.canvas(&cx.gpu);
         c.set_opacity(clamp01((t - 0.45) * 2.2));
         c.push_clip(self.panel.inset(0.0, 2.0));

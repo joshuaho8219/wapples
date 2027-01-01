@@ -32,6 +32,46 @@ pub fn list() -> Option<HWND> {
     unsafe { FindWindowExW(Some(view()?), None, w!("SysListView32"), None) }.ok().filter(|h| !h.is_invalid())
 }
 
+/// Whether another program draws a background of its own behind the icons, as Wallpaper Engine does. It
+/// may well be one that moves.
+pub fn alive() -> bool {
+    struct Look {
+        shell: u32,
+        found: bool,
+    }
+    unsafe extern "system" fn child(h: HWND, lp: LPARAM) -> BOOL {
+        let l = &mut *(lp.0 as *mut Look);
+        let r = window_rect(h);
+        l.found |= IsWindowVisible(h).as_bool() && r.w() >= 600 && r.h() >= 400 && window_pid(h).0 != l.shell;
+        (!l.found).into()
+    }
+    unsafe {
+        let Ok(desk) = FindWindowW(w!("Progman"), None) else { return false };
+        let mut l = Look { shell: window_pid(desk).0, found: false };
+        let mut look = |h: HWND| {
+            let _ = EnumChildWindows(Some(h), Some(child), LPARAM(&mut l as *mut _ as isize));
+            l.found
+        };
+        if look(desk) {
+            return true;
+        }
+        // Before Windows 11 24H2 there is a window of its own for this.
+        let mut prev = None;
+        while let Some(h) = FindWindowExW(None, prev, w!("WorkerW"), None).ok().filter(|h| !h.is_invalid()) {
+            if IsWindowVisible(h).as_bool() && look(h) {
+                return true;
+            }
+            prev = Some(h);
+        }
+        false
+    }
+}
+
+/// The window that shows the background, moving or not, for the compositor to make a live picture of.
+pub fn background() -> Option<HWND> {
+    unsafe { FindWindowW(w!("Progman"), None) }.ok().filter(|h| !h.is_invalid())
+}
+
 /// "Show desktop icons" is switched on in Windows.
 pub fn icons_wanted() -> bool {
     reg::read_dword(Root::User, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideIcons").unwrap_or(0) == 0

@@ -160,7 +160,8 @@ pub enum Tick {
     CaretBlink,
     Trim,
     TrashPoll,
-    LiveStop,
+    /// See whether there is still a reason to watch what is behind the glass.
+    Watch,
     Backdrop,
     DisplaySettled,
     MediaPoll,

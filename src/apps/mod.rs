@@ -207,7 +207,6 @@ fn start(o: &'static Ours) -> Result<HWND> {
     let gpu = Gpu::new(cfg.font)?;
     let mut cx = Ctx::new(gpu, cfg, core);
     cx.read_theme();
-    cx.reload_backdrops();
     let icon = |n: u32| image::to_hicon(&finished(Drawn::App(o.icon), n, IconStyle::Tiles, false)).unwrap_or_default();
     let host = Host { cx, o, wins: vec![], menu: Menu::default(), last: now(), icons: (icon(20), icon(48)), asks: vec![], held: false };
     HOST.with(|h| *h.borrow_mut() = Some(host));
@@ -403,6 +402,7 @@ impl Host {
         for w in &mut self.wins {
             w.see_cap(&self.cx);
             w.app.reloaded(&mut self.cx);
+            w.reconsider(&self.cx);
             w.dirty = true;
         }
     }
@@ -478,6 +478,8 @@ impl Host {
             Tick::SubmenuOpen => self.menu.timer(&mut self.cx),
             Tick::CaretBlink => self.wins.iter_mut().filter(|w| w.typing()).for_each(|w| w.dirty = true),
             Tick::Again => self.wins.iter_mut().filter(|w| w.app.again().is_some()).for_each(|w| w.dirty = true),
+            // Only where the wallpaper has to do for what is behind a window.
+            Tick::Backdrop if self.cx.back.small.is_empty() => {}
             Tick::Backdrop => self.cx.reload_backdrops(),
             _ => {}
         }

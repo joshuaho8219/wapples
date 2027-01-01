@@ -9,6 +9,7 @@ use crate::event::{Btn, Ev};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::sys::work::PreviewContent;
+use crate::ui::behind::Behind;
 use crate::ui::window::{grab, Kind, Window};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
@@ -26,8 +27,7 @@ enum Body {
 pub struct Peek {
     pub path: String,
     win: Window,
-    plate: Option<Plate>,
-    luma: f32,
+    back: Behind,
     body: Body,
     info: String,
     scroll: f32,
@@ -62,8 +62,7 @@ impl Peek {
         let (pw, ph) = ((w * k).round() as i32 + e * 2, (h * k).round() as i32 + e * 2);
         let (x, y) = (m.work.l + (m.work.w() - pw) / 2, m.work.t + (m.work.h() - ph) / 2);
         let win = Window::new(&cx.gpu, Kind::Panel, "Peek", irect(x, y, x + pw, y + ph), k).ok()?;
-        let plate = cx.snapshot(&win);
-        let luma = plate.as_ref().map_or(0.5, |p| p.luma.get());
+        let back = cx.behind(&win);
         let text_h = if let Body::Text(t) = &body { canvas::text_height(&cx.gpu, t, CODE, w - PAD * 2.0 - 36.0) + 30.0 } else { 0.0 };
         let mut open = Spring::new(if cx.calm || !animate { 1.0 } else { 0.0 }, 0.28, 0.86);
         open.to(1.0);
@@ -71,7 +70,7 @@ impl Peek {
         if std::env::var_os("WAPPLES_VERBOSE").is_some() {
             crate::log!("peek: {}", path.rsplit('\\').next().unwrap_or(""));
         }
-        let mut p = Peek { path, win, plate, luma, body, info, scroll: 0.0, text_h, hover: None, open, dirty: true };
+        let mut p = Peek { path, win, back, body, info, scroll: 0.0, text_h, hover: None, open, dirty: true };
         p.draw(cx);
         p.win.show();
         p.win.raise();
@@ -137,6 +136,7 @@ impl Peek {
 
     pub fn frame(&mut self, cx: &mut Ctx, dt: f32) -> bool {
         let busy = self.open.step(dt);
+        self.dirty |= self.back.fresh(&cx.gpu, cx.now);
         if busy || self.dirty {
             self.dirty = false;
             self.draw(cx);
@@ -148,14 +148,14 @@ impl Peek {
         let t = self.open.value;
         let p = self.panel();
         let g = lerp(0.88, 1.0, t);
-        cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(Rect::from_center(p.cx(), p.cy(), p.w * g, p.h * g), 22.0)], |l| {
+        cx.glass(&self.win, self.back.plate(), &[Shape::new(Rect::from_center(p.cx(), p.cy(), p.w * g, p.h * g), 22.0)], |l| {
             l.opacity = clamp01(t * 3.0);
             l.amount = l.amount.max(0.48);
             l.frost = 1.0;
         });
         let Some(s) = &self.win.surface else { return };
         let gpu = cx.gpu.clone();
-        let ink = cx.ink(self.luma);
+        let ink = cx.ink(self.back.luma);
         let mut c = s.canvas(&gpu);
         c.set_opacity(clamp01((t - 0.3) * 1.8));
         let b = self.close_rect();

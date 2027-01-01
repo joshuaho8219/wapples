@@ -89,10 +89,8 @@ pub enum Reply {
     Do(Vec<Cmd>),
     /// One of our own windows got or lost the keyboard, which Windows does not tell us.
     Focus,
-    /// The glass backdrop changed under a live surface.
+    /// There is a new picture of what is behind some glass, or there can be none for now.
     LiveFrame,
-    /// Screen capture stopped working.
-    LiveFailed,
 }
 
 pub enum PreviewContent {

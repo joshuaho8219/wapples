@@ -7,6 +7,7 @@ use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::fuzzy;
 use crate::sys::work::Job;
+use crate::ui::behind::Behind;
 use crate::ui::field::Field;
 use crate::ui::menu::{Item, MenuRequest, Place};
 use crate::ui::window::{Kind, Pointer, Window};
@@ -24,8 +25,7 @@ const NAME: Style = Style::new(12.0).medium().center();
 
 pub struct Library {
     win: Window,
-    plate: Option<Plate>,
-    luma: f32,
+    back: Behind,
     field: Field,
     /// (app key, name) of everything matching the filter.
     apps: Vec<(String, String)>,
@@ -50,8 +50,7 @@ impl Library {
         let (pw, ph) = (((w + EDGE * 2.0) * k) as i32, ((h + EDGE * 2.0) * k) as i32);
         let (x, y) = (m.work.l + (m.work.w() - pw) / 2, m.work.t + (m.work.h() - ph) / 2);
         let win = Window::new(&cx.gpu, Kind::Focus, "Launchpad", irect(x, y, x + pw, y + ph), k).ok()?;
-        let plate = cx.snapshot(&win);
-        let luma = plate.as_ref().map_or(0.5, |p| p.luma.get());
+        let back = cx.behind(&win);
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.34, 0.84);
         open.to(1.0);
         if !cx.apps.indexed {
@@ -59,8 +58,7 @@ impl Library {
         }
         let mut l = Library {
             win,
-            plate,
-            luma,
+            back,
             field: Field::new(cx.now),
             apps: vec![],
             pick: None,
@@ -273,6 +271,7 @@ impl Library {
 
     pub fn frame(&mut self, cx: &mut Ctx, dt: f32) -> bool {
         let busy = self.open.step(dt) | self.scroll.step(dt);
+        self.dirty |= self.back.fresh(&cx.gpu, cx.now);
         if busy || self.dirty {
             self.dirty = false;
             self.draw(cx);
@@ -284,14 +283,14 @@ impl Library {
         let t = self.open.value;
         let p = self.panel();
         let g = lerp(0.93, 1.0, t);
-        cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(Rect::from_center(p.cx(), p.cy(), p.w * g, p.h * g), 32.0)], |l| {
+        cx.glass(&self.win, self.back.plate(), &[Shape::new(Rect::from_center(p.cx(), p.cy(), p.w * g, p.h * g), 32.0)], |l| {
             l.opacity = clamp01(t * 3.0);
             l.amount = l.amount.max(0.38);
             l.frost = 1.0;
         });
         let Some(s) = &self.win.surface else { return };
         let gpu = cx.gpu.clone();
-        let ink = cx.ink(self.luma);
+        let ink = cx.ink(self.back.luma);
         let mut c = s.canvas(&gpu);
         c.set_opacity(clamp01((t - 0.35) * 2.0));
         let f = rect(p.cx() - 150.0, p.y + 16.0, 300.0, 36.0);

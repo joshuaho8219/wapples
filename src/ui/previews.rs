@@ -6,6 +6,7 @@ use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::sys::win::{frame_rect, hw, window_rect};
+use crate::ui::behind::Behind;
 use crate::ui::window::{Kind, Window};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Dwm::*;
@@ -29,8 +30,7 @@ pub struct Previews {
     pub key: String,
     win: Window,
     host: Option<Window>,
-    plate: Option<Plate>,
-    luma: f32,
+    back: Behind,
     cards: Vec<Card>,
     hover: Option<usize>,
     open: Spring,
@@ -58,8 +58,11 @@ impl Previews {
         let r = irect(x, y, x + pw, y + ph);
         let win = Window::new(&cx.gpu, Kind::Panel, "Previews", r, k).ok()?;
         let host = Window::bare(&cx.gpu, "Preview Windows", r, k);
-        let plate = cx.snapshot(&win);
-        let luma = plate.as_ref().map_or(0.5, |p| p.luma.get());
+        let back = cx.behind(&win);
+        if let Some(h) = host.as_ref().filter(|_| back.following()) {
+            // Or the glass would see the previews that are in front of it.
+            crate::sys::win::hide_from_duplication(h.hwnd);
+        }
         let cards = wins
             .into_iter()
             .take(n)
@@ -84,8 +87,7 @@ impl Previews {
             .collect();
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.26, 0.88);
         open.to(1.0);
-        let mut p =
-            Previews { key: key.into(), win, host, plate, luma, cards, hover: None, open, from_x: (ax - x) as f32 / k, dirty: true };
+        let mut p = Previews { key: key.into(), win, host, back, cards, hover: None, open, from_x: (ax - x) as f32 / k, dirty: true };
         p.draw(cx);
         p.win.show();
         if let Some(h) = &mut p.host {
@@ -142,6 +144,7 @@ impl Previews {
 
     pub fn frame(&mut self, cx: &mut Ctx, dt: f32) -> bool {
         let busy = self.open.step(dt);
+        self.dirty |= self.back.fresh(&cx.gpu, cx.now);
         if busy || self.dirty {
             self.dirty = false;
             self.draw(cx);
@@ -155,7 +158,7 @@ impl Previews {
         let (w, h) = self.win.size();
         let p = rect(EDGE, EDGE, w - EDGE * 2.0, h - EDGE * 2.0);
         let seed = rect(self.from_x - 30.0, p.bottom() - 20.0, 60.0, 20.0);
-        cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(seed.lerp(&p, t), lerp(10.0, 20.0, clamp01(t)))], |l| {
+        cx.glass(&self.win, self.back.plate(), &[Shape::new(seed.lerp(&p, t), lerp(10.0, 20.0, clamp01(t)))], |l| {
             l.opacity = clamp01(t * 4.0);
             l.amount = l.amount.max(0.36);
             l.frost = l.frost.max(0.9);
@@ -178,7 +181,7 @@ impl Previews {
         }
         let Some(s) = &self.win.surface else { return };
         let gpu = cx.gpu.clone();
-        let ink = cx.ink(self.luma);
+        let ink = cx.ink(self.back.luma);
         let mut c = s.canvas(&gpu);
         c.set_opacity(clamp01((t - 0.5) * 2.2));
         let px = (40.0 * k) as u32;

@@ -26,7 +26,6 @@ crate::late! { "coremessaging.dll"
 /// What a thread needs once, however many windows it has.
 struct Studio {
     compositor: Compositor,
-    brush: CompositionEffectBrush,
     _queue: DispatcherQueueController,
 }
 
@@ -34,7 +33,7 @@ thread_local! {
     static STUDIO: OnceCell<Option<Studio>> = const { OnceCell::new() };
 }
 
-/// Blur in physical pixels at normal scale. Windows blurs a little by itself before that.
+/// Blur in DIPs. Windows blurs a little by itself before that.
 const BLUR: f32 = 24.0;
 const SATURATION: f32 = 1.5;
 
@@ -50,14 +49,18 @@ impl Studio {
             CreateDispatcherQueueController(options, &mut queue).ok()?;
             DispatcherQueueController::from_raw(queue)
         };
-        let compositor = Compositor::new()?;
+        Ok(Studio { compositor: Compositor::new()?, _queue: queue })
+    }
+
+    /// What is behind a window, in softer and stronger colours.
+    fn brush(&self, scale: f32) -> Result<CompositionEffectBrush> {
         let behind: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from("behind"))?.cast()?;
         let vivid = Effect::make(SATURATE, vec![Value::Number(SATURATION)], behind);
         // Deviation, a balance between speed and quality, and edges that do not fade to nothing.
-        let soft = Effect::make(BLUR_ID, vec![Value::Number(BLUR), Value::Choice(1), Value::Choice(1)], vivid.cast()?);
-        let brush = compositor.CreateEffectFactory(&soft)?.CreateBrush()?;
-        brush.SetSourceParameter(&HSTRING::from("behind"), &compositor.CreateHostBackdropBrush()?)?;
-        Ok(Studio { compositor, brush, _queue: queue })
+        let soft = Effect::make(BLUR_ID, vec![Value::Number(BLUR * scale), Value::Choice(1), Value::Choice(1)], vivid.cast()?);
+        let brush = self.compositor.CreateEffectFactory(&soft)?.CreateBrush()?;
+        brush.SetSourceParameter(&HSTRING::from("behind"), &self.compositor.CreateHostBackdropBrush()?)?;
+        Ok(brush)
     }
 }
 
@@ -69,16 +72,18 @@ pub struct Frost {
 }
 
 impl Frost {
-    pub fn new(hwnd: HWND) -> Result<Frost> {
+    /// `scale` is the number of pixels per DIP.
+    pub fn new(hwnd: HWND, scale: f32) -> Result<Frost> {
         STUDIO.with(|s| {
             let s = s.get_or_init(|| Studio::open().map_err(|e| crate::log!("no live backdrop here: {e}")).ok());
-            let Studio { compositor, brush, .. } = s.as_ref().ok_or(E_NOTIMPL)?;
+            let s = s.as_ref().ok_or(E_NOTIMPL)?;
+            let compositor = &s.compositor;
             allow(hwnd)?;
             let interop: ICompositorDesktopInterop = compositor.cast()?;
             // Underneath the picture that the window's own contents are drawn in.
             let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, false)? };
             let pane = compositor.CreateSpriteVisual()?;
-            pane.SetBrush(brush)?;
+            pane.SetBrush(&s.brush(scale)?)?;
             let shape = compositor.CreateRoundedRectangleGeometry()?;
             pane.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
             target.SetRoot(&pane)?;

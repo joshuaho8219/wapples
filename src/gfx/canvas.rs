@@ -149,6 +149,15 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Leave nothing at all here, not even glass.
+    pub fn punch(&self, r: Rect) {
+        unsafe {
+            self.gpu.dc.PushAxisAlignedClip(&d2r(r), D2D1_ANTIALIAS_MODE_ALIASED);
+            self.gpu.dc.Clear(None);
+            self.gpu.dc.PopAxisAlignedClip();
+        }
+    }
+
     pub fn push_clip(&mut self, r: Rect) {
         unsafe { self.gpu.dc.PushAxisAlignedClip(&d2r(r), D2D1_ANTIALIAS_MODE_ALIASED) };
         self.clips += 1;

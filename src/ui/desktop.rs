@@ -55,6 +55,8 @@ pub struct Wanted {
     pub accent: Color,
     /// The dock has the Trash, so there is no need for another.
     pub no_bin: bool,
+    /// Where other programs have things on the desktop that icons have to make room for.
+    pub skins: Vec<IRect>,
     pub composed: bool,
 }
 
@@ -444,7 +446,7 @@ impl Layer {
         // has just been unplugged.
         let known: Vec<Option<Spot>> =
             self.icons.iter().map(|i| self.spots.get(&i.e.path.to_lowercase()).copied().or(Some(i.spot))).collect();
-        for (i, s) in settle(&known, &self.grids).into_iter().enumerate() {
+        for (i, s) in settle(&known, &self.grids, &self.shade()).into_iter().enumerate() {
             self.icons[i].spot = s;
         }
         self.show_all();
@@ -455,6 +457,11 @@ impl Layer {
             self.hooks.push(hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, 0));
         }
         self.read();
+    }
+
+    /// Cells that are no place for an icon at the moment.
+    fn shade(&self) -> std::collections::HashSet<Spot> {
+        self.want.as_ref().map_or(Default::default(), |w| shaded(&self.grids, &w.skins))
     }
 
     fn read(&mut self) {
@@ -488,7 +495,7 @@ impl Layer {
         self.picks = self.picks.carry(&old, &v);
         let known: Vec<Option<Spot>> =
             v.iter().map(|e| self.spots.get(&e.path.to_lowercase()).copied().or_else(|| self.landed())).collect();
-        let places = settle(&known, &self.grids);
+        let places = settle(&known, &self.grids, &self.shade());
         let mut had: HashMap<String, Icon> = self.icons.drain(..).map(|i| (i.e.path.clone(), i)).collect();
         for ((e, s), k) in v.into_iter().zip(places).zip(known) {
             let key = picture::key(&e);
@@ -980,7 +987,7 @@ impl Layer {
         let still: Vec<usize> = (0..self.icons.len()).filter(|i| !moved.iter().any(|m| m.0 == *i)).collect();
         let want: Vec<Option<Spot>> = still.iter().map(|i| Some(self.icons[*i].spot)).chain(moved.iter().map(|m| Some(m.1))).collect();
         let who: Vec<usize> = still.into_iter().chain(moved.iter().map(|m| m.0)).collect();
-        for (i, s) in who.into_iter().zip(settle(&want, &self.grids)) {
+        for (i, s) in who.into_iter().zip(settle(&want, &self.grids, &self.shade())) {
             self.move_to(i, s);
         }
         self.report();
@@ -999,7 +1006,7 @@ impl Layer {
 
     /// Line everything up afresh, in this order.
     fn arrange(&mut self, order: Vec<usize>) {
-        let places = settle(&vec![None; order.len()], &self.grids);
+        let places = settle(&vec![None; order.len()], &self.grids, &self.shade());
         for (i, s) in order.into_iter().zip(places) {
             self.move_to(i, s);
         }

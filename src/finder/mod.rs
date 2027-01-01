@@ -275,7 +275,6 @@ fn start() -> Result<HWND> {
     let gpu = Gpu::new(cfg.font)?;
     let mut cx = Ctx::new(gpu, cfg, core);
     cx.read_theme();
-    cx.reload_backdrops();
     let work = Workers::new(id(core));
     work.ask(Ask::Places);
     let sh = Shared {
@@ -486,7 +485,10 @@ impl Host {
     fn reload(&mut self) {
         self.cx.cfg = Settings::load(&settings_path());
         self.cx.gpu.set_font(self.cx.cfg.font);
-        self.wins.iter_mut().for_each(|w| w.see_cap(&self.cx));
+        self.wins.iter_mut().for_each(|w| {
+            w.see_cap(&self.cx);
+            w.reconsider(&self.cx);
+        });
         if self.cx.read_theme() {
             self.wins.iter_mut().for_each(|w| w.dirty = true);
         }
@@ -618,6 +620,8 @@ impl Host {
         match t {
             Tick::SubmenuOpen => self.menu.timer(cx),
             Tick::CaretBlink => self.wins.iter_mut().for_each(|w| w.blink(cx)),
+            // Only where the wallpaper has to do for what is behind a window.
+            Tick::Backdrop if cx.back.small.is_empty() => {}
             Tick::Backdrop => cx.reload_backdrops(),
             Tick::FilesReload => {
                 sh.pics.forget("trash");

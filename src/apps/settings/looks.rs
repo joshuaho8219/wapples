@@ -121,8 +121,8 @@ pub fn appearance(m: &Model) -> Vec<G> {
                     slider(s.glass.refraction, ("None", "Strong"), |m, v| m.edit(|s| s.glass.refraction = v)),
                 ),
                 row(
-                    "Refract moving windows",
-                    "Looks at the strip behind the dock, only while a window is under it.",
+                    "Live glass",
+                    "Shows what is behind it as it is right now: other windows, moving wallpapers and widgets.",
                     toggle(s.glass.live == LiveGlass::Auto, |m, v| {
                         m.edit(|s| s.glass.live = if v { LiveGlass::Auto } else { LiveGlass::Off })
                     }),
@@ -210,6 +210,11 @@ pub fn desktop(m: &Model) -> Vec<G> {
                     "Mac-style window frames",
                     "Round buttons on the left of every window. Rest on the green one to tile.",
                     set(m, |s| &mut s.windows.frames),
+                ),
+                row(
+                    "Titles",
+                    "Where a window has nothing but a title bar. Browsers and others with tabs or tools up there never show one.",
+                    set(m, |s| &mut s.windows.titles),
                 ),
                 row("Snap and virtual desktops", "", windows("", "ms-settings:multitasking")),
             ],

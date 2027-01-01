@@ -3,6 +3,7 @@
 
 use super::pixels::Pixels;
 use crate::geom::*;
+use std::collections::HashSet;
 
 /// A cell of the grid: which display, how many columns in from the right, and how many rows down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
@@ -80,10 +81,21 @@ impl Grid {
     }
 }
 
-/// Find everything a place. What has one already keeps it if it is there and nobody came first; the
-/// rest go to the first free cells, down the right-hand side of the main display.
-pub fn settle(known: &[Option<Spot>], grids: &[Grid]) -> Vec<Spot> {
-    let mut taken = std::collections::HashSet::new();
+/// Cells that something else on the desktop lies over, such as a clock or a list of tasks.
+pub fn shaded(grids: &[Grid], by: &[IRect]) -> HashSet<Spot> {
+    let cells = grids.iter().enumerate().flat_map(|(i, g)| (0..g.cols).flat_map(move |c| (0..g.rows).map(move |r| (spot(i, c, r), g))));
+    // Nothing of an icon reaches right to the edge of its cell.
+    let under = |s: &Spot, g: &Grid| {
+        let c = g.cell(s.col, s.row).inflate((-7.0 * g.k) as i32);
+        by.iter().any(|b| b.intersects(&c))
+    };
+    cells.filter(|(s, g)| under(s, g)).map(|c| c.0).collect()
+}
+
+/// Find everything a place. What has one already keeps it if it is there, in the open, and nobody came
+/// first; the rest go to the first free cells, down the right-hand side of the main display.
+pub fn settle(known: &[Option<Spot>], grids: &[Grid], shade: &HashSet<Spot>) -> Vec<Spot> {
+    let mut taken = shade.clone();
     let fits = |s: &Spot| grids.get(s.screen).is_some_and(|g| g.has(s.col, s.row));
     let mut out: Vec<Option<Spot>> = known.iter().map(|k| k.filter(|s| fits(s) && taken.insert(*s))).collect();
     // Something that lost its cell to another stays as near to it as it can.
@@ -91,9 +103,11 @@ pub fn settle(known: &[Option<Spot>], grids: &[Grid]) -> Vec<Spot> {
         *o = k.filter(fits).and_then(|s| beside(s, &grids[s.screen], &taken));
         taken.extend(*o);
     }
-    let mut free = grids.iter().enumerate().flat_map(|(i, g)| (0..g.cols).flat_map(move |c| (0..g.rows).map(move |r| spot(i, c, r))));
+    let all = || grids.iter().enumerate().flat_map(|(i, g)| (0..g.cols).flat_map(move |c| (0..g.rows).map(move |r| spot(i, c, r))));
+    // Only when there is no room left in the open do any go under something.
+    let mut free = all().filter(|s| !taken.contains(s)).chain(all().filter(|s| shade.contains(s)));
     for o in out.iter_mut().filter(|o| o.is_none()) {
-        *o = free.find(|s| !taken.contains(s));
+        *o = free.next();
     }
     // More icons than cells: the last one holds the remainder.
     let last = grids.first().map_or(Spot::default(), |g| spot(0, g.cols - 1, g.rows - 1));
@@ -101,7 +115,7 @@ pub fn settle(known: &[Option<Spot>], grids: &[Grid]) -> Vec<Spot> {
 }
 
 /// The free cell nearest to one that is taken.
-fn beside(s: Spot, g: &Grid, taken: &std::collections::HashSet<Spot>) -> Option<Spot> {
+fn beside(s: Spot, g: &Grid, taken: &HashSet<Spot>) -> Option<Spot> {
     (0..g.cols)
         .flat_map(|c| (0..g.rows).map(move |r| spot(s.screen, c, r)))
         .filter(|t| !taken.contains(t))
@@ -305,7 +319,7 @@ mod tests {
     fn the_first_icon_is_at_the_top_right() {
         let g = grid();
         assert_eq!((g.cols, g.rows), (17, 8));
-        let v = settle(&[None; 10], &[g]);
+        let v = settle(&[None; 10], &[g], &HashSet::new());
         assert_eq!((v[0], v[7], v[8]), (spot(0, 0, 0), spot(0, 0, 7), spot(0, 1, 0)));
         let c = g.cell(0, 0);
         assert_eq!((c.r, c.t), (1914, 36));
@@ -322,7 +336,7 @@ mod tests {
     #[test]
     fn places_are_kept_and_never_shared() {
         let g = grid();
-        let v = settle(&[None, Some(spot(0, 0, 0)), None, Some(spot(0, 5, 2)), Some(spot(0, 0, 0))], &[g]);
+        let v = settle(&[None, Some(spot(0, 0, 0)), None, Some(spot(0, 5, 2)), Some(spot(0, 0, 0))], &[g], &HashSet::new());
         assert_eq!(v[1], spot(0, 0, 0));
         assert_eq!(v[3], spot(0, 5, 2));
         // Two wanted the same cell: the second is right next to it.
@@ -336,16 +350,16 @@ mod tests {
     #[test]
     fn a_display_that_is_gone_sends_its_icons_home() {
         let g = grid();
-        let v = settle(&[Some(spot(1, 3, 3)), Some(spot(0, 40, 2))], &[g]);
+        let v = settle(&[Some(spot(1, 3, 3)), Some(spot(0, 40, 2))], &[g], &HashSet::new());
         assert_eq!(v, [spot(0, 0, 0), spot(0, 0, 1)]);
-        let two = settle(&[Some(spot(1, 3, 3))], &[g, g]);
+        let two = settle(&[Some(spot(1, 3, 3))], &[g, g], &HashSet::new());
         assert_eq!(two, [spot(1, 3, 3)]);
     }
 
     #[test]
     fn more_icons_than_cells() {
         let g = Grid::new(irect(0, 0, 250, 250), 1.0, 64.0);
-        let v = settle(&[None; 20], &[g]);
+        let v = settle(&[None; 20], &[g], &HashSet::new());
         assert_eq!(v.len(), 20);
         assert!(v.iter().all(|s| g.has(s.col, s.row)));
     }
@@ -378,5 +392,25 @@ mod tests {
         let picked = face(&g, Some(&pic), &[word], Look { picked: true, ..Default::default() }, hex(0x3b82f6));
         assert!(picked.at(x, y)[3] > 200 && picked.at(x, y)[0] > 200);
         assert_eq!(marquee(4, 3).at(1, 1)[3], 51);
+    }
+
+    #[test]
+    fn icons_make_room_for_what_else_is_on_the_desktop() {
+        let g = Grid::new(irect(0, 30, 1920, 999), 1.0, 64.0);
+        let gs = [g];
+        // A clock in the top right corner, over the first two rows of the first two columns.
+        let clock = irect(1710, 30, 1920, 200);
+        let shade = shaded(&gs, &[clock]);
+        assert!(shade.contains(&spot(0, 0, 0)) && shade.contains(&spot(0, 1, 1)) && !shade.contains(&spot(0, 0, 2)), "{shade:?}");
+        // New ones start below it, one that was there moves over, and one in the open stays.
+        let v = settle(&[None, Some(spot(0, 0, 0)), Some(spot(0, 3, 0)), None], &gs, &shade);
+        assert_eq!(v[2], spot(0, 3, 0));
+        assert!(v.iter().all(|s| !shade.contains(s)), "{v:?}");
+        assert_eq!(v.iter().collect::<HashSet<_>>().len(), 4);
+        // With the clock gone it is back.
+        assert_eq!(settle(&[Some(spot(0, 0, 0))], &gs, &HashSet::new())[0], spot(0, 0, 0));
+        // Something that covers everything keeps nobody off.
+        let all = shaded(&gs, &[irect(0, 0, 1920, 1080)]);
+        assert_eq!(settle(&[None], &gs, &all)[0], spot(0, 0, 0));
     }
 }

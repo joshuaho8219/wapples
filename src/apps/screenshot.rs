@@ -90,10 +90,8 @@ fn with<T>(f: impl FnOnce(&mut Shot) -> T) -> Option<T> {
 
 /// Look at the screen, and say which windows to open for it: one for each display, in this order.
 pub fn begin(cx: &Ctx, what: &str) -> Vec<String> {
-    // The dock hides itself from pictures of the screen while it takes some of its own.
-    if core::ask_main(crate::app::ipc::CAPTURE, "") {
-        std::thread::sleep(std::time::Duration::from_millis(90));
-    }
+    // The menu or panel that led here may still be on its way out.
+    std::thread::sleep(std::time::Duration::from_millis(90));
     let mut prefs: Prefs = std::fs::read_to_string(prefs_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     let quick = match what {
         "screen" => Some(Mode::Screen),
@@ -545,7 +543,6 @@ impl App for Wait {
 pub fn take_now(what: &str) -> Option<String> {
     let n: Vec<i32> = what.strip_prefix("now:")?.split(',').filter_map(|n| n.parse().ok()).collect();
     let r = irect(*n.first()?, *n.get(1)?, *n.get(2)?, *n.get(3)?);
-    core::ask_main(crate::app::ipc::CAPTURE, "");
     std::thread::sleep(std::time::Duration::from_millis(120));
     let all = shoot::everything();
     let px = shoot::screen(all, with(|s| s.prefs.pointer).unwrap_or(false))?;

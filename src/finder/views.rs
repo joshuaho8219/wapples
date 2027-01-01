@@ -12,6 +12,7 @@ use crate::logic::framing::{lights, Lights, FIRST, LIGHTS};
 use crate::logic::text::human_size;
 use crate::sys::folder;
 use crate::ui::menu::on_accent;
+use crate::ui::veil::Veil;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_STYLE};
 
 pub const SIDE: f32 = 204.0;
@@ -311,22 +312,8 @@ impl FileWindow {
 
     pub fn draw(&mut self, cx: &mut Ctx, sh: &mut Shared) {
         self.icon = sh.prefs.icon;
-        let m = cx.monitor_at(self.win.rect.l + self.win.rect.w() / 2, self.win.rect.t + self.win.rect.h() / 2);
-        if self.plate.as_ref().is_none_or(|p| p.region != m.rect) {
-            self.plate = cx.back.small.get(&m.handle).and_then(|px| {
-                let p = Plate::scaled(&cx.gpu, m.rect, px.w, px.h, 7.0 * self.win.scale).ok()?;
-                p.upload(&cx.gpu, &px.data);
-                Some(p)
-            });
-        }
-        let (w, h) = self.win.size();
         let radius = if self.zoomed { 0.1 } else { RADIUS };
-        cx.glass(&self.win, self.plate.as_ref(), &[Shape::new(rect(0.0, 0.0, w, h), radius)], |l| {
-            l.amount = l.amount.max(0.46);
-            l.frost = 1.0;
-            // The shadow is a window of its own.
-            (l.shadow, l.outline) = (0.0, 0.0);
-        });
+        self.veil.get_or_insert_with(|| Veil::new(cx, &self.win)).draw(cx, &self.win, radius, 0.46);
         let Some(s) = &self.win.surface else { return };
         let gpu = cx.gpu.clone();
         let mut c = s.canvas(&gpu);
@@ -366,13 +353,19 @@ impl FileWindow {
             c.stroke_round(v.inset(3.0, 3.0), 10.0, 2.0, cx.accent.alpha(0.8));
         }
         self.draw_foot(&c, ink, &mut hits);
+        if let Some(r) = self.veil.as_ref().and_then(|v| v.hole(&self.win)) {
+            c.punch(r);
+        }
         let _ = c.end();
         let _ = s.present(&gpu);
+        if let Some(v) = &mut self.veil {
+            v.drawn(cx, &self.win);
+        }
         self.hits = hits;
     }
 
     fn draw_sidebar(&self, cx: &Ctx, sh: &Shared, c: &mut Canvas, hits: &mut Vec<(Hit, Rect)>) {
-        let luma = self.plate.as_ref().map_or(if cx.dark { 0.15 } else { 0.85 }, |p| p.luma.get());
+        let luma = self.veil.as_ref().map_or(0.5, |v| v.luma(cx));
         let ink = cx.ink(luma).fade(if self.active { 1.0 } else { 0.72 });
         let able = unsafe { GetWindowLongPtrW(self.win.hwnd, GWL_STYLE) } != 0;
         let look = Lights {

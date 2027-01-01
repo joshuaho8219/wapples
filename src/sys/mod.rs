@@ -19,6 +19,7 @@ pub mod folder;
 pub mod hotkeys;
 pub mod jumplist;
 pub mod late;
+pub mod lens;
 pub mod mediakeys;
 pub mod menus;
 pub mod ocr;

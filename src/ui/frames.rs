@@ -1,5 +1,5 @@
-//! Mac-style frames for other programs' windows: round buttons at the top left, a centred title,
-//! and larger corners.
+//! Mac-style frames for other programs' windows: round buttons at the top left, a centred title where
+//! there is nothing else, and larger corners.
 //!
 //! Nothing is put into the programs themselves. Each window is given a few small companions that
 //! follow it about: a strip drawn like a title bar, an invisible one in the same place to take the
@@ -14,6 +14,7 @@ use crate::geom::*;
 use crate::gfx::surface::Dib;
 use crate::logic::framing::*;
 use crate::logic::pixels::Pixels;
+use crate::logic::spot;
 use crate::sys::caption::Caption;
 use crate::sys::win::*;
 use crate::sys::work::Reply;
@@ -41,6 +42,12 @@ pub struct Wanted {
     pub calm: bool,
     /// Windows rounds corners by itself, if only a little.
     pub round: bool,
+    /// Titles are wanted, where there is room for them.
+    pub titles: bool,
+    /// The desktop has a background that moves.
+    pub alive: bool,
+    /// What the displays leave for windows, which changes once there is room for the strips.
+    pub areas: Vec<IRect>,
 }
 
 enum Msg {
@@ -141,6 +148,17 @@ fn on_monitor(h: HWND) -> Option<Monitor> {
     monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })
 }
 
+/// Where a window that fills the screen should be by now, if it still covers the room that has since been
+/// made above it. Windows moves most of them out of the way by itself, but not every one goes along.
+fn misfit(h: HWND, form: &Form) -> Option<IRect> {
+    let m = on_monitor(h).filter(|_| form.cramped && !is_ours(h))?;
+    let room = m.work.t - m.rect.t >= (STRIP * m.scale).round() as i32;
+    let (f, o) = (frame_rect(h), window_rect(h));
+    // Its edges hang over, unless it does without them.
+    let b = (f.l - o.l).clamp(0, 64);
+    (room && f.t < m.work.t).then(|| m.work.inflate(b))
+}
+
 /// The app did not answer in time.
 struct Busy;
 
@@ -222,8 +240,8 @@ fn examine(h: HWND, form: &Form, k: f32) -> Result<Option<Kind>, Busy> {
     let x0 = f.r - (14.0 * k) as i32;
     let who = if hit(h, x0, y)? == HTCLOSE { h } else { child_at(h, x0, y) };
     if hit(who, x0, y)? != HTCLOSE {
-        // Buttons of its own making, which nobody else can find. They stay, and get company.
-        return Ok((!form.cramped).then_some(Kind::Above(None)));
+        // It has made its own, and tells nobody where. They still look like what they are.
+        return Ok((!form.cramped).then(|| Kind::Above(by_look(h, &f, k))));
     }
     let mut x = f.r - 2;
     let mut left = x;
@@ -261,6 +279,17 @@ fn examine(h: HWND, form: &Form, k: f32) -> Result<Option<Kind>, Busy> {
         true => Some(Kind::Over(deep)),
         false => (!form.cramped).then_some(Kind::Above(Some((f.r - left, deep)))),
     })
+}
+
+/// Find a window's buttons by what they look like: width in from the right, and height.
+fn by_look(h: HWND, f: &IRect, k: f32) -> Option<(i32, i32)> {
+    let r = irect((f.r - (220.0 * k) as i32).max(f.l), f.t, f.r, (f.t + (52.0 * k) as i32).min(f.b));
+    let seen = |x: i32| unsafe { GetAncestor(WindowFromPoint(POINT { x, y: f.t + (18.0 * k) as i32 }), GA_ROOT) == h };
+    // With something in front of it, that is what would be looked at.
+    if ![12.0, 60.0, 130.0].iter().all(|x| seen(f.r - (x * k) as i32)) {
+        return None;
+    }
+    spot::buttons(&grab(r)?, k)
 }
 
 // ---- One window's companions --------------------------------------------------------------------
@@ -506,8 +535,9 @@ impl Frame {
         new
     }
 
-    /// Round the lower corners further, continuing what is on screen just outside them.
-    fn round_feet(&mut self, round: bool) -> bool {
+    /// Round the lower corners further, continuing what is on screen just outside them. Nothing continues
+    /// a background that moves, so there the window keeps the corners that Windows gives it.
+    fn round_feet(&mut self, round: bool, alive: bool) -> bool {
         (self.restless, self.changed) = (false, false);
         let r = self.at;
         let rad = (if round { CORNER } else { CORNER_SQUARE } * self.k).round() as i32;
@@ -515,6 +545,16 @@ impl Frame {
         if self.form.zoomed || !screen.covers(&irect(r.l - rad, r.b - rad, r.r + rad, r.b + rad)) {
             return false;
         }
+        // The desktop stays as it is, but another window may change at any time.
+        let outside = |x: i32| {
+            let c = class_name(unsafe { GetAncestor(WindowFromPoint(POINT { x, y: r.b + 2 }), GA_ROOT) });
+            matches!(c.as_str(), "WapplesDesktop" | "Progman" | "WorkerW")
+        };
+        let bare = [outside(r.l - 3), outside(r.r + 2)];
+        if alive && bare != [false; 2] {
+            return false;
+        }
+        self.restless = bare != [true; 2];
         let dark = self.color.is_some_and(|c| c.luma() < 0.5);
         let rim = if dark { Color::WHITE.alpha(0.14) } else { Color::BLACK.alpha(0.16) };
         for (i, x) in [r.l, r.r].into_iter().enumerate() {
@@ -526,10 +566,6 @@ impl Frame {
                 self.soles[i] = Some((at, p.data));
                 self.changed = true;
             }
-            // The desktop stays as it is, but another window may change at any time.
-            let out = POINT { x: if i == 0 { r.l - 3 } else { r.r + 2 }, y: r.b + 2 };
-            let behind = class_name(unsafe { GetAncestor(WindowFromPoint(out), GA_ROOT) });
-            self.restless |= !matches!(behind.as_str(), "WapplesDesktop" | "Progman" | "WorkerW");
         }
         true
     }
@@ -631,6 +667,8 @@ struct Deck {
     /// Windows left alone, with what they looked like when that was decided.
     plain: HashMap<isize, Form>,
     tries: HashMap<isize, u8>,
+    /// Windows that have been asked to make room, which is done once.
+    asked: std::collections::HashSet<isize>,
     fixed: Vec<HWINEVENTHOOK>,
     /// Position changes, by the thread a window belongs to. Watching everything would wake this
     /// thread for every movement of the mouse.
@@ -691,6 +729,7 @@ impl Deck {
             frames: vec![],
             plain: HashMap::new(),
             tries: HashMap::new(),
+            asked: Default::default(),
             fixed: fixed.iter().map(|&(a, b)| hook(a, b, 0)).collect(),
             watch: HashMap::new(),
             font,
@@ -783,7 +822,8 @@ impl Deck {
         self.frames.retain(|f| listed(id(f.target)));
         self.plain.retain(|h, _| listed(*h));
         self.tries.retain(|h, _| listed(*h));
-        self.later.retain(|l| listed(l.1) || matches!(l.2, Later::Order | Later::Corners));
+        self.asked.retain(|h| listed(*h));
+        self.later.retain(|l| listed(l.1) || matches!(l.2, Later::Order | Later::Corners | Later::Feet));
         if !want.on {
             self.hover = None;
             self.press = None;
@@ -801,14 +841,22 @@ impl Deck {
                     }
                 }
                 None => {
-                    let same = self.plain.get(h).is_some_and(|f| *f == Form::of(hw(*h)));
+                    let form = Form::of(hw(*h));
+                    let late = !self.asked.contains(h) && misfit(hw(*h), &form).is_some();
+                    let same = self.plain.get(h).is_some_and(|f| *f == form) && !late;
                     if !same && !self.later.iter().any(|l| (l.1, l.2) == (*h, Later::Examine)) {
                         self.after(0.0, *h, Later::Examine);
                     }
                 }
             }
         }
-        let look = |w: &Wanted| (w.on, w.dark, w.calm, w.round);
+        let look = |w: &Wanted| (w.on, w.dark, w.calm, w.round, w.titles);
+        if old.alive != want.alive {
+            self.after(0.1, 0, Later::Feet);
+        }
+        if old.titles != want.titles {
+            self.frames.iter_mut().for_each(|f| (f.label, f.stamp) = (None, f.stamp + 1));
+        }
         if steady && look(&old) == look(&want) && old.wins.iter().map(|w| w.0).eq(want.wins.iter().map(|w| w.0)) {
             // Nothing new but titles.
             self.want.active = old.active;
@@ -1010,22 +1058,41 @@ impl Deck {
         }
     }
 
+    /// What is being done about a window that has not changed its form since, if that hides its buttons.
+    fn covered(&self, h: isize, form: &Form) -> Option<Kind> {
+        let f = self.find(h).map(|i| &self.frames[i])?;
+        (f.form == *form && f.shown && matches!(f.kind, Kind::Above(Some(_)))).then_some(f.kind)
+    }
+
     fn examine(&mut self, h: isize) {
         let w = hw(h);
         if unsafe { !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() } || is_cloaked(w) {
             return;
         }
         let (form, k) = (Form::of(w), on_monitor(w).map_or(1.0, |m| m.scale));
+        if let Some(r) = misfit(w, &form).filter(|_| self.asked.insert(h)) {
+            crate::log!("{} still covers the top of the screen, so it is asked to move", class_name(w));
+            unsafe {
+                let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+                let _ = SetWindowPos(w, None, r.l, r.t, r.w(), r.h(), flags);
+            }
+            self.after(0.4, h, Later::Examine);
+            return;
+        }
         let tried = self.tries.get(&h).copied().unwrap_or(0);
         let known = is_ours(w);
         let kind = match examine(w, &form, k) {
             // A window still being set up looks just like one without buttons. Give it time. One that does
             // not even answer may need a good deal more, on a slow computer.
-            r @ (Ok(Some(Kind::Above(None))) | Err(Busy)) if !known && tried < if r.is_ok() { 4 } else { 24 } => {
+            r @ (Ok(Some(Kind::Above(None))) | Err(Busy))
+                if !known && self.covered(h, &form).is_none() && tried < if r.is_ok() { 4 } else { 24 } =>
+            {
                 self.tries.insert(h, tried + 1);
                 self.after(if tried < 6 { 0.5 } else { 3.0 }, h, Later::Examine);
                 return;
             }
+            // Once they are covered, they can no longer be seen.
+            Ok(Some(Kind::Above(None))) if self.covered(h, &form).is_some() => self.covered(h, &form).unwrap(),
             Ok(Some(kind)) => kind,
             Ok(None) | Err(Busy) => {
                 self.frames.retain(|f| id(f.target) != h);
@@ -1080,13 +1147,17 @@ impl Deck {
     /// Patch the lower corners of every window at rest. What is behind one may be another that has
     /// just been moved, so they are all done together.
     fn feet(&mut self) {
-        let round = self.want.round;
+        let (round, alive) = (self.want.round, self.want.alive);
         for f in self
             .frames
             .iter_mut()
             .filter(|f| f.shown && id(f.target) != self.moving && self.drag.as_ref().is_none_or(|d| d.target != id(f.target)))
         {
-            f.feet_on = f.round_feet(round);
+            if !f.round_feet(round, alive) {
+                f.drop_feet();
+            } else {
+                f.feet_on = true;
+            }
             f.place(round);
         }
         self.lull = 0;
@@ -1109,10 +1180,12 @@ impl Deck {
     }
 
     fn freshen(&mut self) {
-        let (round, held) = (self.want.round, self.drag.as_ref().map_or(self.moving, |d| d.target));
+        let (round, alive, held) = (self.want.round, self.want.alive, self.drag.as_ref().map_or(self.moving, |d| d.target));
         let mut news = false;
         for f in self.frames.iter_mut().filter(|f| f.shown && f.feet_on && f.restless && id(f.target) != held) {
-            f.round_feet(round);
+            if !f.round_feet(round, alive) {
+                f.drop_feet();
+            }
             news |= f.changed;
         }
         self.lull = if news { 0 } else { self.lull + 1 };
@@ -1158,7 +1231,9 @@ impl Deck {
         let bits = look.able.iter().fold(look.pressed.map_or(3, |b| b as u32), |v, a| v << 1 | *a as u32);
         let bits = [look.active, look.hover, look.dark].iter().fold(bits, |v, a| v << 1 | *a as u32);
         let sprite = self.sprites.entry((bits, (k * 100.0) as u32)).or_insert_with(|| Rc::new(lights(&look, k))).clone();
-        let room = f.at.w() - ((FIRST + PITCH * 2.0 + 18.0) * k * 2.0) as i32;
+        // Tabs say it all where there are any, and toolbars have names of their own.
+        let named = self.want.titles && matches!(f.kind, Kind::Over(_));
+        let room = if named { f.at.w() - ((FIRST + PITCH * 2.0 + 18.0) * k * 2.0) as i32 } else { 0 };
         if self.frames[i].label.as_ref().is_none_or(|l| l.0 != room) {
             let px = (room > 20).then(|| self.font.print(&self.frames[i].title, 13.0 * k, room as f32, 600)).flatten();
             self.frames[i].label = px.map(|p| (room, p));

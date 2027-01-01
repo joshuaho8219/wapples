@@ -27,9 +27,8 @@ impl App {
                         }
                         cx.cfg.dock.pins = Some(v);
                         cx.save_soon();
-                        self.live = None;
-                        self.dock.end_live();
                         self.dock.setup(cx);
+                        cx.after(Tick::Watch, 0.0);
                     }
                 }
                 Reply::Icon { key, tiles } => {
@@ -112,15 +111,9 @@ impl App {
                 }
                 Reply::Do(v) => cx.cmds.extend(v),
                 Reply::Focus => cx.after(Tick::WindowsChanged, 0.0),
-                Reply::LiveFailed => {
-                    self.live = None;
-                    self.live_failed = true;
-                }
-                Reply::LiveFrame => {
-                    if let Some(l) = &self.live {
-                        l.take(|px| self.dock.live_frame(cx, px));
-                    }
-                }
+                // Whoever it is for finds it with the next frame.
+                Reply::LiveFrame if self.dock.blind() => cx.after(Tick::Watch, 0.0),
+                Reply::LiveFrame => {}
             }
         }
     }
@@ -262,7 +255,14 @@ impl App {
                 // The clock may have slept through several minutes.
                 self.cx.after(Tick::Clock, 0.0);
             }
-            Ev::SessionLock(on) => self.locked = on,
+            Ev::SessionLock(on) => {
+                self.locked = on;
+                if on {
+                    self.rest_eyes();
+                } else {
+                    self.look_again();
+                }
+            }
             Ev::OutsideClick(..) => {
                 // Clicking another file in Explorer moves the preview along instead of closing it.
                 let fg = unsafe { GetForegroundWindow() };
@@ -308,10 +308,6 @@ impl App {
             }
             Ev::Request(ipc::WALLPAPER, what) => self.cx.cmd(Cmd::SetWallpaper(what)),
             Ev::Request(ipc::ALARMS, _) => self.plan_alarm(),
-            Ev::Request(ipc::CAPTURE, _) => {
-                self.stop_live();
-                self.cx.after(Tick::WindowsChanged, 2.0);
-            }
             Ev::Request(ipc::RESET, _) => self.cx.cmd(Cmd::ResetSettings),
             Ev::Request(ipc::QUIT, _) => self.cx.cmd(Cmd::Quit),
             Ev::Request(ipc::PIN, aumid) => {
@@ -378,6 +374,7 @@ impl App {
         }
         if wallpaper || what == "ImmersiveColorSet" {
             self.cx.after(Tick::Backdrop, 0.6);
+            self.look_again();
         }
     }
 
@@ -388,6 +385,10 @@ impl App {
             Tick::Clock => {
                 let st = clock::local();
                 cx.after(Tick::Clock, clock::until_next(&st, cx.cfg.bar.seconds));
+                if st.wSecond == 0 {
+                    // Widgets and wallpapers come and go without a word.
+                    cx.after(Tick::WindowsChanged, 0.0);
+                }
                 self.relayout_bars();
                 if let Some(c) = &mut self.calendar {
                     c.redraw();
@@ -450,7 +451,7 @@ impl App {
             Tick::SaveSettings => self.save(),
             Tick::IndexApps => cx.work.send(Job::IndexApps),
             Tick::Backdrop => cx.reload_backdrops(),
-            Tick::LiveStop => self.stop_live(),
+            Tick::Watch => self.update_live(false),
             Tick::Desktop => self.sync_desktop(),
             Tick::Overlap => {
                 self.check_fullscreen();
@@ -509,6 +510,7 @@ impl App {
                     }
                     self.edges_known = true;
                     self.sync_desktop();
+                    self.sync_frames();
                 }
             }
             Tick::DisplaySettled => {
