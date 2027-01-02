@@ -26,7 +26,7 @@ function Front($script) { & $script; Start-Sleep 2; Ask-For "qwen"; Start-Sleep 
 function Gone($id) { if ((App $id) -ne [IntPtr]::Zero) { $q = 0; [U]::GetWindowThreadProcessId((App $id), [ref]$q) | Out-Null; Stop-Process -Id $q -Force -ErrorAction SilentlyContinue } }
 
 Start-With ""; Ask-For "qwen"; $null = Until { (Open-Panel) -and (Panel) } 15; Start-Sleep 1; $null = Tap "Understand speech"; $null = Tap "Download"
-Check "the model arrives" (Until { (Test-Path "$ai/qwen-2b-eyes/complete.txt") -and (Panel) -match "Ask Qwen=" } 420); After 0 "fetched", "could not fetch", "nothing comes", "trying again", "no answer", "last minute", "answers with" | ForEach-Object { "$_" }; $null = Until { (After 0 "how to begin").Count -gt 0 } 120
+Check "the model arrives" (Until { (Test-Path "$ai/qwen-2b-eyes/complete.txt") -and (Panel) -match "Ask Qwen=" } 1200); After 0 "fetched", "could not fetch", "nothing comes", "trying again", "no answer", "last minute", "answers with" | ForEach-Object { "$_" }; $null = Until { (After 0 "how to begin").Count -gt 0 } 120
 
 # ---- Documents
 Front { Ask-For "preview" "$docs\minutes.pdf"; $null = Until { (App "preview") -ne [IntPtr]::Zero } 15; Start-Sleep 2 }; Cam "a1-pdf"
@@ -42,6 +42,11 @@ Front { New-Item "$tmp/firefox" -ItemType Directory -Force | Out-Null; 'user_pre
 
 # ---- A long text, which is read part by part
 Front { Ask-For "textedit" "$docs\chronicle.txt"; $null = Until { (App "textedit") -ne [IntPtr]::Zero } 15 }; $n = Lines; $a = Ask "summarize this document" 400; Cam "c1-long"; After $n "the model took" | ForEach-Object { "$_".Substring(0, [math]::Min(160, "$_".Length)) }; Check "a long text, with the one thing that happened in it" ($a -match "fire|Krol|1855"); Gone "textedit"
+
+# One that says nothing twice, and is too long to be read at once
+$who = "Anna", "Bert", "Clara", "Dirk", "Edda", "Finn", "Greta"; $what = "rye bread", "plum cake", "poppy rolls", "apple pie", "ginger biscuits"; $to = "the school", "the harbour", "the hospital", "the town hall", "the inn", "the railway station"
+(1..130 | ForEach-Object { "On day $_ of the year, $($who[$_ % 7]) baked $(11 + $_ * 3 % 50) trays of $($what[$_ % 5]) in the bakery on Mill Street and took them to $($to[$_ % 6]) before $(5 + $_ % 4) in the morning." }) -join "`r`n`r`n" | Set-Content "$docs/bakery.txt"
+Front { Ask-For "textedit" "$docs\bakery.txt"; $null = Until { (App "textedit") -ne [IntPtr]::Zero } 15 }; $n = Lines; $a = Ask "summarize this document" 400; $parts = (After $n "the model took").Count - 1; "read in $parts parts"; Check "a longer one, part by part" ($parts -ge 2 -and $a -match "bak|bread|cake"); Gone "textedit"
 
 # ---- Things to do
 $a = Ask "remind me tomorrow at 9 to call the bank"; $e = (Kept "calendar").events | Where-Object { $_.title -match "bank" } | Select-Object -First 1; "reminder: $($e | ConvertTo-Json -Compress)"; Check "a reminder" ($e.start -eq 540 -and $e.alert -eq 0)

@@ -111,7 +111,8 @@ jobs:
           - { name: older-questions, test: questions, on: windows-2022 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 30
+    # Most of it is the download, which has come at 3 MB a second before.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

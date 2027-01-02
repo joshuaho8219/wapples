@@ -101,9 +101,10 @@ they sound alike, such as their, there and they're. Change nothing else: keep th
     }
 }
 
-/// What to ask for about each piece of a text that is too long to be read at once.
-pub const PIECE: &str = "Write down everything that matters in this part of a longer text, with names, numbers and dates, in a few \
-short sentences.";
+/// What to ask for about each piece of a text that is too long to be read at once. Small models go through it line by
+/// line, unless they are told not to.
+pub const PIECE: &str = "Summarize this part of a longer text in at most five sentences. Keep the names, numbers and dates that matter \
+most. Do not go through it line by line: say in one sentence what many lines have in common.";
 
 /// Take off what models like to put around a result: a fence, or quotation marks that the text did not have.
 pub fn bare<'a>(result: &'a str, text: &str) -> &'a str {

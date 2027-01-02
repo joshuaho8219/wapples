@@ -786,9 +786,14 @@ impl Thinker {
         if !r.address.is_empty() {
             head += &format!("Address: {}\n", r.address);
         }
-        let all = article::pieces(&r.text, PIECE);
-        if all.len() <= 1 {
+        if r.text.len() <= PIECE {
             return Ok((head, r.text.clone(), true));
+        }
+        // Many a long one is short without the lines that are on every page of it.
+        let once = article::once(&r.text);
+        let all = article::pieces(&once, PIECE);
+        if all.len() <= 1 {
+            return Ok((head, once, true));
         }
         // Of a book, some parts from all over it.
         let n = all.len().min(PIECES);
@@ -796,16 +801,16 @@ impl Thinker {
         if n < all.len() {
             head += &format!("The text is so long that only {n} of its {} parts were read.\n", all.len());
         }
-        let mut notes = vec![];
+        let mut taken = vec![];
         for (i, p) in some.iter().enumerate() {
             self.out.tell(News::Busy(format!("Reading part {} of {n}", i + 1)));
-            let a = self.stream(&self.running()?.engine, &rework(writing::PIECE, p, true), p, &mut |_| {})?;
+            let a = self.stream(&self.running()?.engine, &notes(p), p, &mut |_| {})?;
             if self.stopped() {
                 break;
             }
-            notes.push(format!("Part {}: {}", i + 1, a.text.trim()));
+            taken.push(format!("Part {}: {}", i + 1, a.text.trim()));
         }
-        Ok((head, format!("Notes on the parts of a long text:\n{}", notes.join("\n")), false))
+        Ok((head, format!("Notes on the parts of a long text:\n{}", taken.join("\n")), false))
     }
 
     /// Look at a picture, and answer the user's question about it. Nothing if there is nothing to see with.

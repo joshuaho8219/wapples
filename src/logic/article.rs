@@ -102,6 +102,33 @@ fn noise(l: &str) -> bool {
     low.split_whitespace().count() <= 4 && WORDS.iter().any(|w| low.contains(w))
 }
 
+/// A text in which every sentence is only there once, such as the line at the top of each page. What comes again and
+/// again takes its time to read, and hides what does not. Short ones stay, because a table or a list may need them.
+pub fn once(text: &str) -> String {
+    let (mut seen, mut out) = (std::collections::HashSet::new(), String::with_capacity(text.len()));
+    for line in text.split_inclusive('\n') {
+        let mut rest = line;
+        while !rest.is_empty() {
+            let ends = rest.char_indices().zip(rest.chars().skip(1).chain([' ']));
+            let end = ends.filter(|((_, c), next)| {
+                matches!(c, '.' | '!' | '?') && next.is_whitespace() || matches!(c, '\u{3002}' | '\u{ff01}' | '\u{ff1f}')
+            });
+            let end = end.map(|((i, c), _)| i + c.len_utf8()).next().unwrap_or(rest.len());
+            // What is between two sentences belongs to the first.
+            let end = end + rest[end..].len() - rest[end..].trim_start().len();
+            let (sentence, more) = rest.split_at(end);
+            let s = sentence.trim();
+            if s.chars().count() < 24 || seen.insert(s) {
+                out.push_str(sentence);
+            } else if sentence.ends_with('\n') {
+                out.push('\n');
+            }
+            rest = more;
+        }
+    }
+    out
+}
+
 /// Cut a text into pieces of at most so many bytes, where paragraphs or sentences end.
 pub fn pieces(text: &str, most: usize) -> Vec<&str> {
     let mut out = vec![];
@@ -202,6 +229,33 @@ pub fn markup(xml: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_comes_again_and_again_is_left_out() {
+        let page = |n: u32| {
+            format!("Norbury Garden Club, minutes, for members only\nPage {n}\nThe club met on day {n}. Nobody had anything to say about it.\n\n")
+        };
+        let all: String = (1..40).map(page).collect();
+        let t = once(&all);
+        assert!(
+            t.starts_with(
+                "Norbury Garden Club, minutes, for members only\nPage 1\nThe club met on day 1. Nobody had anything to say about it.\n\n"
+            ),
+            "{t}"
+        );
+        assert!(t.contains("\nPage 39\nThe club met on day 39."), "{t}");
+        assert_eq!((t.matches("members only").count(), t.matches("Nobody had").count()), (1, 1));
+        assert!(t.len() < all.len() / 2);
+        // Nothing is lost of what is only there once, wherever it is.
+        for t in [
+            "One sentence after another. Is it? It is!\n\n  And a new line, with 3.5 percent.\r\nThe end",
+            "| a | b |\n|---|---|\n| 1 | 1 |\n| 1 | 1 |\n",
+            "他们靠捕鱼和磨坊为生。那些年没有发生什么事情。一场大火烧毁了教堂。",
+            "",
+        ] {
+            assert_eq!(once(t), t);
+        }
+    }
 
     #[test]
     fn pages_are_called_what_they_are() {

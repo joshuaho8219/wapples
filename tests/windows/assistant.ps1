@@ -10,7 +10,7 @@ Chord 0x12, 0x10, 0x20; $null = Until { (Open-Panel) -and (Panel) } 15; Start-Sl
 Check "its shortcut opens the panel" (Open-Panel)
 Check "and that says what has to be fetched, before anything is" ((Panel) -match "Download [\d.]+ GB=" -and -not (Test-Path $ai))
 $null = Tap "A natural voice"; $t = [Diagnostics.Stopwatch]::StartNew(); $null = Tap "Download"; Start-Sleep 8; Cam "02-fetching"
-$ok = Until { (Test-Path "$ai/hey-qwen-3m/complete.txt") -and (Test-Path "$ai/kokoro*/complete.txt") -and (Panel) -match "Ask Qwen=" } 420; "fetched after $([int]$t.Elapsed.TotalSeconds) s: $(Get-ChildItem $ai -Directory | ForEach-Object { "$($_.Name) $([int]((Get-ChildItem $_.FullName -Recurse | Measure-Object Length -Sum).Sum / 1MB)) MB" })"
+$ok = Until { (Test-Path "$ai/hey-qwen-3m/complete.txt") -and (Test-Path "$ai/kokoro*/complete.txt") -and (Panel) -match "Ask Qwen=" } 1200; "fetched after $([int]$t.Elapsed.TotalSeconds) s: $(Get-ChildItem $ai -Directory | ForEach-Object { "$($_.Name) $([int]((Get-ChildItem $_.FullName -Recurse | Measure-Object Length -Sum).Sum / 1MB)) MB" })"
 After 0 "could not fetch", "damaged" | ForEach-Object { "$_" }
 Check "everything arrives, and is what it should be" $ok
 $ok = Until { (After 0 "read how to begin", "remembered how").Count -gt 0 } 120; After 0 "is ready after", "how to begin" | ForEach-Object { "$_" }

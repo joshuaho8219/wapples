@@ -4,7 +4,7 @@
 //! letters at a time, and may ask for something to be done on the way. What it can ask for is listed here
 //! in full, and none of it does any harm: it opens things, and changes what is easily changed back.
 
-use super::writing::rounds;
+use super::writing::{rounds, PIECE};
 use serde_json::{json, Value};
 
 /// Something that the model asks for.
@@ -207,6 +207,15 @@ pub fn look(question: &str, about: &str, jpeg: &str, slot: u32) -> String {
 /// What to send for a piece of text to be worked on. Nothing in it can make the model do anything, because
 /// nothing is offered: the text may be from somebody else.
 pub fn rework(how: &str, text: &str, freely: bool) -> String {
+    asking(how, text, freely, 2048)
+}
+
+/// What to send for notes on a part of a long text, which are short or good for nothing.
+pub fn notes(text: &str) -> String {
+    asking(PIECE, text, true, 400)
+}
+
+fn asking(how: &str, text: &str, freely: bool, most: u32) -> String {
     json!({
         "messages": [
             {"role": "system", "content": format!("{how} Keep the language of the text unless told otherwise. Reply with the result only, \
@@ -217,7 +226,7 @@ pub fn rework(how: &str, text: &str, freely: bool) -> String {
         "id_slot": WORK,
         // There is only one way to be correct.
         "temperature": if freely { 0.3 } else { 0.0 },
-        "max_tokens": 2048,
+        "max_tokens": most,
         "chat_template_kwargs": {"enable_thinking": false},
     })
     .to_string()
