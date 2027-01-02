@@ -186,7 +186,7 @@ pub fn spoken(md: &str) -> String {
             out.push(' ');
         }
         out.push_str(&t);
-        if !t.ends_with(['.', '!', '?', ':', ';', ',', '…', '。', '！', '？', '：']) {
+        if !t.ends_with(['.', '!', '?', ':', ';', ',', '…', '。', '！', '？', '：', '।', '॥', '؟', '۔']) {
             out.push('.');
         }
     }
@@ -231,7 +231,7 @@ fn ending(s: &str) -> Option<usize> {
         let next = it.peek().copied();
         let so_far = &s[..i];
         match c {
-            '。' | '！' | '？' => return Some(i + c.len_utf8()),
+            '。' | '！' | '？' | '।' | '॥' | '؟' | '۔' => return Some(i + c.len_utf8()),
             '\n' if so_far.chars().any(char::is_alphanumeric) && item(so_far.trim()).is_none_or(|r| !r.1.is_empty()) => return Some(i + 1),
             '.' | '!' | '?' | '…' => {
                 let Some((_, n)) = next else { return None };
@@ -253,9 +253,9 @@ fn ending(s: &str) -> Option<usize> {
 }
 
 /// What ends in a dot without ending a sentence.
-const SHORT: [&str; 24] = [
+const SHORT: [&str; 31] = [
     "mr", "mrs", "ms", "dr", "prof", "st", "vs", "e.g", "i.e", "etc", "approx", "no", "z.b", "bzw", "ca", "usw", "nr", "d.h", "u.a", "sr",
-    "sra", "p.ej", "a.m", "p.m",
+    "sra", "p.ej", "a.m", "p.m", "mme", "env", "av", "sig", "dott", "ecc", "ex",
 ];
 
 #[cfg(test)]
@@ -340,6 +340,7 @@ mod tests {
         assert_eq!(r.next("你好。今天", true).as_deref(), Some("今天."));
         assert_eq!(r.next("你好。今天", true), None);
         assert_eq!(Reader::default().next("", true), None);
+        assert_eq!(Reader::default().next("यह घर है। वह", false).as_deref(), Some("यह घर है।"));
         // Code is left out, and what comes after it is not.
         let mut r = Reader::default();
         assert_eq!(r.next("```\na. b. c\n``` Done. ", false).as_deref(), Some("Done."));

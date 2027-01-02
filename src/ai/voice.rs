@@ -461,10 +461,30 @@ impl Mouth {
         }
     }
 
-    /// A sentence as sound.
+    /// A sentence as sound. `tongue` is the language that it should be in, if that is known.
     pub fn make(&mut self, t: &str, tongue: Option<Tongue>) -> std::result::Result<Vec<u8>, String> {
-        let letters = tongues::script(t);
-        let tongue = letters.or(tongue).or_else(|| tongues::of(t));
+        let parts = tongues::parts(t, tongue);
+        let (mut all, mut rate, mut why) = (vec![], 0, String::new());
+        for (part, tongue) in &parts {
+            match self.part(part, *tongue) {
+                Ok(s) if parts.len() == 1 => return Ok(s),
+                Ok(s) => {
+                    if let Some((s, r)) = ears::heard(&s) {
+                        rate = if rate == 0 { r } else { rate };
+                        all.extend(ears::paced(&s, r, rate));
+                    }
+                }
+                // Somebody hears the rest at least.
+                Err(e) => why = e,
+            }
+        }
+        if all.is_empty() {
+            return Err(why);
+        }
+        Ok(ears::wav(&all, rate))
+    }
+
+    fn part(&mut self, t: &str, tongue: Option<Tongue>) -> std::result::Result<Vec<u8>, String> {
         if let Some((voice, from)) = self.own(tongue) {
             match self.natural(t, voice, from) {
                 Ok(s) => return Ok(s),
@@ -472,7 +492,7 @@ impl Mouth {
                 Err(e) => crate::log!("the natural voice {voice}: {e}"),
             }
         }
-        self.ordinary(t, tongue, letters.is_none())
+        self.ordinary(t, tongue, tongues::script(t).is_none())
     }
 
     /// With the voice that runs here. English is all that it can read by itself. Of everything else, it wants to know

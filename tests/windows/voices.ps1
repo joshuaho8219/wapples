@@ -31,7 +31,7 @@ $marks = @{}; for ($i = 0; $i -lt $all.Count; $i++) {
   $n = [Near]::Of($as, "$heard"); if (-not $marks[$lang]) { $marks[$lang] = @() }; $marks[$lang] += $n; "$lang $n %: $text -> $heard"
 }
 $p | Stop-Process -Force -ErrorAction SilentlyContinue
-$names = [ordered]@{ en = "English"; fr = "French"; es = "Spanish"; it = "Italian"; pt = "Portuguese"; hi = "Hindi"; zh = "Chinese"; ja = "Japanese" }
+$names = [ordered]@{ en = "English"; fr = "French"; es = "Spanish"; it = "Italian"; pt = "Portuguese"; hi = "Hindi"; zh = "Chinese"; ja = "Japanese"; mix = "English with words of other languages in it" }
 foreach ($l in $names.Keys) { $m = ($marks[$l] | Measure-Object -Average).Average; Check "it speaks $($names[$l]), understood at $([int]$m) %" ($m -ge 90) }
 Get-Content $Log -ErrorAction SilentlyContinue | Select-String "natural voice" | ForEach-Object { "$_" }
 Finish

@@ -147,6 +147,21 @@ pub fn heard(file: &[u8]) -> Option<(Vec<i16>, u32)> {
     }
 }
 
+/// The same sound with another number of values for each second.
+pub fn paced(s: &[i16], from: u32, to: u32) -> Vec<i16> {
+    if from == to || s.is_empty() || from == 0 {
+        return s.to_vec();
+    }
+    let long = s.len() as u64 * to as u64 / from as u64;
+    let at = |i: usize| s[i.min(s.len() - 1)] as f32;
+    let one = |i: u64| {
+        let x = i as f64 * from as f64 / to as f64;
+        let (n, part) = (x as usize, x.fract() as f32);
+        (at(n) * (1.0 - part) + at(n + 1) * part) as i16
+    };
+    (0..long).map(one).collect()
+}
+
 /// What was said after calling the assistant by its name, if it was.
 pub fn after_name(text: &str) -> &str {
     let t = text.trim_start();
@@ -278,6 +293,14 @@ mod tests {
             }
         }
         (ear.turn(), t)
+    }
+
+    #[test]
+    fn another_pace() {
+        assert_eq!(paced(&[0, 10, 20, 30], 2, 4), [0, 5, 10, 15, 20, 25, 30, 30]);
+        assert_eq!(paced(&[0, 10, 20, 30], 4, 2), [0, 20]);
+        assert_eq!(paced(&[7, 8], 5, 5), [7, 8]);
+        assert!(paced(&[], 5, 6).is_empty());
     }
 
     #[test]

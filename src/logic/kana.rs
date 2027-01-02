@@ -1,4 +1,5 @@
-//! How Japanese sounds, from its kana: signs that each stand for a syllable.
+//! How Japanese sounds, from its kana: signs that each stand for a syllable. The tables are those of misaki, which the
+//! natural voice has learned with, and of cutlet before it.
 
 use super::words::Word;
 

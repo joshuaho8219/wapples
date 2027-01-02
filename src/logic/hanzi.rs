@@ -1,5 +1,5 @@
 //! How Chinese sounds: its words are told apart first, then each sign is read, and that is put into the signs of the
-//! natural voice.
+//! natural voice, as misaki does, which it has learned with.
 
 use super::sounds::{pieces, together, Piece};
 use std::collections::HashMap;

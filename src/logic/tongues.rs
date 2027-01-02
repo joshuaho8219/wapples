@@ -90,7 +90,7 @@ ott",
 ];
 
 /// What the languages are called in English, by the last word of that.
-const NAMES: [(&str, Tongue); 40] = [
+const NAMES: [(&str, Tongue); 44] = [
     ("arabic", &["ar"]),
     ("bulgarian", &["bg"]),
     ("cantonese", &["zh-hk", "yue", "zh"]),
@@ -120,48 +120,124 @@ const NAMES: [(&str, Tongue); 40] = [
     ("malay", &["ms"]),
     ("mandarin", &["zh-cn", "zh"]),
     ("norwegian", &["nb", "no", "nn"]),
+    ("persian", &["fa"]),
     ("polish", &["pl"]),
     ("portuguese", &["pt"]),
     ("romanian", &["ro"]),
     ("russian", &["ru"]),
+    ("serbian", &["sr"]),
     ("slovak", &["sk"]),
     ("slovenian", &["sl"]),
     ("spanish", &["es"]),
     ("swedish", &["sv"]),
     ("thai", &["th"]),
     ("turkish", &["tr"]),
+    ("ukrainian", &["uk"]),
+    ("urdu", &["ur"]),
     ("vietnamese", &["vi"]),
 ];
+
+/// Languages with letters of their own. Japanese comes first, and the last one stands for ours.
+const LETTERS: [Tongue; 10] =
+    [&["ja"], &["ko"], &["zh"], &["ru", "uk", "bg", "sr"], &["ar", "fa", "ur"], &["he"], &["hi", "mr", "ne"], &["th"], &["el"], &[]];
+const OURS: usize = 9;
+
+/// Which of these a sign belongs to. Nothing if it is no letter.
+fn letter(c: char) -> Option<usize> {
+    Some(match c as u32 {
+        // A long vowel, and the signs that repeat another one.
+        0x3040..=0x30ff => 0,
+        0xac00..=0xd7af | 0x1100..=0x11ff => 1,
+        0x3400..=0x9fff | 0x3005 => 2,
+        0x0400..=0x04ff => 3,
+        0x0600..=0x06ff => 4,
+        0x0590..=0x05ff => 5,
+        0x0900..=0x097f => 6,
+        0x0e00..=0x0e7f => 7,
+        0x0370..=0x03ff => 8,
+        _ if c.is_alphabetic() => OURS,
+        _ => return None,
+    })
+}
 
 /// The languages whose letters a text is written in, where that says anything.
 pub fn script(text: &str) -> Option<Tongue> {
     let mut n = [0usize; 10];
-    for c in text.chars() {
-        let i = match c as u32 {
-            0x3040..=0x30ff => 0,
-            0xac00..=0xd7af | 0x1100..=0x11ff => 1,
-            0x3400..=0x9fff => 2,
-            0x0400..=0x04ff => 3,
-            0x0600..=0x06ff => 4,
-            0x0590..=0x05ff => 5,
-            0x0900..=0x097f => 6,
-            0x0e00..=0x0e7f => 7,
-            0x0370..=0x03ff => 8,
-            _ if c.is_alphabetic() => 9,
-            _ => continue,
-        };
-        n[i] += 1;
-    }
+    text.chars().filter_map(letter).for_each(|i| n[i] += 1);
     let all: usize = n.iter().sum();
     // Japanese is mostly written with Chinese signs, and the others tell it apart.
     if n[0] * 10 > all {
         return Some(&["ja"]);
     }
-    let most = (1..9).max_by_key(|i| n[*i]).filter(|i| n[*i] * 3 > all)?;
-    Some(
-        [&["ja"][..], &["ko"], &["zh"], &["ru", "uk", "bg", "sr"], &["ar", "fa", "ur"], &["he"], &["hi", "mr", "ne"], &["th"], &["el"]]
-            [most],
-    )
+    (1..OURS).max_by_key(|i| n[*i]).filter(|i| n[*i] * 3 > all).map(|i| LETTERS[i])
+}
+
+/// Whether a language is written in letters like ours.
+fn ours(t: Tongue) -> bool {
+    !t.iter().any(|t| LETTERS.iter().any(|l| l.contains(t)))
+}
+
+/// The parts of a text that are to be read in different languages, each with its own as far as that can be told: an
+/// English sentence may have a Chinese word in it. `hint` is the language that the text should be in.
+pub fn parts(text: &str, hint: Option<Tongue>) -> Vec<(String, Option<Tongue>)> {
+    // Chinese signs are at home in Japanese too, so those two stay together.
+    let kind = |c: char| letter(c).map(|l| if l == 2 { 0 } else { l });
+    let mut runs: Vec<(usize, String)> = vec![];
+    // What is no letter belongs to what is before it, unless it opens something.
+    let mut open = String::new();
+    for c in text.chars() {
+        match kind(c) {
+            Some(k) if runs.last().is_none_or(|r| r.0 != k) => runs.push((k, std::mem::take(&mut open) + &c.to_string())),
+            Some(_) => {
+                let last = &mut runs.last_mut().expect("there is one").1;
+                last.push_str(&std::mem::take(&mut open));
+                last.push(c);
+            }
+            None if !open.is_empty()
+                || matches!(c, '(' | '\u{201c}' | '\u{201e}' | '\u{ab}' | '「' | '『' | '《' | '（')
+                || c.is_ascii_digit() =>
+            {
+                open.push(c)
+            }
+            None => match runs.last_mut() {
+                Some(r) => r.1.push(c),
+                None => open.push(c),
+            },
+        }
+    }
+    match runs.last_mut() {
+        Some(r) => r.1.push_str(&open),
+        None => return vec![(text.to_string(), hint)],
+    }
+    let many = |own: bool| {
+        runs.iter().filter(|r| (r.0 == OURS) == own).map(|r| r.1.chars().filter(|c| letter(*c).is_some()).count()).sum::<usize>()
+    };
+    let (foreign, home) = (many(false), many(true));
+    // A word or two in our letters, such as a name, can be spoken by the voice for everything around it.
+    let few = |r: &(usize, String)| {
+        r.0 == OURS && foreign * 3 > home && r.1.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count() < 3
+    };
+    let mut out: Vec<(usize, String)> = vec![];
+    for r in &runs {
+        match out.last_mut() {
+            Some(l) if l.0 == r.0 || few(r) || l.0 == OURS && few(l) => {
+                l.0 = if r.0 == OURS { l.0 } else { r.0 };
+                l.1.push_str(&r.1);
+            }
+            _ => out.push(r.clone()),
+        }
+    }
+    let named = named(text);
+    let tongue = |kind: usize, t: &str| {
+        if kind == OURS {
+            return of(t).or(hint.filter(|h| ours(h)));
+        }
+        let by = script(t).unwrap_or(LETTERS[kind]);
+        // Signs alone do not tell Chinese from Japanese, nor Cyrillic letters which language that is.
+        let fits = |l: &Tongue| l.iter().any(|l| by.contains(l)) || by == LETTERS[2] && l.contains(&"ja");
+        hint.filter(fits).or(named.filter(fits)).or(Some(by))
+    };
+    out.into_iter().map(|(k, t)| (t.clone(), tongue(k, &t))).collect()
 }
 
 /// The language that a text is in, as long as there is enough of it to be sure.
@@ -207,6 +283,29 @@ mod tests {
         ] {
             assert_eq!(script(t).map(|l| l[0]), want, "{t}");
         }
+    }
+
+    #[test]
+    fn each_part_in_its_own_language() {
+        let all = |t: &str, hint: Option<Tongue>| {
+            parts(t, hint).into_iter().map(|(t, l)| format!("{}: {t}", l.map_or("?", |l| l[0]))).collect::<Vec<_>>()
+        };
+        for (t, want) in [
+            ("The library is open.", &["?: The library is open."][..]),
+            ("In Chinese, this is “早上好”.", &["?: In Chinese, this is ", "zh: “早上好”."]),
+            ("“Library” is 図書館 in Japanese.", &["?: “Library” is ", "ja: 図書館 ", "?: in Japanese."]),
+            ("In Japanese, good morning is おはようございます。", &["?: In Japanese, good morning is ", "ja: おはようございます。"]),
+            ("我用 Windows 工作。", &["zh: 我用 Windows 工作。"]),
+            ("PDFを送ってください。", &["ja: PDFを送ってください。"]),
+            ("The Russian word is привет, and it is short.", &["?: The Russian word is ", "ru: привет, ", "en: and it is short."]),
+            ("42", &["?: 42"]),
+        ] {
+            assert_eq!(all(t, None), want);
+        }
+        // What it should be in only counts where the letters fit.
+        assert_eq!(all("東京", Some(&["ja"])), ["ja: 東京"]);
+        assert_eq!(all("Done:", Some(&["ja"])), ["?: Done:"]);
+        assert_eq!(all("Guten Tag!", Some(&["de"])), ["de: Guten Tag!"]);
     }
 
     #[test]
