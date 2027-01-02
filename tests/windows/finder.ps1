@@ -33,9 +33,10 @@ $t0 = Get-Date; Chord 0x5B, 0x45; Check "Win+E opens it" (Until { (Window) -ne [
 if ((Window) -ne [IntPtr]::Zero) { Close-It (Window) }
 
 # ---- Places that are not folders
-$f = Open-Here "shell:AppsFolder" "Applications"; Start-Sleep 3; Shot "01a-applications"; "$(Last-Log 'finder at')"
-Check "Applications lists what is installed" ("$(Last-Log 'finder at Applications')" -match "=.*;.*;.*;"); Close-It $f
-$f = Open-Here "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" "This PC"; Start-Sleep 1; Shot "01b-this-pc"; Check "This PC lists the drives" ("$(Last-Log 'finder at This PC')" -match "\(C:\)"); Close-It $f
+# It says that it is loading for as long as Windows takes to list them
+function Listed($title, $like) { $t = [Diagnostics.Stopwatch]::StartNew(); $ok = Until { "$(Last-Log "finder at $title")" -match $like } 20; Write-Host "listed after another $($t.ElapsedMilliseconds) ms"; Start-Sleep -Milliseconds 500; $ok }
+$f = Open-Here "shell:AppsFolder" "Applications"; $ok = Listed "Applications" "=.*;.*;.*;"; Shot "01a-applications"; "$(Last-Log 'finder at')"; Check "Applications lists what is installed" $ok; Close-It $f
+$f = Open-Here "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" "This PC"; $ok = Listed "This PC" "\(C:\)"; Shot "01b-this-pc"; Check "This PC lists the drives" $ok; Close-It $f
 
 # ---- Looking
 $f = Open-Here $docs; "window $([U]::Frame($f)) '$([U]::Text($f))'"; Shot "02-icons"; "$(Last-Log 'finder at')"

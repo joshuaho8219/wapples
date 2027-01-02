@@ -740,9 +740,14 @@ impl Thinker {
         }
         if let Some(r) = c.read {
             self.foreign = true;
-            // What to do with it comes first. Whatever comes after a text, small models take for a part of it.
-            let (head, text) = self.digest(&r)?;
-            return Ok(Step::told(format!("The user asks: {}\n\n{head}<text>\n{text}\n</text>", self.said)));
+            let (head, text, whole) = self.digest(&r)?;
+            return Ok(Step::told(if whole {
+                // What to do with it comes first. Whatever comes after a text, small models take for a part of it.
+                format!("The user asks: {}\n\n{head}<text>\n{text}\n</text>", self.said)
+            } else {
+                // After many notes they have forgotten that, and only go on about the numbers.
+                format!("{head}\n{text}\n\n(That was the text. Now do what the user asked, in the language of the user.)")
+            }));
         }
         Ok(Step { told: c.told, answer: None, plain, worked })
     }
@@ -767,8 +772,9 @@ impl Thinker {
 
     // ---- Reading and seeing ----
 
-    /// What to tell the model of a text: what it is, and then all of it, or what matters in each part of a long one.
-    fn digest(&mut self, r: &Read) -> Done<(String, String)> {
+    /// What to tell the model of a text: what it is, and then all of it, or notes on each part of a long one. Last comes
+    /// whether it is all of it.
+    fn digest(&mut self, r: &Read) -> Done<(String, String, bool)> {
         let mut head = String::new();
         if !r.title.is_empty() {
             head += &format!("Title: {}\n", r.title);
@@ -778,7 +784,7 @@ impl Thinker {
         }
         let all = article::pieces(&r.text, PIECE);
         if all.len() <= 1 {
-            return Ok((head, r.text.clone()));
+            return Ok((head, r.text.clone(), true));
         }
         // Of a book, some parts from all over it.
         let n = all.len().min(PIECES);
@@ -795,7 +801,7 @@ impl Thinker {
             }
             notes.push(format!("Part {}: {}", i + 1, a.text.trim()));
         }
-        Ok((head, format!("Notes on the parts of a long text:\n{}", notes.join("\n"))))
+        Ok((head, format!("Notes on the parts of a long text:\n{}", notes.join("\n")), false))
     }
 
     /// Look at a picture, and answer the user's question about it. Nothing if there is nothing to see with.
@@ -866,7 +872,7 @@ impl Thinker {
         let done = if way.by_pieces() {
             self.rewrite(text, &|t| rework(&rule, t, freely))?
         } else {
-            let (_, text) = self.digest(&Read { text: text.to_string(), ..Default::default() })?;
+            let (_, text, _) = self.digest(&Read { text: text.to_string(), ..Default::default() })?;
             self.say(&rework(&rule, &text, freely), &text)?
         };
         self.out.tell(News::Says(done.clone()));
@@ -883,7 +889,7 @@ impl Thinker {
             Task::Correct => (self.rewrite(&r.text, &|t| rework(&Way::Proofread.rule(), t, false))?, r.text.clone()),
             Task::Change => (self.rewrite(&r.text, &|t| about(said, t, think))?, r.text.clone()),
             Task::Reply | Task::Tell => {
-                let (head, text) = self.digest(r)?;
+                let (head, text, _) = self.digest(r)?;
                 let text = format!("{head}{text}");
                 (self.say(&about(said, &text, think), &text)?, text)
             }

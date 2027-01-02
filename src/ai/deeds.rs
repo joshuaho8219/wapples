@@ -85,7 +85,8 @@ impl Hands {
         let marked = reading::marked(self.front).and_then(|t| Some(t.lines().find(|l| !l.trim().is_empty())?.trim().to_string()));
         let t = marked.or_else(title)?;
         if t.chars().count() <= longest {
-            return Some(t);
+            // More is said after it, so a full stop would be in the way.
+            return Some(t.strip_suffix('.').filter(|s| !s.ends_with('.')).unwrap_or(&t).to_string());
         }
         let cut: String = t.chars().take(longest).collect();
         let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |c| c.0).trim_end_matches([',', ';', ':', '.', ' ']);
