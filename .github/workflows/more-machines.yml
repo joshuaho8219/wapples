@@ -115,6 +115,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: wapples
+      - if: matrix.test == 'assistant'
+        name: Take away Microsoft's runtime for C++, which a new Windows does not have
+        shell: pwsh
+        run: |
+          foreach ($n in "msvcp140", "vcruntime140", "vcruntime140_1") {
+            $f = "$env:SystemRoot\System32\$n.dll"; takeown /f $f | Out-Null; icacls $f /grant "*S-1-5-32-544:F" | Out-Null; Rename-Item $f "$n.away"
+          }
+          Get-ChildItem "$env:SystemRoot\System32\*140*"
       - shell: pwsh
         run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
       - uses: actions/upload-artifact@v4
@@ -139,6 +147,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: wapples
+      - name: Take away Microsoft's runtime for C++, which a new Windows does not have
+        shell: pwsh
+        run: |
+          foreach ($n in "msvcp140", "vcruntime140", "vcruntime140_1") {
+            $f = "$env:SystemRoot\System32\$n.dll"; takeown /f $f | Out-Null; icacls $f /grant "*S-1-5-32-544:F" | Out-Null; Rename-Item $f "$n.away"
+          }
+          Get-ChildItem "$env:SystemRoot\System32\*140*"
       - shell: pwsh
         run: ./tests/windows/voices.ps1 -Exe wapples.exe -Speaker ./speaker.exe -Out shots
   # Somebody who is no administrator, in a session of their own, as on most computers.

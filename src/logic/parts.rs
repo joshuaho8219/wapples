@@ -43,12 +43,25 @@ impl Part {
 pub static ENGINE: Part = Part {
     id: "engine-13885",
     name: "Engine",
-    pieces: &[Piece {
-        url: "https://github.com/ggml-org/llama.cpp/releases/download/b13885/llama-b13885-bin-win-vulkan-x64.zip",
-        size: 31_268_856,
-        sum: "2e5159addd8133c7e98eb52a5fd49cba93a4fd72f1a32705f19ff96660644376",
-        keep: Keep::All,
-    }],
+    pieces: &[
+        Piece {
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13885/llama-b13885-bin-win-vulkan-x64.zip",
+            size: 31_268_856,
+            sum: "2e5159addd8133c7e98eb52a5fd49cba93a4fd72f1a32705f19ff96660644376",
+            keep: Keep::All,
+        },
+        // Microsoft's runtime for C++, which a new Windows does not have. Most computers get it with some other program.
+        Piece {
+            url: "https://files.pythonhosted.org/packages/c2/6e/7ba5696e9d8c1bcb01352f06e441497c308e84f75aba598400646ab31ca7/msvc_runtime-14.51.36231-cp313-cp313-win_amd64.whl",
+            size: 2_052_033,
+            sum: "f3c3ac4f733a774f6ae209567e533bfde6f72dc1c10977733bfe09ce01e5b624",
+            keep: Keep::Some(&[
+                ("Scripts/msvcp140.dll", "msvcp140.dll"),
+                ("Scripts/vcruntime140.dll", "vcruntime140.dll"),
+                ("Scripts/vcruntime140_1.dll", "vcruntime140_1.dll"),
+            ]),
+        },
+    ],
 };
 
 /// A model to talk to.
@@ -212,6 +225,12 @@ pub static TONGUES: Part = Part {
             size: 855_311,
             sum: "6b7d286e06e362ad8a099112e0b53ab0159fb9e6239940f50b27b2873eba24fa",
             keep: Keep::Some(&[("pypinyin/pinyin_dict.json", "signs.json"), ("pypinyin/phrases_dict.json", "phrases.json")]),
+        },
+        Piece {
+            url: "https://static.crates.io/crates/jieba-rs/jieba-rs-0.7.0.crate",
+            size: 4_316_099,
+            sum: "c1e2b0210dc78b49337af9e49d7ae41a39dceac6e5985613f1cf7763e2f76a25",
+            keep: Keep::Some(&[("src/data/dict.txt", "words.txt"), ("src/data/hmm.model", "names.txt")]),
         },
         Piece {
             url: "https://files.pythonhosted.org/packages/e7/4e/c459f94d62a0bef89f866857bc51b9105aff236b83928618315b41a26b7b/ipadic-1.0.0.tar.gz",

@@ -21,7 +21,13 @@ fn seal(p: &Part) -> String {
 const SEAL: &str = "complete.txt";
 
 pub fn has(p: &Part) -> bool {
-    std::fs::read_to_string(place(p).join(SEAL)).is_ok_and(|s| s == seal(p))
+    // Something may have been added since it was fetched. Whoever needed that has found out, and broken the seal.
+    std::fs::read_to_string(place(p).join(SEAL)).is_ok_and(|s| !s.is_empty() && seal(p).starts_with(&s))
+}
+
+/// There is something missing after all, so that it has to be fetched again.
+pub fn lacks(p: &Part) {
+    let _ = std::fs::remove_file(place(p).join(SEAL));
 }
 
 /// What is there of a part that is not complete yet.
@@ -82,7 +88,7 @@ const SPARE: u64 = 500_000_000;
 pub fn remove(p: &Part) -> std::io::Result<()> {
     let dir = place(p);
     // First of all it is not complete any more, whatever happens then.
-    let _ = std::fs::remove_file(dir.join(SEAL));
+    lacks(p);
     if dir.exists() {
         std::fs::remove_dir_all(dir)?;
     }

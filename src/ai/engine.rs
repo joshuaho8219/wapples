@@ -140,6 +140,10 @@ impl Engine {
     pub fn ready(&mut self) -> std::result::Result<bool, String> {
         if let Some(Ok(Some(s))) = self.child.as_mut().map(Child::try_wait) {
             self.ready = false;
+            if s.code() == Some(STATUS_DLL_NOT_FOUND.0) {
+                // One from before, on a computer without Microsoft's runtime. That is fetched with it now.
+                store::lacks(&ENGINE);
+            }
             return Err(format!("the engine has ended ({s})"));
         }
         if !self.ready {

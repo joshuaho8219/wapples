@@ -6,6 +6,7 @@
 use super::engine::{Engine, Role};
 use super::store;
 use crate::logic::ears::{self, Ear, Turn, RATE};
+use crate::logic::hanzi::Hanzi;
 use crate::logic::parts::{EARS, ENGINE, TONGUES, VOICE};
 use crate::logic::sounds::{self, From};
 use crate::logic::tongues::{self, Tongue, ENGLISH};
@@ -433,7 +434,7 @@ pub struct Mouth {
     /// Which one of the natural voices has spoken last.
     voice: &'static str,
     /// How Chinese and Japanese are read, from when that has been needed.
-    hanzi: Option<sounds::Hanzi>,
+    hanzi: Option<Hanzi>,
     words: Option<Dictionary>,
 }
 
@@ -471,7 +472,7 @@ impl Mouth {
                 Err(e) => crate::log!("the natural voice {voice}: {e}"),
             }
         }
-        self.ordinary(t, tongue, letters.is_none()).map_err(|e| e.to_string())
+        self.ordinary(t, tongue, letters.is_none())
     }
 
     /// With the voice that runs here. English is all that it can read by itself. Of everything else, it wants to know
@@ -486,7 +487,7 @@ impl Mouth {
             From::Pinyin => {
                 if self.hanzi.is_none() {
                     let read = |f: &str| std::fs::read_to_string(dir.join(f)).map_err(|e| e.to_string());
-                    self.hanzi = sounds::Hanzi::new(&read("signs.json")?, &read("phrases.json")?);
+                    self.hanzi = Hanzi::new(&read("signs.json")?, &read("phrases.json")?, read("words.txt")?, &read("names.txt")?);
                 }
                 self.hanzi.as_ref().ok_or("its dictionary is broken")?.sounds(t, &foreign)
             }
@@ -522,7 +523,7 @@ impl Mouth {
 
     /// With one of the voices that come with Windows, for this language if there is one. Where there is none, `any` may
     /// have to do: they can all read letters that they know.
-    fn ordinary(&mut self, t: &str, tongue: Option<Tongue>, any: bool) -> Result<Vec<u8>> {
+    fn ordinary(&mut self, t: &str, tongue: Option<Tongue>, any: bool) -> std::result::Result<Vec<u8>, String> {
         let all = installed();
         let speaks = |v: &VoiceInformation, l: &str| v.Language().is_ok_and(|n| n.to_string().to_lowercase().starts_with(l));
         let chosen = all.iter().find(|v| v.Id().is_ok_and(|i| i.to_string() == self.chosen)).cloned();
@@ -536,11 +537,15 @@ impl Mouth {
                 .or(mine.filter(|_| any)),
             None => mine,
         };
-        let Some(v) = v else { return Err(Error::new(E_FAIL, "Windows has no voice for this language")) };
+        let v = v.ok_or("Windows has no voice for this language")?;
+        self.with(t, &v, tongue).map_err(|e| e.to_string())
+    }
+
+    fn with(&mut self, t: &str, v: &VoiceInformation, tongue: Option<Tongue>) -> Result<Vec<u8>> {
         let name = v.Id()?.to_string();
         if self.synth.as_ref().is_none_or(|s| s.1 != name) {
             let s = SpeechSynthesizer::new()?;
-            s.SetVoice(&v)?;
+            s.SetVoice(v)?;
             if let Ok(o) = s.Options() {
                 let _ = o.SetSpeakingRate((self.pace as f64).clamp(0.5, 3.0));
             }
@@ -569,6 +574,10 @@ fn espeak(lang: &str, lines: &[String]) -> std::result::Result<Vec<String>, Stri
     let home = store::place(&TONGUES).join("espeak");
     let mut c = Command::new(home.join("espeak-ng.exe"));
     c.current_dir(&home).arg("--path").arg(&home).args(["-q", "--ipa", "--tie=^", "-b", "1", "-l", "9999", "-v", lang, "--stdin"]);
+    // It needs Microsoft's runtime too, which is where the engine is.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let paths = std::iter::once(store::place(&ENGINE)).chain(std::env::split_paths(&path));
+    c.env("PATH", std::env::join_paths(paths).unwrap_or(path.clone()));
     c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0);
     let mut run = c.spawn().map_err(|e| format!("espeak-ng did not start: {e}"))?;
     let text: String = lines.iter().map(|l| l.replace(['\r', '\n'], " ") + "\n").collect();
@@ -603,15 +612,15 @@ pub fn chime() {
 }
 
 /// Play a sound for as long as it is wanted.
-fn play(file: &[u8], wanted: &dyn Fn() -> bool) -> Result<()> {
-    let Some((sound, rate)) = ears::heard(file) else { return Err(Error::new(E_FAIL, "no sound in it")) };
+fn play(file: &[u8], wanted: &dyn Fn() -> bool) -> std::result::Result<(), String> {
+    let (sound, rate) = ears::heard(file).ok_or("there is no sound in it")?;
     if std::env::var_os("WAPPLES_MUTE").is_some() || sound.is_empty() {
         // For tests, where nobody listens and there is nothing to play it with.
         std::thread::sleep(Duration::from_millis(50));
         return Ok(());
     }
     unsafe {
-        let bell = CreateEventW(None, false, false, None)?;
+        let bell = CreateEventW(None, false, false, None).map_err(|e| e.message())?;
         let f = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
             nChannels: 1,
@@ -624,7 +633,7 @@ fn play(file: &[u8], wanted: &dyn Fn() -> bool) -> Result<()> {
         let mut out = HWAVEOUT::default();
         if waveOutOpen(Some(&mut out), WAVE_MAPPER, &f, Some(bell.0 as usize), None, CALLBACK_EVENT) != 0 {
             let _ = CloseHandle(bell);
-            return Err(Error::new(E_FAIL, "there is nothing to play it with"));
+            return Err("there is nothing to play it with".into());
         }
         let mut h = WAVEHDR { lpData: PSTR(sound.as_ptr() as *mut u8), dwBufferLength: sound.len() as u32 * 2, ..Default::default() };
         let size = size_of::<WAVEHDR>() as u32;

@@ -3,7 +3,6 @@
 
 use super::kana;
 use super::tongues::Tongue;
-use std::collections::HashMap;
 
 /// Where the sounds of a language come from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -171,303 +170,7 @@ pub fn from_espeak(line: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-// ---- Chinese --------------------------------------------------------------------------------------
-
-/// How Chinese signs are read, each by itself and in words where that is different.
-pub struct Hanzi {
-    signs: HashMap<char, String>,
-    words: HashMap<String, Vec<String>>,
-    longest: usize,
-}
-
-fn hanzi(c: char) -> bool {
-    matches!(c as u32, 0x4e00..=0x9fff | 0x3400..=0x4dbf | 0x3007)
-}
-
-/// Little words that belong to the one before.
-const AFTER: &str = "\u{7684}\u{4e86}\u{7740}\u{8fc7}\u{4eec}\u{5417}\u{5462}\u{5427}\u{554a}\u{5730}\u{5f97}";
-
-impl Hanzi {
-    /// From the two files of the pypinyin project.
-    pub fn new(signs: &str, words: &str) -> Option<Hanzi> {
-        let signs: HashMap<String, String> = serde_json::from_str(signs).ok()?;
-        let signs = signs
-            .into_iter()
-            .filter_map(|(k, v)| Some((char::from_u32(k.parse().ok()?)?, v.split(',').next()?.to_string())))
-            .collect::<HashMap<_, _>>();
-        let words: HashMap<String, Vec<Vec<String>>> = serde_json::from_str(words).ok()?;
-        let words: HashMap<String, Vec<String>> =
-            words.into_iter().map(|(k, v)| (k, v.into_iter().filter_map(|s| s.into_iter().next()).collect())).collect();
-        let longest = words.keys().map(|k| k.chars().count()).max().unwrap_or(1);
-        Some(Hanzi { signs, words, longest })
-    }
-
-    /// The words of a text, each with how its signs are read: always the longest one that there is.
-    fn read(&self, text: &[char]) -> Vec<(String, Vec<String>)> {
-        let (mut out, mut i): (Vec<(String, Vec<String>)>, usize) = (vec![], 0);
-        while i < text.len() {
-            let most = self.longest.min(text.len() - i);
-            let known = (2..=most).rev().find_map(|n| {
-                let w: String = text[i..i + n].iter().collect();
-                self.words.get(&w).filter(|r| r.len() == n).map(|r| (w, r.clone()))
-            });
-            let (w, r) = known.unwrap_or_else(|| (text[i].to_string(), vec![self.signs.get(&text[i]).cloned().unwrap_or_default()]));
-            i += r.len();
-            let one = r.len() == 1;
-            match out.last_mut() {
-                // Two that stand alone are mostly one word, such as a number and what is counted.
-                Some(l) if one && (AFTER.contains(&w) || l.1.len() == 1 && !AFTER.contains(&l.0)) => {
-                    l.0 += &w;
-                    l.1.extend(r);
-                }
-                _ => out.push((w, r)),
-            }
-        }
-        out
-    }
-
-    /// The sounds of a text. `foreign` says how a word in our letters sounds.
-    pub fn sounds(&self, text: &str, foreign: &dyn Fn(&str) -> String) -> String {
-        let text = count_in_chinese(text);
-        let all = pieces(&text);
-        let said: Vec<String> = all
-            .iter()
-            .filter_map(|p| match p {
-                Piece::Words(w) => Some(w),
-                _ => None,
-            })
-            .map(|w| {
-                let signs: Vec<char> = w.chars().collect();
-                let mut out = vec![];
-                for run in signs.chunk_by(|a, b| hanzi(*a) == hanzi(*b)) {
-                    if hanzi(run[0]) {
-                        out.extend(self.read(run).into_iter().map(|(_, r)| r.iter().map(|p| pinyin(p)).collect::<String>()));
-                    } else {
-                        let w = run.iter().collect::<String>().trim().to_string();
-                        out.push(if w.chars().any(|c| c.is_alphabetic()) { foreign(&w) } else { w });
-                    }
-                }
-                out.retain(|s| !s.is_empty());
-                out.join(" ")
-            })
-            .collect();
-        together(&all, &said)
-    }
-}
-
-/// The sounds of one syllable, written like "ji\u{1d4}".
-fn pinyin(p: &str) -> String {
-    const TONES: [(&str, char); 7] = [
-        ("\u{101}\u{e1}\u{1ce}\u{e0}", 'a'),
-        ("\u{113}\u{e9}\u{11b}\u{e8}", 'e'),
-        ("\u{12b}\u{ed}\u{1d0}\u{ec}", 'i'),
-        ("\u{14d}\u{f3}\u{1d2}\u{f2}", 'o'),
-        ("\u{16b}\u{fa}\u{1d4}\u{f9}", 'u'),
-        ("\u{1d6}\u{1d8}\u{1da}\u{1dc}", '\u{fc}'),
-        ("\u{304}\u{144}\u{148}\u{1f9}", 'n'),
-    ];
-    let (mut s, mut tone) = (String::new(), 0);
-    for c in p.chars() {
-        match TONES.iter().find_map(|(t, l)| Some((t.chars().position(|t| t == c)? + 1, *l))) {
-            Some((n, l)) => {
-                tone = n;
-                s.push(l);
-            }
-            None => s.push(c),
-        }
-    }
-    let tone = ["", "\u{2192}", "\u{2197}", "\u{2193}", "\u{2198}"][tone];
-    let whole = match s.as_str() {
-        "er" => Some("\u{25a}0"),
-        "o" => Some("\u{254}0"),
-        "io" | "yo" => Some("j\u{254}0"),
-        "n" => Some("n0"),
-        "m" => Some("m0"),
-        "ng" => Some("\u{14b}0"),
-        "hm" => Some("hm0"),
-        "hng" => Some("h\u{14b}0"),
-        _ => None,
-    };
-    if let Some(w) = whole {
-        return w.replace('0', tone);
-    }
-    let starts = [
-        ("zh", "\u{ab67}"),
-        ("ch", "\u{ab67}\u{2b0}"),
-        ("sh", "\u{282}"),
-        ("b", "p"),
-        ("c", "\u{2a6}\u{2b0}"),
-        ("d", "t"),
-        ("f", "f"),
-        ("g", "k"),
-        ("h", "x"),
-        ("j", "\u{2a8}"),
-        ("k", "k\u{2b0}"),
-        ("l", "l"),
-        ("m", "m"),
-        ("n", "n"),
-        ("p", "p\u{2b0}"),
-        ("q", "\u{2a8}\u{2b0}"),
-        ("r", "\u{27b}"),
-        ("s", "s"),
-        ("t", "t\u{2b0}"),
-        ("x", "\u{255}"),
-        ("z", "\u{2a6}"),
-    ];
-    let (start, first) = starts.iter().find(|a| s.starts_with(a.0)).copied().unwrap_or(("", ""));
-    let end = &s[start.len()..];
-    // What is written in a shorter way than it is spoken.
-    let end = match (start, end) {
-        ("j" | "q" | "x", e) if e.starts_with('u') => e.replacen('u', "\u{fc}", 1),
-        ("", e) if e.starts_with("yu") => e.replacen("yu", "\u{fc}", 1),
-        ("", e) if e.starts_with("yi") => e[1..].to_string(),
-        ("", e) if e.starts_with('y') => e.replacen('y', "i", 1),
-        ("", e) if e.starts_with("wu") => e[1..].to_string(),
-        ("", e) if e.starts_with('w') => e.replacen('w', "u", 1),
-        (_, e) => e.to_string(),
-    };
-    let end = match end.as_str() {
-        "iu" => "iou",
-        "ui" => "uei",
-        "un" => "uen",
-        "\u{fc}ong" => "iong",
-        e => e,
-    };
-    let sound = match (start, end) {
-        ("zh" | "ch" | "sh" | "r" | "z" | "c" | "s", "i") => "\u{268}0",
-        (_, "a") => "a0",
-        (_, "ai") => "ai0",
-        (_, "an") => "a0n",
-        (_, "ang") => "a0\u{14b}",
-        (_, "ao") => "au0",
-        (_, "e") => "\u{264}0",
-        (_, "ei") => "ei0",
-        (_, "en") => "\u{259}0n",
-        (_, "eng") => "\u{259}0\u{14b}",
-        (_, "i") => "i0",
-        (_, "ia") => "ja0",
-        (_, "ian") => "j\u{25b}0n",
-        (_, "iang") => "ja0\u{14b}",
-        (_, "iao") => "jau0",
-        (_, "ie") => "je0",
-        (_, "in") => "i0n",
-        (_, "iou") => "jou0",
-        (_, "ing") => "i0\u{14b}",
-        (_, "iong") => "j\u{28a}0\u{14b}",
-        (_, "ong") => "\u{28a}0\u{14b}",
-        (_, "ou") => "ou0",
-        (_, "u") => "u0",
-        (_, "uei") => "wei0",
-        (_, "ua") => "wa0",
-        (_, "uai") => "wai0",
-        (_, "uan") => "wa0n",
-        (_, "uen") => "w\u{259}0n",
-        (_, "uang") => "wa0\u{14b}",
-        (_, "ueng") => "w\u{259}0\u{14b}",
-        (_, "uo" | "o") => "wo0",
-        (_, "\u{fc}") => "y0",
-        (_, "\u{fc}e") => "\u{265}e0",
-        (_, "\u{fc}an") => "\u{265}\u{25b}0n",
-        (_, "\u{fc}n") => "y0n",
-        _ => "",
-    };
-    format!("{first}{}", sound.replace('0', tone))
-}
-
-/// A number in Chinese signs.
-fn in_chinese(n: u64) -> String {
-    const SIGNS: [char; 10] =
-        ['\u{96f6}', '\u{4e00}', '\u{4e8c}', '\u{4e09}', '\u{56db}', '\u{4e94}', '\u{516d}', '\u{4e03}', '\u{516b}', '\u{4e5d}'];
-    if n == 0 {
-        return SIGNS[0].to_string();
-    }
-    // Four digits at a time, which have a name of their own.
-    let group = |n: u64| {
-        let (mut s, mut gap) = (String::new(), false);
-        for (u, name) in [(1000, "\u{5343}"), (100, "\u{767e}"), (10, "\u{5341}"), (1, "")] {
-            let d = (n / u % 10) as usize;
-            if d == 0 {
-                gap = !s.is_empty();
-                continue;
-            }
-            if std::mem::take(&mut gap) {
-                s.push(SIGNS[0]);
-            }
-            s.push(SIGNS[d]);
-            s += name;
-        }
-        s
-    };
-    let mut out = String::new();
-    for (u, name) in [(1_000_000_000_000, "\u{4e07}\u{4ebf}"), (100_000_000, "\u{4ebf}"), (10_000, "\u{4e07}"), (1, "")] {
-        let g = n / u % 10_000;
-        if g > 0 {
-            if !out.is_empty() && g < 1000 {
-                out.push(SIGNS[0]);
-            }
-            out += &group(g);
-            out += name;
-        }
-    }
-    // Ten is not "one ten" at the beginning.
-    out.strip_prefix("\u{4e00}\u{5341}").map(|r| format!("\u{5341}{r}")).unwrap_or(out)
-}
-
-/// Write out the numbers in a text the way they are read.
-fn count_in_chinese(text: &str) -> String {
-    let all: Vec<char> = text.chars().collect();
-    let (mut out, mut i) = (String::new(), 0);
-    let digits = |s: &[char]| s.iter().map(|c| in_chinese(c.to_digit(10).unwrap_or(0) as u64)).collect::<String>();
-    while i < all.len() {
-        if !all[i].is_ascii_digit() {
-            out.push(all[i]);
-            i += 1;
-            continue;
-        }
-        let digit = |j: usize| all.get(j).is_some_and(char::is_ascii_digit);
-        let (from, mut whole) = (i, vec![]);
-        while digit(i) || all.get(i) == Some(&',') && (1..=3).all(|n| digit(i + n)) && !digit(i + 4) {
-            if all[i] != ',' {
-                whole.push(all[i]);
-            }
-            i += 1;
-        }
-        let n: Option<u64> = whole.iter().collect::<String>().parse().ok();
-        let year = whole.len() == 4 && all.get(i) == Some(&'\u{5e74}');
-        let mut said = match n.filter(|n| *n < 10_000_000_000_000_000) {
-            Some(n) if !year && !(whole.len() > 1 && whole[0] == '0') => in_chinese(n),
-            _ => digits(&whole),
-        };
-        if all.get(i) == Some(&'.') && digit(i + 1) {
-            let start = i + 1;
-            i = start;
-            while digit(i) {
-                i += 1;
-            }
-            said += "\u{70b9}";
-            said += &digits(&all[start..i]);
-        } else if all.get(i) == Some(&':') && digit(i + 1) && digit(i + 2) && !digit(i + 3) {
-            // A time of day.
-            let m: u64 = all[i + 1..i + 3].iter().collect::<String>().parse().unwrap_or(0);
-            said += "\u{70b9}";
-            if m > 0 {
-                said += &format!("{}{}\u{5206}", if m < 10 { "\u{96f6}" } else { "" }, in_chinese(m));
-            }
-            i += 3;
-        } else if matches!(all.get(i), Some('-' | '\u{2013}' | '~')) && digit(i + 1) && from + 4 > i {
-            said.push('\u{5230}');
-            i += 1;
-        }
-        if matches!(all.get(i), Some('%' | '\u{ff05}')) {
-            said = format!("\u{767e}\u{5206}\u{4e4b}{said}");
-            i += 1;
-        }
-        out += &said;
-    }
-    out
-}
-
-// ---- All of them ----------------------------------------------------------------------------------
+// ---- Japanese -------------------------------------------------------------------------------------
 
 /// Japanese, with the words as a dictionary tells them apart.
 pub fn japanese(text: &str, words: &super::words::Dictionary, foreign: &dyn Fn(&str) -> String) -> String {
@@ -485,6 +188,7 @@ pub fn japanese(text: &str, words: &super::words::Dictionary, foreign: &dyn Fn(&
 
 #[cfg(test)]
 mod tests {
+    use super::super::hanzi::Hanzi;
     use super::*;
 
     #[test]
@@ -531,95 +235,41 @@ mod tests {
         }
     }
 
-    #[test]
-    fn syllables() {
-        // As the original has them.
-        for (p, want) in [
-            ("nǐ", "ni↓"),
-            ("hǎo", "xau↓"),
-            ("jiǔ", "ʨjou↓"),
-            ("diǎn", "tjɛ↓n"),
-            ("tú", "tʰu↗"),
-            ("shū", "ʂu→"),
-            ("guǎn", "kwa↓n"),
-            ("zi", "ʦɨ"),
-            ("yòng", "jʊ↘ŋ"),
-            ("qián", "ʨʰjɛ↗n"),
-            ("yǔ", "y↓"),
-            ("xué", "ɕɥe↗"),
-            ("yuán", "ɥɛ↗n"),
-            ("wǒ", "wo↓"),
-            ("shì", "ʂɨ↘"),
-            ("zhōng", "ꭧʊ→ŋ"),
-            ("èr", "ɚ↘"),
-            ("lǜ", "ly↘"),
-            ("qún", "ʨʰy↗n"),
-            ("shuǐ", "ʂwei↓"),
-            ("de", "tɤ"),
-            ("bō", "pwo→"),
-        ] {
-            assert_eq!(pinyin(p), want, "{p}");
-        }
-    }
-
-    #[test]
-    fn numbers_in_chinese() {
-        for (t, want) in [
-            ("150", "一百五十"),
-            ("12", "十二"),
-            ("1005", "一千零五"),
-            ("20000", "二万"),
-            ("10203", "一万零二百零三"),
-            ("1,200人", "一千二百人"),
-            ("2026年5月3日", "二零二六年五月三日"),
-            ("9:30开门", "九点三十分开门"),
-            ("3.5公里", "三点五公里"),
-            ("50%的人", "百分之五十的人"),
-            ("3-5天", "三到五天"),
-            ("电话007", "电话零零七"),
-            ("没有", "没有"),
-        ] {
-            assert_eq!(count_in_chinese(t), want, "{t}");
-        }
-    }
-
-    #[test]
-    fn chinese_from_a_small_dictionary() {
-        let signs = r#"{"20320": "nǐ", "22909": "hǎo,hào", "25105": "wǒ", "38134": "yín", "34892": "xíng,háng", "30340": "de,dí,dì"}"#;
-        let words = r#"{"银行": [["yín"], ["háng"]], "你好": [["nǐ"], ["hǎo"]]}"#;
-        let h = Hanzi::new(signs, words).unwrap();
-        assert_eq!(h.sounds("你好，我的银行。", &|w| w.into()), "ni↓xau↓, wo↓tɤ i↗nxa↗ŋ.");
-        assert_eq!(h.sounds("好 OK！", &|w| format!("<{w}>")), "xau↓ <OK>!");
-    }
-
     /// Against what the original makes of whole sentences: `WAPPLES_SOUNDS` is a folder with `zh.txt` and `ja.txt`, each
     /// line a sentence and its sounds with a tab in between, and with the dictionaries.
     #[test]
     fn as_the_original() {
         let Ok(dir) = std::env::var("WAPPLES_SOUNDS") else { return };
         let read = |f: &str| std::fs::read_to_string(format!("{dir}/{f}")).unwrap();
-        let hanzi = Hanzi::new(&read("pinyin_dict.json"), &read("phrases_dict.json")).unwrap();
+        let hanzi = Hanzi::new(&read("pinyin_dict.json"), &read("phrases_dict.json"), read("dict.txt"), &read("hmm.model")).unwrap();
         let begun = std::time::Instant::now();
         let words = super::super::words::Dictionary::open(std::path::Path::new(&dir)).unwrap();
         println!("the dictionary is open after {:?}", begun.elapsed());
+        // The words of each sentence, as MeCab has them.
+        for l in read("ja.words").lines() {
+            let (t, want) = l.split_once('\t').unwrap();
+            let got = words.read(t).into_iter().map(|w| w.text).collect::<Vec<_>>().join("|");
+            if got != want {
+                println!("{t}\n  MeCab {want}\n  ours  {got}");
+            }
+        }
         for (f, sounds) in [
             ("zh.txt", &(|t: &str| hanzi.sounds(t, &|w| w.into())) as &dyn Fn(&str) -> String),
             ("ja.txt", &|t: &str| japanese(t, &words, &|w| w.into())),
         ] {
-            // Spaces say little, and words can be told apart in more than one way.
+            // Spaces say less than all the rest.
             let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-            let (mut same, mut all) = (0, 0);
+            let (mut same, mut near, mut all) = (0, 0, 0);
             for l in read(f).lines() {
                 let (t, want) = l.split_once('\t').unwrap();
                 let got = sounds(t);
-                all += 1;
-                if bare(&got) == bare(want) {
-                    same += 1;
-                } else {
+                (all, same) = (all + 1, same + (got == want) as i32);
+                near += (bare(&got) == bare(want)) as i32;
+                if got != want {
                     println!("{t}\n  theirs {want}\n  ours   {got}");
                 }
             }
-            println!("{f}: {same} of {all} sentences sound the same");
+            println!("{f}: {same} of {all} sentences are the same, and {near} but for spaces");
         }
     }
 }

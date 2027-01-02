@@ -59,10 +59,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: wapples
-      - shell: pwsh
-        run: ./tests/windows/voices.ps1 -Exe wapples.exe -Speaker ./speaker.exe -Out shots
-      - if: always()
+      - name: Take away Microsoft's runtime for C++, which a new Windows does not have
         shell: pwsh
         run: |
-          $d = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe | Select-Object -First 1
-          foreach ($f in Get-ChildItem "$env:LOCALAPPDATA/Wapples/ai" -Recurse -Include *.exe, *.dll) { "@N $($f.Name): $((& $d /nologo /dependents $f.FullName | Select-String "^\s+\S+\.(dll|drv)$" | ForEach-Object { "$_".Trim() } | Where-Object { $_ -notmatch "^(KERNEL32|USER32|ADVAPI32|SHELL32|ole32|api-ms-win-crt)" }) -join " ")" }
+          foreach ($n in "msvcp140", "vcruntime140", "vcruntime140_1") {
+            $f = "$env:SystemRoot\System32\$n.dll"; takeown /f $f | Out-Null; icacls $f /grant "*S-1-5-32-544:F" | Out-Null; Rename-Item $f "$n.away"
+          }
+          Get-ChildItem "$env:SystemRoot\System32\*140*"
+      - shell: pwsh
+        run: ./tests/windows/voices.ps1 -Exe wapples.exe -Speaker ./speaker.exe -Out shots

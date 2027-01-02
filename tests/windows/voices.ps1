@@ -1,4 +1,6 @@
-# The natural voice in every language that it speaks: it says sentences into files, and speech recognition has to understand them.
+# The natural voice in every language that it speaks: it says sentences into files, and speech recognition has to
+# understand them. In the list of sentences, each has its language before it, and after it how somebody writes it down who
+# hears it, if that is different.
 param([string]$Exe, [string]$Speaker, [string]$Out = "shots")
 . "$PSScriptRoot/lib.ps1"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8; $u8 = New-Object Text.UTF8Encoding $false
@@ -13,10 +15,11 @@ public static class Near {
 }
 '@
 $all = [IO.File]::ReadAllLines("$PSScriptRoot/voices.txt") | Where-Object { $_ }
-[IO.File]::WriteAllLines("$tmp/lines.txt", [string[]]($all | ForEach-Object { ($_ -split "\|", 2)[1] }), $u8)
+[IO.File]::WriteAllLines("$tmp/lines.txt", [string[]]($all | ForEach-Object { ($_ -split "\|")[1] }), $u8)
 $t = [Diagnostics.Stopwatch]::StartNew(); & $Speaker "$tmp/lines.txt" $tmp | Tee-Object -Variable said | ForEach-Object { "$_" }; "all of it took $([int]$t.Elapsed.TotalSeconds) s"
 Get-ChildItem $ai -Directory | ForEach-Object { "$($_.Name) $([int]((Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB" }
 Check "everything for it arrives, and is what it should be" ((Test-Path "$ai/tongues-1/complete.txt") -and (Test-Path "$ai/tongues-1/espeak/espeak-ng.exe") -and -not (Test-Path "$ai/tongues-1/unpacking"))
+Check "the engine brings Microsoft's runtime along, which a new Windows does not have" ((Test-Path "$ai/engine-*/msvcp140.dll") -and (Test-Path "$ai/engine-*/vcruntime140_1.dll")); "Windows has one of its own here: $(Test-Path "$env:SystemRoot/System32/msvcp140.dll")"
 Check "nothing is installed for that" (-not (Test-Path "$env:ProgramFiles/eSpeak NG") -and -not (Get-ItemProperty "HKLM:/SOFTWARE/Microsoft/Windows/CurrentVersion/Uninstall/*", "HKCU:/SOFTWARE/Microsoft/Windows/CurrentVersion/Uninstall/*" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match "espeak" }))
 
 # ---- What somebody hears who listens to it
@@ -24,12 +27,12 @@ $srv = (Get-ChildItem "$ai/engine-*" -Recurse -Filter llama-server.exe)[0].FullN
 $p = Start-Process $srv -ArgumentList "-m", "`"$ears/model.gguf`"", "--mmproj", "`"$ears/sound.gguf`"", "--host", "127.0.0.1", "--port", "18091", "--no-webui", "--offline", "-np", "1", "--device", "none" -WindowStyle Hidden -PassThru
 $null = Until { (curl.exe -s -m 2 "http://127.0.0.1:18091/health") -match "ok" } 60
 $marks = @{}; for ($i = 0; $i -lt $all.Count; $i++) {
-  $lang, $text = $all[$i] -split "\|", 2; $heard = (curl.exe -s -F "response_format=json" -F "file=@$tmp/$i.wav" http://127.0.0.1:18091/v1/audio/transcriptions | ConvertFrom-Json).text
-  $n = [Near]::Of($text, "$heard"); if (-not $marks[$lang]) { $marks[$lang] = @() }; $marks[$lang] += $n; "$lang $n %: $text -> $heard"
+  $lang, $text, $as = $all[$i] -split "\|"; if (-not $as) { $as = $text }; $heard = (curl.exe -s -F "response_format=json" -F "file=@$tmp/$i.wav" http://127.0.0.1:18091/v1/audio/transcriptions | ConvertFrom-Json).text
+  $n = [Near]::Of($as, "$heard"); if (-not $marks[$lang]) { $marks[$lang] = @() }; $marks[$lang] += $n; "$lang $n %: $text -> $heard"
 }
 $p | Stop-Process -Force -ErrorAction SilentlyContinue
 $names = [ordered]@{ en = "English"; fr = "French"; es = "Spanish"; it = "Italian"; pt = "Portuguese"; hi = "Hindi"; zh = "Chinese"; ja = "Japanese" }
-foreach ($l in $names.Keys) { $m = ($marks[$l] | Measure-Object -Average).Average; Check "it speaks $($names[$l]), understood at $([int]$m) %" ($m -ge 85) }
+foreach ($l in $names.Keys) { $m = ($marks[$l] | Measure-Object -Average).Average; Check "it speaks $($names[$l]), understood at $([int]$m) %" ($m -ge 90) }
 Get-Content $Log -ErrorAction SilentlyContinue | Select-String "natural voice" | ForEach-Object { "$_" }
 Finish
 exit $script:fail

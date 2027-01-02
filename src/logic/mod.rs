@@ -19,6 +19,7 @@ pub mod files;
 pub mod framing;
 pub mod fuzzy;
 pub mod grid;
+pub mod hanzi;
 pub mod icons;
 pub mod kana;
 pub mod ours;
