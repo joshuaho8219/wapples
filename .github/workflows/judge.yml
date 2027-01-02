@@ -11,9 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [small, "brave,vivaldi", "opera,vscode", "discord,slack", "spotify,thunderbird,obsidian"]
-    name: try-${{ matrix.part }}
-    runs-on: windows-latest
+        part: ["chrome,edge", "firefox,notepad,explorer"]
+        os: [windows-latest, windows-2022]
+    name: try-${{ matrix.part }}-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

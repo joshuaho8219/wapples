@@ -43,23 +43,31 @@ function Small($h, $name, $w, $d) {
   $b = New-Object System.Drawing.Bitmap ($dx + $w), ($dy + $d); $g = [System.Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc(); $ok = [V]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose(); $ms = $t.ElapsedMilliseconds; $hash = 0; for ($x = $dx + 2; $x -lt $dx + $w; $x += 7) { $hash = ($hash * 31 + $b.GetPixel($x, $dy + 20).ToArgb()) -band 0xffffff }
   "$name ${w}x$d of a window of $($f[2] - $f[0])x$($f[3] - $f[1]): $ok in $ms ms, sum $hash, at 2: $($b.GetPixel($dx + 2, $dy + 20).Name), at 10: $($b.GetPixel($dx + 10, $dy + 20).Name), at 45: $($b.GetPixel($dx + 45, $dy + 20).Name)"; $b.Dispose()
 }
-if ($Part -eq "small") {
-  foreach ($n in "chrome", "edge", "firefox") {
-    $a = Open-It $n "a" @((Page "First"), (Page "Second")); Front $a
-    foreach ($q in 1..3) { Small $a "$n" 130 40; Small $a "$n" 1100 500 }
-    Away; Small $a "$n, covered" 130 40; Small $a "$n, covered" 1100 500; Front $a; [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 2; foreach ($q in 1..3) { Small $a "$n, zoomed" 130 40; Small $a "$n, zoomed" 1920 1000 }
-    [U]::ShowWindow($a, 6) | Out-Null; Start-Sleep 2; Small $a "$n, minimized" 130 40; [U]::ShowWindow($a, 9) | Out-Null; Start-Sleep 1
-    Get-Process $(if ($n -eq "edge") { "msedge" } else { $n }) -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
-  }
-} else {
-  foreach ($n in $Part.Split(",")) {
-    $null = choco install $n -y --no-progress --limit-output --ignore-checksums 2>&1 | Out-String; "choco $n gave $LASTEXITCODE"; Get-Process | Where-Object { $_.ProcessName -match "^($n|code|chrome)" -and $_.MainWindowHandle -ne 0 } | ForEach-Object { "already there: $($_.ProcessName)" }
-    $key = @{ vscode = "Visual Studio Code"; "opera" = "Opera"; "github-desktop" = "GitHub Desktop" }[$n]; if (!$key) { $key = $n }
-    $lnk = Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:USERPROFILE\Desktop", "$env:PUBLIC\Desktop" -Recurse -Filter "*.lnk" -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match [regex]::Escape($key) } | Select-Object -First 1
-    if (!$lnk) { "no shortcut for $n"; continue }
-    $was = Any-Top; Start-Process $lnk.FullName; $null = Until { (Any-Top | Where-Object { $_ -notin $was }).Count -gt 0 } 60; Start-Sleep 12
-    $i = 0; foreach ($x in (Any-Top | Where-Object { $_ -notin $was } | Select-Object -First 2)) { $i++; "$n ${i}: class $([U]::Class($x)), title '$([U]::Text($x))'"; Front $x; Row-Of $x "$n-$i"; [U]::ShowWindow($x, 3) | Out-Null; Start-Sleep 2; Row-Of $x "$n-$i-zoomed"; [U]::ShowWindow($x, 9) | Out-Null; Start-Sleep 1 }
-    Shot "$n-all"; foreach ($x in (Any-Top | Where-Object { $_ -notin $was })) { [U]::PostMessage($x, 0x10, 0, 0) | Out-Null }; Start-Sleep 2
-  }
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class S {
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+  public struct AREA { public int L, T, R, B; }
+  [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, ref AREA r, uint f);
+  public static void Area(int l, int t, int r, int b) { AREA w; w.L = l; w.T = t; w.R = r; w.B = b; SystemParametersInfo(0x2f, 0, ref w, 2); }
 }
-Shot "all"; Finish
+"@
+function All($h) { $r = New-Object V+RECT; [V]::GetWindowRect($h, [ref]$r) | Out-Null; "window $($r.L),$($r.T),$($r.R),$($r.B) frame $([U]::Frame($h)) zoomed $([U]::IsZoomed($h)) arranged $([U]::IsWindowArranged($h))" }
+# Lower the top edge of a window by 28 pixels, and leave the bottom where it is
+function Lower($h, $by = 28) { $r = New-Object V+RECT; [V]::GetWindowRect($h, [ref]$r) | Out-Null; $ok = [S]::SetWindowPos($h, [IntPtr]::Zero, $r.L, $r.T + $by, $r.R - $r.L, $r.B - $r.T - $by, 0x4214); if (-not $ok) { "  refused" } }
+function Look($h, $name) { $f = [int[]][U]::Frame($h).Split(","); $b = New-Object System.Drawing.Bitmap 1920, 1080; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose(); $m = New-Object System.IO.MemoryStream; $q = New-Object System.Drawing.Bitmap $b, 960, 540; $q.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg); $x = [Convert]::ToBase64String($m.ToArray()); "@@IMG $name"; for ($i = 0; $i -lt $x.Length; $i += 6000) { "@@ " + $x.Substring($i, [math]::Min(6000, $x.Length - $i)) } }
+[S]::Area(0, 30, 1920, 1000); Start-Sleep 1
+$np = Start-Process notepad -PassThru; Start-Sleep 2; $np.Refresh()
+foreach ($n in $Part.Split(",")) {
+  $a = if ($n -eq "notepad") { $np.MainWindowHandle } elseif ($n -eq "explorer") { Start-Process explorer.exe $env:USERPROFILE; Start-Sleep 5; [U]::Find("CabinetWClass") } else { Open-It $n "a" @((Page "First"), (Page "Second")) }
+  "== $n"; [U]::ShowWindow($a, 9) | Out-Null; [U]::MoveWindow($a, 300, 200, 1000, 600, $true) | Out-Null; Start-Sleep 1; Front $a; "at first: $(All $a)"
+  [U]::ShowWindow($a, 3) | Out-Null; "maximized: $(All $a)"; Lower $a; "lowered at once: $(All $a)"; Start-Sleep 2; "two seconds later: $(All $a)"; Look $a "$n-lowered"
+  $f = [int[]][U]::Frame($a).Split(","); Click ($f[0] + 700) ($f[1] + 300); Start-Sleep 1; "after a click in it: $(All $a)"
+  [U]::ShowWindow($a, 6) | Out-Null; Start-Sleep 1.5; [U]::ShowWindow($a, 9) | Out-Null; Start-Sleep 1.5; "minimized and back: $(All $a)"
+  [S]::Area(0, 40, 1920, 990); Start-Sleep 2; "after another work area: $(All $a)"; [S]::Area(0, 30, 1920, 1000); Start-Sleep 2; "and the first one again: $(All $a)"
+  Lower $a; Start-Sleep 1; [U]::ShowWindow($a, 9) | Out-Null; Start-Sleep 1.5; "restored: $(All $a)"
+  [U]::SetForegroundWindow($a) | Out-Null; Start-Sleep 0.5; Chord 0x5B, 0x25; Start-Sleep 1.5; Key 0x1B; Start-Sleep 1; "snapped left: $(All $a)"; Lower $a; Start-Sleep 1; "lowered: $(All $a)"; Look $a "$n-snapped"
+  Chord 0x5B, 0x26; Start-Sleep 1.5; Key 0x1B; Start-Sleep 0.5; "Win+Up: $(All $a)"; Chord 0x5B, 0x28; Start-Sleep 1.5; Key 0x1B; "Win+Down: $(All $a)"; Chord 0x5B, 0x28; Start-Sleep 1.5; "Win+Down: $(All $a)"
+  [U]::ShowWindow($a, 9) | Out-Null; Start-Sleep 1; "in the end: $(All $a)"; [U]::PostMessage($a, 0x10, 0, 0) | Out-Null; Start-Sleep 1
+}
+Finish
