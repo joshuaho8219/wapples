@@ -576,7 +576,11 @@ impl Thinker {
                 self.talk.said.push(Said::Model(a.shown(), vec![]));
                 return Ok(());
             }
-            let calls: Vec<Call> = a.calls.iter().filter(|c| !c.name.is_empty()).cloned().collect();
+            let mut calls: Vec<Call> = a.calls.iter().filter(|c| !c.name.is_empty()).cloned().collect();
+            if guided && answers(&a.text, &calls, said) {
+                // It had to choose something, and nobody has asked for that.
+                calls.clear();
+            }
             if how.thinking && calls.is_empty() && a.text.trim().is_empty() {
                 // It has thought for as long as it may, or in circles.
                 how.thinking = false;
@@ -587,7 +591,7 @@ impl Thinker {
                 _ => None,
             });
             if calls.is_empty() || calls.len() == 1 && answered.is_some() {
-                let t = answered.unwrap_or(a.text);
+                let t = answered.unwrap_or(a.text).trim().to_string();
                 if t.trim().is_empty() && before.is_empty() {
                     return Err("The model had nothing to say".into());
                 }

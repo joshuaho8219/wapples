@@ -840,8 +840,8 @@ pub fn risk(d: &Deed) -> Option<String> {
     })
 }
 
-/// Whether somebody has asked for what a model is about to make. Small ones write a document or a note now and then when
-/// they do not know what else to do, or because they have just done so.
+/// Whether somebody has asked for what a model is about to do. Small ones write a document or a note now and then when
+/// they do not know what else to do, or because they have just done so, and look at a clock to say what a capital is.
 pub fn asked_for(d: &Deed, said: &str) -> bool {
     const WRITING: [&str; 10] = ["write", "draft", "compose", "type", "jot", "save", "create", "prepare", "keep", "put"];
     const THINGS: [&str; 34] = [
@@ -932,16 +932,77 @@ pub fn asked_for(d: &Deed, said: &str) -> bool {
         Deed::Note(_) => &["remember", "remind", "forget", "down", "record"],
         Deed::Mail(..) => &["reply", "answer", "send", "invite"],
         Deed::Screenshot => &["screenshot", "screenshots", "picture", "photo", "capture", "shot", "snapshot", "image"],
+        Deed::Time(_) => &["time", "times", "clock", "hour", "hours", "o'clock", "late", "early", "zone", "now"],
+        Deed::Status => &[
+            "pc",
+            "computer",
+            "laptop",
+            "machine",
+            "system",
+            "windows",
+            "battery",
+            "charge",
+            "charging",
+            "power",
+            "memory",
+            "ram",
+            "disk",
+            "storage",
+            "space",
+            "drive",
+            "processor",
+            "cpu",
+            "fan",
+            "slow",
+            "fast",
+            "busy",
+            "running",
+            "network",
+            "internet",
+            "wifi",
+            "wi",
+            "connected",
+            "online",
+            "offline",
+            "volume",
+            "sound",
+            "loud",
+        ],
         _ => return true,
     };
+    let writes = matches!(d, Deed::Document(..) | Deed::Note(_) | Deed::Mail(..));
     let words = words(said);
     // "The letter" and "my shopping list" are there already.
     let there = |i: usize| words[i.saturating_sub(2)..i].iter().any(|w| ["the", "this", "that", "my", "these"].contains(&w.as_str()));
     let hint = |i: usize| {
         let w = words[i].as_str();
-        more.contains(&w) || *d != Deed::Screenshot && (WRITING.contains(&w) || THINGS.contains(&w) && !there(i))
+        more.contains(&w) || writes && (WRITING.contains(&w) || THINGS.contains(&w) && !there(i))
     };
     (0..words.len()).any(hint) || !begins(&words, &ELSE)
+}
+
+/// Whether a model has already said what there is to say, before it chose a tool because it had to. Most say there that
+/// they cannot do something, and then choose the right one.
+pub fn answers(text: &str, calls: &[Call], said: &str) -> bool {
+    const CANNOT: [&str; 14] = [
+        "i can't",
+        "i cannot",
+        "i can not",
+        "i don't",
+        "i do not",
+        "i'm sorry",
+        "i am sorry",
+        "sorry",
+        "i'm unable",
+        "i am unable",
+        "i'm not",
+        "unfortunately",
+        "please",
+        "to ",
+    ];
+    let low = text.trim().to_lowercase().replace('\u{2019}', "'");
+    let stray = |c: &Call| deed(c).is_ok_and(|d| !asked_for(&d, said));
+    !low.is_empty() && !CANNOT.iter().any(|c| low.starts_with(c)) && !calls.is_empty() && calls.iter().all(stray)
 }
 
 /// Whether somebody wants to get at something that is there already.
@@ -1111,6 +1172,12 @@ mod tests {
             (Deed::Screenshot, "what do you think of this?", false),
             (Deed::Screenshot, "can you take a picture of the screen?", true),
             (Deed::Timer(60, String::new()), "what do you think of this?", true),
+            (Deed::Time("Paris".into()), "what is the capital of France?", false),
+            (Deed::Time("Tokyo".into()), "what time is it in Tokyo?", true),
+            (Deed::Time("Tokyo".into()), "is it late in Tokyo?", true),
+            (Deed::Status, "who wrote Romeo and Juliet?", false),
+            (Deed::Status, "why is my computer so slow?", true),
+            (Deed::Status, "how much battery do I have left?", true),
         ] {
             assert_eq!(asked_for(&d, said), want, "{said}");
         }
@@ -1118,6 +1185,13 @@ mod tests {
             assert!(d.is_none_or(|d| asked_for(&d, q)), "{q}");
         }
         assert!(looks_for("Can you find the chronicle?") && !looks_for("translate this into German"));
+        // An answer counts if the tool that came with it has nothing to do with the question.
+        let paris = [Deed::Time("Paris".into()).call("1")];
+        assert!(answers("Paris is the capital of France.", &paris, "what is the capital of France?"));
+        assert!(!answers("It is noon in Paris.", &paris, "what time is it in Paris?"));
+        assert!(!answers("I can\u{2019}t look that up.", &paris, "what is the capital of France?"));
+        assert!(!answers("", &paris, "what is the capital of France?"));
+        assert!(!answers("I will open it.", &[Deed::App("Paint".into()).call("1")], "what about Paint?"));
     }
 
     #[test]
@@ -1492,7 +1566,7 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
             t.user("It is Friday, January 1, 2027, 1:05 PM.", q);
             let (a, s) = ask(&t);
             time.push(s);
-            let got = a.calls.first().and_then(|c| deed(c).ok());
+            let got = a.calls.first().filter(|_| !answers(&a.text, &a.calls, q)).and_then(|c| deed(c).ok());
             let (got, text) = match got {
                 Some(Deed::Say(t)) => (None, t),
                 got => (got, a.text.clone()),
