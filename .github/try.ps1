@@ -1,8 +1,8 @@
 # For now: what is at the left end of browsers' title rows, how to get at it while something covers it, and whether a click can be handed on.
 param([string]$Out = "shots"); $Exe = "$PSScriptRoot/try.ps1"
 . "$PSScriptRoot/../tests/windows/lib.ps1"
-Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms, System.Drawing.Common, System.Drawing.Primitives, System.Windows.Forms.Primitives, System.ComponentModel.Primitives, System.Collections @"
-using System; using System.Drawing; using System.Runtime.InteropServices;
+Add-Type @"
+using System; using System.Runtime.InteropServices;
 public static class V {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -13,7 +13,6 @@ public static class V {
   [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr t, ref PROPS p);
   public struct RECT { public int L, T, R, B; } public struct POINT { public int X, Y; }
   [StructLayout(LayoutKind.Sequential)] public struct PROPS { public uint flags; public RECT dst, src; public byte opacity; [MarshalAs(UnmanagedType.Bool)] public bool visible; [MarshalAs(UnmanagedType.Bool)] public bool client; }
-  public static Bitmap Print(IntPtr h, out double ms) { RECT r; GetWindowRect(h, out r); var b = new Bitmap(r.R - r.L, r.B - r.T); var w = System.Diagnostics.Stopwatch.StartNew(); using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); PrintWindow(h, dc, 2); g.ReleaseHdc(dc); } ms = w.Elapsed.TotalMilliseconds; return b; }
   public static void Click(IntPtr h, int x, int y) { POINT p; p.X = x; p.Y = y; ScreenToClient(h, ref p); IntPtr l = (IntPtr)((p.Y << 16) | (p.X & 0xffff)); PostMessage(h, 0x200, IntPtr.Zero, l); PostMessage(h, 0x201, (IntPtr)1, l); PostMessage(h, 0x202, IntPtr.Zero, l); }
   public static int Hit(IntPtr h, int x, int y) { IntPtr r; SendMessageTimeout(h, 0x84, IntPtr.Zero, (IntPtr)((y << 16) | (x & 0xffff)), 2, 200, out r); return (int)r; }
 }
@@ -30,10 +29,11 @@ function Tops { foreach ($cl in "Chrome_WidgetWin_1", "MozillaWindowClass", "Chr
 $rows = @()
 # The row at the top of a window, as the window itself has it, whatever is in front of it
 function Row-Of($h, $name) {
-  $ms = 0.0; $b = [V]::Print($h, [ref]$ms); $f = [int[]][U]::Frame($h).Split(","); $r = New-Object V+RECT; [V]::GetWindowRect($h, [ref]$r) | Out-Null; $dx = $f[0] - $r.L; $dy = $f[1] - $r.T
+  $r = New-Object V+RECT; [V]::GetWindowRect($h, [ref]$r) | Out-Null; $b = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [System.Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc(); $sw = [Diagnostics.Stopwatch]::StartNew(); $ok = [V]::PrintWindow($h, $dc, 2); $ms = $sw.Elapsed.TotalMilliseconds; $g.ReleaseHdc($dc); $g.Dispose()
+  $f = [int[]][U]::Frame($h).Split(","); $r = New-Object V+RECT; [V]::GetWindowRect($h, [ref]$r) | Out-Null; $dx = $f[0] - $r.L; $dy = $f[1] - $r.T
   $w = [math]::Min(620, $f[2] - $f[0] - 300); $o = New-Object System.Drawing.Bitmap ($w + 300), 48; $g = [System.Drawing.Graphics]::FromImage($o)
   $g.DrawImage($b, (New-Object System.Drawing.Rectangle 0, 0, $w, 48), (New-Object System.Drawing.Rectangle $dx, $dy, $w, 48), [System.Drawing.GraphicsUnit]::Pixel); $g.DrawImage($b, (New-Object System.Drawing.Rectangle $w, 0, 300, 48), (New-Object System.Drawing.Rectangle ($f[2] - $r.L - 300), $dy, 300, 48), [System.Drawing.GraphicsUnit]::Pixel); $g.Dispose(); $b.Dispose()
-  $script:rows += , @($name, $o); "$name frame $($f -join ',') printed in $([math]::Round($ms, 1)) ms; hits at 18: $([V]::Hit($h, $f[0] + 18, $f[1] + 18)), 42: $([V]::Hit($h, $f[0] + 42, $f[1] + 18)), 60: $([V]::Hit($h, $f[0] + 60, $f[1] + 18)), 100: $([V]::Hit($h, $f[0] + 100, $f[1] + 18))"
+  $script:rows += , @($name, $o); "$name frame $($f -join ',') printed $ok in $([math]::Round($ms, 1)) ms; hits at 18: $([V]::Hit($h, $f[0] + 18, $f[1] + 18)), 42: $([V]::Hit($h, $f[0] + 42, $f[1] + 18)), 60: $([V]::Hit($h, $f[0] + 60, $f[1] + 18)), 100: $([V]::Hit($h, $f[0] + 100, $f[1] + 18))"
 }
 foreach ($n in "chrome", "edge") {
   $a = Open-It $n "a" @((Page "First page of all"), (Page "Second"), (Page "Third")); [U]::SetForegroundWindow($a) | Out-Null; Start-Sleep 1; Row-Of $a "$n third of 3 in use"
