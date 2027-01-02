@@ -225,8 +225,6 @@ function Drag($x0, $y0, $x1, $y1, $steps = 24, [switch]$Hold, [scriptblock]$Each
   if (-not $Hold) { [U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150 }
 }
 function Rect($h) { ,([int[]]([U]::Frame($h).Split(","))) }
-# Some test machines greet everybody with a message about their paging file
-$x = [U]::Titled("System Properties"); if ($x -ne [IntPtr]::Zero) { [U]::PostMessage($x, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
 # Where the menu bar ends, and where windows may begin: below the bar that some of them have on top
 $Bar = 30; $Top = 58
 # Middle of a round button (0 close, 1 minimise, 2 zoom) on a window's strip

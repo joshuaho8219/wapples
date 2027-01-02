@@ -5,6 +5,9 @@ param([string]$Exe, [string]$Out = "shots", [string]$Mind = "qwen-2b")
 # Where Microsoft's runtime has been taken away, it must not turn up in the folder of some other program either
 if (-not (Test-Path "$env:SystemRoot/System32/msvcp140.dll")) { $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0" }
 
+# Some test machines greet everybody with a message about their paging file. Closing it would open the settings for that
+$x = [U]::Titled("System Properties"); if ($x -ne [IntPtr]::Zero) { [U]::ShowWindow($x, 0) | Out-Null }
+
 # ---- The first time
 Start-With ""
 Chord 0x5B, 0x10, 0x86; Start-Sleep 2; Check "the Copilot key is left alone as long as there is no Qwen" (-not (Open-Panel))
