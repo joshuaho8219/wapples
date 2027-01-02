@@ -1,0 +1,16 @@
+# For now: how much memory the natural voice takes.
+name: judge
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/judge.yml", ".github/try.ps1"]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./.github/try.ps1
