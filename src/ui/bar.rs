@@ -913,7 +913,7 @@ impl Bar {
                 What::App => c.text(&cell.text, r, BOLD, ink),
                 What::Clock => c.text(&cell.text, r, CLOCK, ink),
                 What::Search => c.symbol(Sym::Search, mid(16.5), ink),
-                What::Qwen => c.symbol(Sym::Spark, mid(17.5), ink),
+                What::Qwen => c.symbol(Sym::Qwen, mid(17.5), ink),
                 What::Control => c.symbol(Sym::Controls, mid(17.5), ink),
                 What::TrayMore => c.symbol(if self.tray_open { Sym::Right } else { Sym::Left }, mid(12.0), ink.alpha(0.8)),
                 What::Keyboard => {

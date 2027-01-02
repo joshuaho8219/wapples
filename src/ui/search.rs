@@ -276,7 +276,7 @@ impl Search {
                 v.push(Hit {
                     title: format!("Ask Qwen “{q}”"),
                     detail: "On this PC".into(),
-                    look: Look::Symbol(Sym::Spark, hex(0x6a5cf0)),
+                    look: Look::Symbol(Sym::Qwen, hex(0x6a5cf0)),
                     act: Act::Do(Cmd::Assistant(format!("ask:{}", crate::logic::text::hex(&q)))),
                     score: 0,
                 });

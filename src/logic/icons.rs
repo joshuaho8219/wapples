@@ -267,11 +267,12 @@ pub fn app(icon: Icon, size: u32, look: Look) -> Pixels {
         Icon::Calendar => calendar(&mut a, look),
         Icon::Qwen => {
             ground(&mut a, look, 0x8f7bff, 0x3b46e0, 0x3a3486, 0x151a4e);
-            // A large star and a small one, as if something was about to happen.
-            let big = a.path("M45 20c3.400 20.500 13.500 30.600 34 34c-20.500 3.400-30.600 13.500-34 34c-3.400-20.500-13.500-30.600-34-34c20.500-3.400 30.600-13.500 34-34z");
-            raised(&mut a, &big, down(20.0, hex(0xffffff), 88.0, hex(0xd9dcff)));
-            let small = a.path("M76 11c1.300 7.800 5.200 11.700 13 13c-7.800 1.300-11.700 5.200-13 13c-1.300-7.800-5.200-11.700-13-13c7.800-1.300 11.700-5.200 13-13z");
-            raised(&mut a, &small, WHITE);
+            // The symbol of those who make the model.
+            a.grid(15.5, 15.5, 2.875, |a| {
+                let logo = a.path(Sym::Qwen.paths().1);
+                a.shadow(&logo, 0.5, 0.7, BLACK.alpha(0.24));
+                a.fill(&logo, down(1.0, hex(0xffffff), 23.0, hex(0xe2e1ff)));
+            });
         }
         Icon::Mail => {
             ground(&mut a, look, 0x56b9fb, 0x1467e8, 0x25568f, 0x122c52);
