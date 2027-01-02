@@ -26,36 +26,30 @@ function Open-It($n, $tag, $pages, $more = @()) {
   $was = Tops; Start-Process $exe[$n] -ArgumentList ($c | ForEach-Object { if ($_ -match " ") { "`"$_`"" } else { $_ } }); $null = Until { (Tops | Where-Object { $_ -notin $was }).Count -gt 0 } 30; Start-Sleep 5; Tops | Where-Object { $_ -notin $was } | Select-Object -First 1
 }
 function Tops { foreach ($cl in "Chrome_WidgetWin_1", "MozillaWindowClass", "Chrome_WidgetWin_2") { $x = [IntPtr]::Zero; while (($x = [U]::FindWindowEx([IntPtr]::Zero, $x, $cl, [NullString]::Value)) -ne [IntPtr]::Zero) { if ([U]::IsWindowVisible($x)) { $x } } } }
-$rows = @()
-# The row at the top of a window, as the window itself has it, whatever is in front of it
-function Row-Of($h, $name) {
-  $r = New-Object V+RECT; [V]::GetWindowRect($h, [ref]$r) | Out-Null; $b = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [System.Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc(); $sw = [Diagnostics.Stopwatch]::StartNew(); $ok = [V]::PrintWindow($h, $dc, 2); $ms = $sw.Elapsed.TotalMilliseconds; $g.ReleaseHdc($dc); $g.Dispose()
-  $f = [int[]][U]::Frame($h).Split(","); $r = New-Object V+RECT; [V]::GetWindowRect($h, [ref]$r) | Out-Null; $dx = $f[0] - $r.L; $dy = $f[1] - $r.T
-  $w = [math]::Min(620, $f[2] - $f[0] - 300); $o = New-Object System.Drawing.Bitmap ($w + 300), 48; $g = [System.Drawing.Graphics]::FromImage($o)
-  $g.DrawImage($b, (New-Object System.Drawing.Rectangle 0, 0, $w, 48), (New-Object System.Drawing.Rectangle $dx, $dy, $w, 48), [System.Drawing.GraphicsUnit]::Pixel); $g.DrawImage($b, (New-Object System.Drawing.Rectangle $w, 0, 300, 48), (New-Object System.Drawing.Rectangle ($f[2] - $r.L - 300), $dy, 300, 48), [System.Drawing.GraphicsUnit]::Pixel); $g.Dispose(); $b.Dispose()
-  $script:rows += , @($name, $o); "$name frame $($f -join ',') printed $ok in $([math]::Round($ms, 1)) ms; hits at 18: $([V]::Hit($h, $f[0] + 18, $f[1] + 18)), 42: $([V]::Hit($h, $f[0] + 42, $f[1] + 18)), 60: $([V]::Hit($h, $f[0] + 60, $f[1] + 18)), 100: $([V]::Hit($h, $f[0] + 100, $f[1] + 18))"
+# The row at the top of a window, as the window itself has it, without losing anything: 260 pixels at the left, 160 at the right
+function Row-Of($h, $name, $k = 1) {
+  $r = New-Object V+RECT; [V]::GetWindowRect($h, [ref]$r) | Out-Null; $b = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [System.Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc(); $ok = [V]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose()
+  $f = [int[]][U]::Frame($h).Split(","); $dx = $f[0] - $r.L; $dy = $f[1] - $r.T; $a = [int](260 * $k); $e = [int](160 * $k); $t = [int](60 * $k); $o = New-Object System.Drawing.Bitmap ($a + $e), $t; $g = [System.Drawing.Graphics]::FromImage($o)
+  $g.DrawImage($b, (New-Object System.Drawing.Rectangle 0, 0, $a, $t), (New-Object System.Drawing.Rectangle $dx, $dy, $a, $t), [System.Drawing.GraphicsUnit]::Pixel); $g.DrawImage($b, (New-Object System.Drawing.Rectangle $a, 0, $e, $t), (New-Object System.Drawing.Rectangle ($f[2] - $r.L - $e), $dy, $e, $t), [System.Drawing.GraphicsUnit]::Pixel); $g.Dispose(); $b.Dispose()
+  $m = New-Object System.IO.MemoryStream; $o.Save($m, [System.Drawing.Imaging.ImageFormat]::Png); $o.Dispose(); $x = [Convert]::ToBase64String($m.ToArray()); "@@IMG $name"; for ($q = 0; $q -lt $x.Length; $q += 6000) { "@@ " + $x.Substring($q, [math]::Min(6000, $x.Length - $q)) }
+  "$name printed $ok, frame $($f -join ','); hits $((4, 12, 20, 30, 38, 44, 52, 60, 70 | ForEach-Object { [V]::Hit($h, $f[0] + [int]($_ * $k), $f[1] + [int](18 * $k)) }) -join ' ')"
 }
+function Pin($h) { $f = [int[]][U]::Frame($h).Split(","); Click ($f[0] + 90) ($f[1] + 20) -Right; Start-Sleep 1.2; Write-Keys "p"; Start-Sleep 1.5 }
+function Front($h) { [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1; Move-To 1500 900; Start-Sleep -Milliseconds 400 }
+function Away { [U]::SetForegroundWindow([U]::Find("Progman")) | Out-Null; $null = Start-Process notepad; Start-Sleep 2 }
 foreach ($n in "chrome", "edge") {
-  $a = Open-It $n "a" @((Page "First page of all"), (Page "Second"), (Page "Third")); [U]::SetForegroundWindow($a) | Out-Null; Start-Sleep 1; Row-Of $a "$n third of 3 in use"
-  Write-Keys "^1"; Start-Sleep 1; Row-Of $a "$n first of 3 in use"
-  # A click handed on, while the pointer is elsewhere
-  $f = [int[]][U]::Frame($a).Split(","); Move-To 1500 900; $was = Tops; [V]::Click($a, $f[0] + 18, $f[1] + 18); Start-Sleep 2; "$n after the click: new windows $((Tops | Where-Object { $_ -notin $was } | ForEach-Object { "$([U]::Class($_)) $([U]::Frame($_)) '$([U]::Text($_))'" }) -join '; ')"; Shot "$n-clicked"; Write-Keys "{ESC}"; Start-Sleep 1
-  [V]::Click($a, $f[0] + 400, $f[1] + 18); Start-Sleep 1; "$n title after a click on another tab: $([U]::Text($a))"
-  [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 1.5; Row-Of $a "$n maximized"; [U]::ShowWindow($a, 9) | Out-Null
-  $b = Open-It $n "b" (1..24 | ForEach-Object { Page "Page number $_" }); Row-Of $b "$n 24 tabs"; Row-Of $a "$n not in front"
-  $c = Open-It $n "c" @((Page "Pinned"), (Page "Second"), (Page "Third")) @("--pinned-tab-count=1"); [U]::SetForegroundWindow($c) | Out-Null; Start-Sleep 1; Row-Of $c "$n pinned by switch"
-  # By hand: the menu of the first tab
-  $f = [int[]][U]::Frame($c).Split(","); Click ($f[0] + 90) ($f[1] + 20) -Right; Start-Sleep 1.5; Shot "$n-tab-menu"; Write-Keys "p"; Start-Sleep 1.5; Row-Of $c "$n pinned by hand"
-  $d = Open-It $n "d" @((Page "First page of all"), (Page "Second")) @("--force-dark-mode"); [U]::SetForegroundWindow($d) | Out-Null; Start-Sleep 1; Row-Of $d "$n dark"
-  # A live copy of its left end in a window of ours
-  $form = New-Object System.Windows.Forms.Form; $form.FormBorderStyle = "None"; $form.StartPosition = "Manual"; $form.TopMost = $true; $form.ShowInTaskbar = $false; $form.Bounds = New-Object System.Drawing.Rectangle 1500, 700, 72, 38; $form.Show()
-  $t = [IntPtr]::Zero; $e = [V]::DwmRegisterThumbnail($form.Handle, $d, [ref]$t); $p = New-Object V+PROPS; $p.flags = 1 + 2 + 4 + 8; $p.dst.R = 72; $p.dst.B = 38; $r = New-Object V+RECT; [V]::GetWindowRect($d, [ref]$r) | Out-Null; $g = [int[]][U]::Frame($d).Split(","); $p.src.L = $g[0] - $r.L; $p.src.T = $g[1] - $r.T; $p.src.R = $p.src.L + 72; $p.src.B = $p.src.T + 38; $p.opacity = 255; $p.visible = $true
-  "$n live copy: $e $([V]::DwmUpdateThumbnailProperties($t, [ref]$p))"; foreach ($i in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 60 }; Shot "$n-copy"; $form.Close()
+  $own = if ($n -eq "edge") { "edge" } else { "chrome" }
+  $a = Open-It $n "a" @("${own}://version", (Page "Second"), (Page "Third")); Front $a; Row-Of $a "$n-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $a "$n-two"; Away; Row-Of $a "$n-two-behind"; Front $a; Write-Keys "^1"; Start-Sleep 1; Away; Row-Of $a "$n-one-behind"; Front $a
+  [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 1.5; Row-Of $a "$n-one-zoomed"; Write-Keys "^2"; Start-Sleep 1; Row-Of $a "$n-two-zoomed"; [U]::ShowWindow($a, 9) | Out-Null; Start-Sleep 1
+  Write-Keys "^1"; Start-Sleep 1; Pin $a; Front $a; Row-Of $a "$n-pinned-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $a "$n-pinned-two"; $f = [int[]][U]::Frame($a).Split(","); Click ($f[0] + 150) ($f[1] + 20) -Right; Start-Sleep 1.2; Write-Keys "p"; Start-Sleep 1.5; Front $a; Write-Keys "^3"; Start-Sleep 1; Row-Of $a "$n-pinned-both"
+  $b = Open-It $n "b" (1..24 | ForEach-Object { Page "Page number $_" }); Front $b; Row-Of $b "$n-many-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $b "$n-many-two"
+  $e = Open-It $n "e" (1..12 | ForEach-Object { Page "Page number $_" }); Front $e; Row-Of $e "$n-dozen-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $e "$n-dozen-two"
+  $d = Open-It $n "d" @("${own}://version", (Page "Second")) @("--force-dark-mode", "--force-device-scale-factor=1.5"); if ($d) { Front $d; Row-Of $d "$n-dark-large" 1.5; Write-Keys "^2"; Start-Sleep 1; Row-Of $d "$n-dark-large-two" 1.5 }
   Get-Process $(if ($n -eq "edge") { "msedge" } else { $n }) -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 }
-$a = Open-It "firefox" "a" @((Page "First page of all"), (Page "Second"), (Page "Third")); if ($a) { [U]::SetForegroundWindow($a) | Out-Null; [U]::MoveWindow($a, 60, 60, 1100, 500, $true) | Out-Null; Start-Sleep 2; Row-Of $a "firefox"; Write-Keys "^1"; Start-Sleep 1; Row-Of $a "firefox first in use"; $f = [int[]][U]::Frame($a).Split(","); [V]::Click($a, $f[0] + 400, $f[1] + 18); Start-Sleep 1; "firefox title after a click on another tab: $([U]::Text($a))"; [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 1.5; Row-Of $a "firefox maximized" }
-# All rows on one sheet, twice as large
-$sheet = New-Object System.Drawing.Bitmap 1880, (128 * $rows.Count); $g = [System.Drawing.Graphics]::FromImage($sheet); $g.Clear([System.Drawing.Color]::SlateGray); $g.InterpolationMode = "NearestNeighbor"; $y = 0; $font = New-Object System.Drawing.Font "Segoe UI", 12
-foreach ($r in $rows) { $g.DrawString($r[0], $font, [System.Drawing.Brushes]::White, 4, $y + 2); $g.DrawImage($r[1], 10, $y + 26, $r[1].Width * 2, 96); $y += 128 }
-$g.Dispose(); $half = [int]($rows.Count / 2); foreach ($i in 0, 1) { $b = $sheet.Clone((New-Object System.Drawing.Rectangle 0, ($i * $half * 128), 1880, ([math]::Min($half, $rows.Count - $i * $half) * 128)), $sheet.PixelFormat); $b.Save("$Out/rows-$i.png"); $b.Dispose() }
-Finish
+$a = Open-It "firefox" "a" @("about:preferences", "about:support", (Page "Third")); if ($a) {
+  [U]::MoveWindow($a, 60, 60, 1100, 500, $true) | Out-Null; Start-Sleep 2; Front $a; Write-Keys "^1"; Start-Sleep 1; Row-Of $a "firefox-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $a "firefox-two"; Away; Row-Of $a "firefox-two-behind"; Front $a; [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 1.5; Row-Of $a "firefox-two-zoomed"; Write-Keys "^1"; Start-Sleep 1; Row-Of $a "firefox-one-zoomed"
+  [U]::ShowWindow($a, 9) | Out-Null; Start-Sleep 1; Pin $a; Front $a; Row-Of $a "firefox-pinned"; [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 1.5; Row-Of $a "firefox-pinned-zoomed"; Shot "firefox" }
+Start-Process explorer.exe $env:USERPROFILE; Start-Sleep 5; $x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { Front $x; Row-Of $x "explorer" }
+if (Get-Command wt.exe -ErrorAction SilentlyContinue) { Start-Process wt.exe; Start-Sleep 6; $x = [U]::Find("CASCADIA_HOSTING_WINDOW_CLASS"); if ($x -ne [IntPtr]::Zero) { Front $x; Row-Of $x "terminal" } }
+Shot "all"; Finish
