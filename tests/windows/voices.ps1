@@ -3,6 +3,8 @@
 # hears it, if that is different.
 param([string]$Exe, [string]$Speaker, [string]$Out = "shots")
 . "$PSScriptRoot/lib.ps1"
+# Where Microsoft's runtime has been taken away, it must not turn up in the folder of some other program either
+if (-not (Test-Path "$env:SystemRoot/System32/msvcp140.dll")) { $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0" }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8; $u8 = New-Object Text.UTF8Encoding $false
 $ai = "$env:LOCALAPPDATA/Wapples/ai"; $tmp = "$env:TEMP/voices"; Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue; New-Item $tmp -ItemType Directory -Force | Out-Null
 Add-Type -TypeDefinition @'
@@ -33,8 +35,9 @@ $marks = @{}; for ($i = 0; $i -lt $all.Count; $i++) {
 $p | Stop-Process -Force -ErrorAction SilentlyContinue
 $names = [ordered]@{ en = "English"; fr = "French"; es = "Spanish"; it = "Italian"; pt = "Portuguese"; hi = "Hindi"; zh = "Chinese"; ja = "Japanese"; mix = "English with words of other languages in it" }
 foreach ($l in $names.Keys) { $m = ($marks[$l] | Measure-Object -Average).Average; Check "it speaks $($names[$l]), understood at $([int]$m) %" ($m -ge 90) }
-# German, Russian and Korean, for which there is no voice here at all
-$m = ($marks["plain"] | Measure-Object -Average).Average; Check "other languages get a plain voice where Windows has none, understood at $([int]$m) %" ($m -ge 60)
+# There is no voice here for any other language. German is understood even in the plain one, and the rest is to be heard at least
+$m = ($marks["plain"] | Measure-Object -Average).Average; Check "German in a plain voice where Windows has none, understood at $([int]$m) %" ($m -ge 90)
+Check "nothing stays silent" (@(0..($all.Count - 1) | Where-Object { -not (Test-Path "$tmp/$_.wav") -or (Get-Item "$tmp/$_.wav").Length -lt 40000 }).Count -eq 0)
 Get-Content $Log -ErrorAction SilentlyContinue | Select-String "natural voice", "espeak-ng", "speaks with" | ForEach-Object { "$_" }
 Finish
 exit $script:fail

@@ -2,6 +2,8 @@
 # one of Windows' voices does, into a file that takes the place of the microphone.
 param([string]$Exe, [string]$Out = "shots", [string]$Mind = "qwen-2b")
 . "$PSScriptRoot/qwen.ps1"
+# Where Microsoft's runtime has been taken away, it must not turn up in the folder of some other program either
+if (-not (Test-Path "$env:SystemRoot/System32/msvcp140.dll")) { $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0" }
 
 # ---- The first time
 Start-With ""
@@ -20,6 +22,7 @@ $null = Until { Test-Path "$ai/warm/*.bin" } 10; Check "and does not have to rea
 
 # ---- What needs no thought
 $a = Ask "set a timer for 3 minutes" 20; Check "it sets a timer" (@((Kept "clock").timers | ForEach-Object { $_.length }) -contains 180000)
+$a = Ask "stop the timer" 20; Check "and stops it again" (Until { @((Kept "clock").timers | ForEach-Object { $_.length }) -notcontains 180000 } 5)
 $a = Ask "volume 30" 20; $b = Ask "what is 17.5 percent of 1280" 20; Check "it calculates" ($b -match "224")
 $a = Ask "turn on dark mode" 20; $d = (Get-ItemProperty "HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize").AppsUseLightTheme; Check "it switches to dark mode" ($d -eq 0); Start-Sleep 1; Cam "04-dark"
 $null = Ask "light mode" 20; $a = Ask "open calculator" 30; Check "it opens an app" (Until { (App "calculator") -ne [IntPtr]::Zero } 10); if ((App "calculator") -ne [IntPtr]::Zero) { Close-It (App "calculator") }

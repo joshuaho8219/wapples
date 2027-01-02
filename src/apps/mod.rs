@@ -451,6 +451,7 @@ impl Host {
         self.cx.cfg = Settings::load(&settings_path());
         self.cx.gpu.set_font(self.cx.cfg.font);
         self.cx.read_theme();
+        qwen::reloaded(&self.cx.cfg.assistant);
         for w in &mut self.wins {
             w.see_cap(&self.cx);
             w.app.reloaded(&mut self.cx);

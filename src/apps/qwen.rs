@@ -114,6 +114,21 @@ pub fn quit() {
     HOME.with(|h| h.borrow_mut().take());
 }
 
+/// Some settings have changed. That counts for what is going on without a panel too.
+pub fn reloaded(new: &Assistant) {
+    with(|h| {
+        if (&new.voice, new.pace) != (&h.how.voice, h.how.pace) {
+            h.voice = None;
+        }
+        let mind = engine::mind(&new.mind).part.id;
+        if new.mind != h.how.mind && h.mind != mind {
+            h.mind = mind;
+            h.brain.tell(Order::Use(mind.into()));
+        }
+        h.how = new.clone();
+    });
+}
+
 /// Whether the process has to stay although there is no window.
 pub fn stays() -> bool {
     with(|h| h.awake || h.fetching.is_some()).unwrap_or(false)
@@ -1364,16 +1379,6 @@ impl App for Qwen {
                 self.request(what);
             }
         }
-    }
-
-    fn reloaded(&mut self, cx: &mut Ctx) {
-        with(|h| {
-            let new = cx.cfg.assistant.clone();
-            if (&new.voice, new.pace) != (&h.how.voice, h.how.pace) {
-                h.voice = None;
-            }
-            h.how = new;
-        });
     }
 
     fn ending(&mut self) {
