@@ -101,7 +101,9 @@ $b = [IO.File]::ReadAllBytes($f); Check "and saves it in the same encoding, with
 Check "the menu bar has its menus" ((Cell "File") -gt 0 -and (Cell "Format") -gt 0)
 Chord 0x11, 0x46; Start-Sleep 0.3; Write-Keys "line"; Start-Sleep 0.6; Shot "11-find"; Key 0x1B; Start-Sleep 0.2
 Write-Keys "unsaved"; Start-Sleep 2.2; $tp = Get-Process -Id (Pid-Of $t); "TextEdit: $(Memory $tp)"; $c = Spent $tp; Start-Sleep 4; "$(Since $tp $c) ms of CPU in 4 s with a blinking caret"
-$tp | Stop-Process -Force; Start-Sleep 1; $t = Open-App "textedit"; Start-Sleep 0.5; Shot "12-draft"
+$tp | Stop-Process -Force; Start-Sleep 1; "hello" | Set-Content "$docs\other.txt"; Ask-For "textedit" "$docs\other.txt"
+$ok = Until { @([U]::All("WapplesApp.textedit")).Count -eq 2 -and [U]::Text([U]::GetForegroundWindow()) -eq "other.txt" } 10; Start-Sleep 0.7; Shot "11b-other"; $n = [U]::Text([U]::GetForegroundWindow()); "in front of $(@([U]::All("WapplesApp.textedit")).Count) windows: $n"
+Check "what is opened after a crash is in front of what was not saved" ($ok -and $n -eq "other.txt"); Get-Process -Id (Pid-Of (App "textedit")) | Stop-Process -Force; Start-Sleep 1; $t = Open-App "textedit"; Start-Sleep 0.5; Shot "12-draft"
 Check "after a crash, what was not saved is back" ([U]::Text($t) -eq "letter.txt" -and (Get-ChildItem "$env:APPDATA/Wapples/TextEdit").Count -eq 1)
 Close-It $t; Shot "13-save-question"; Check "it asks before closing" ((App "textedit") -ne [IntPtr]::Zero); Hit "letter.txt" "Don’t Save"; Check "and then closes" (Until { (App "textedit") -eq [IntPtr]::Zero } 4)
 Check "without touching the file, or leaving anything behind" ([IO.File]::ReadAllText($f).EndsWith("third line") -and -not (Get-ChildItem "$env:APPDATA/Wapples/TextEdit" -ErrorAction SilentlyContinue))

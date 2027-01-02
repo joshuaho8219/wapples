@@ -188,6 +188,7 @@ impl TextEdit {
         t.dress();
         // Whatever was not saved the last time comes back, each in a window of its own.
         let mut left = left_behind();
+        let asked = what;
         let mut what = what.to_string();
         // That may well be the file that was asked for.
         let of = |l: &PathBuf| read_draft(l).is_some_and(|d| d.path.eq_ignore_ascii_case(&what));
@@ -196,6 +197,10 @@ impl TextEdit {
         }
         for l in left {
             cx.cmd(Cmd::Another(format!("draft:{}", l.display())));
+            if !asked.is_empty() {
+                // What was asked for stays in front of them.
+                cx.cmd(Cmd::Another(asked.to_string()));
+            }
         }
         if let Some(d) = what.strip_prefix("draft:") {
             t.take_up(Path::new(d));
