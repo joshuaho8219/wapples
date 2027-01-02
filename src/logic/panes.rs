@@ -263,6 +263,36 @@ pub static ALL: &[Pane] = &[
         ..sub("general", "wapples", "Wapples", Sym::Orange, 0xf08a2e)
     },
     Pane { find: &[("More settings in Windows", "")], ..sub("general", "windows", "Windows Settings", Sym::Window, 0x3b82f6) },
+    Pane {
+        find: &[
+            ("AirPods", "headphones earbuds connect listening mode noise cancellation transparency adaptive"),
+            ("Equalizer", "airpods bass treble low mid high"),
+            ("Conversation Awareness", "airpods personalized volume"),
+            ("Ear detection", "airpods pause automatic"),
+            ("Microphone of AirPods", "voice isolation studio quality"),
+        ],
+        ..sub("", "pods", "AirPods", Sym::Pods, 0x8a93a3)
+    },
+    sub("pods", "pods-audio", "Audio & Routing", Sym::Volume2, 0xf0457a),
+    Pane {
+        find: &[("Press and hold AirPods", "stem gestures swipe volume crown mute end call qwen")],
+        ..sub("pods", "pods-controls", "Controls & Gestures", Sym::Press, 0x3b82f6)
+    },
+    Pane {
+        find: &[("Hearing Aid", "airpods media assist hearing health")],
+        ..sub("pods", "pods-hearing", "Hearing Health", Sym::Ear, 0x3b82f6)
+    },
+    Pane {
+        find: &[("AirPods accessibility", "press speed hold duration one airpod tone volume")],
+        ..sub("pods", "pods-access", "Accessibility", Sym::Access, 0x3b82f6)
+    },
+    Pane {
+        find: &[("Battery of AirPods", "case charging optimized sounds")],
+        ..sub("pods", "pods-battery", "Battery", Sym::Battery, 0x35b556)
+    },
+    Pane { find: &[("Heart rate", "airpods pulse bpm")], ..sub("pods", "pods-heart", "Heart Rate", Sym::Heart, 0xf04438) },
+    sub("pods", "pods-about", "About", Sym::Info, 0x8a93a3),
+    Pane { find: &[("Full control of AirPods", "super-airpods add-on")], ..sub("pods", "pods-full", "Full Control", Sym::Key, 0x6a5cf0) },
     sub("", "welcome", "Welcome to Wapples", Sym::Orange, 0xf08a2e),
     sub("", "account", "Your Account", Sym::User, 0x8a93a3),
     sub("wifi", "networks", "Known Networks", Sym::Wifi, 0x3b82f6),

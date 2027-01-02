@@ -191,6 +191,61 @@ pub fn networks(m: &Model) -> Vec<G> {
 pub fn find_bluetooth(m: &mut Model) {
     m.find("radios", || radios(None), |m, v| m.f.radios = Some(v));
     m.find("bluetooth", bluetooth::paired, |m, v| m.f.devices = Some(v));
+    // Whatever wants to be paired is looked for as long as somebody is on this page.
+    if !m.finding("nearby") {
+        let (here, tell) = (m.while_here(), m.teller());
+        let look = move || {
+            let Some(s) = bluetooth::Search::start(|| {}) else { return };
+            let mut last = vec![];
+            while here() {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                let now = s.found();
+                if now != last {
+                    last = now.clone();
+                    tell(Box::new(move |m: &mut Model| m.f.nearby = now));
+                }
+            }
+        };
+        m.find("nearby", look, |m, _| m.f.nearby.clear());
+    }
+}
+
+/// Pair with a device that was found near by.
+fn pair(m: &mut Model, d: &bluetooth::Device) {
+    let (id, name) = (d.id.clone(), d.name.clone());
+    m.pairing = Some(id.clone());
+    let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+    let (rx, tell, title) = (std::sync::Mutex::new(rx), m.teller(), name.clone());
+    // Most have no question. For the others, somebody has to answer here.
+    let ask = move |q: bluetooth::Question| {
+        let (tx, title) = (tx.clone(), title.clone());
+        tell(Box::new(move |m: &mut Model| m.ask_pairing(&title, q, tx)));
+        rx.lock().ok()?.recv_timeout(std::time::Duration::from_secs(40)).ok().flatten()
+    };
+    m.find(
+        "pair",
+        move || bluetooth::pair(&id, ask),
+        move |m, r| {
+            (m.pairing, m.answer, m.stale) = (None, None, Some(crate::sys::win::now()));
+            if let Err(e) = r {
+                if !e.is_empty() {
+                    m.tell(format!("“{name}” could not be connected"), e);
+                }
+            }
+        },
+    );
+}
+
+fn symbol(k: bluetooth::Kind) -> Sym {
+    match k {
+        bluetooth::Kind::Audio => Sym::Headphones,
+        bluetooth::Kind::Keys => Sym::Keyboard,
+        bluetooth::Kind::Mouse => Sym::Mouse,
+        bluetooth::Kind::Phone => Sym::Phone,
+        bluetooth::Kind::Computer => Sym::Laptop,
+        bluetooth::Kind::Game => Sym::Game,
+        bluetooth::Kind::Other => Sym::Bluetooth,
+    }
 }
 
 pub fn bluetooth(m: &Model) -> Vec<G> {
@@ -216,15 +271,20 @@ pub fn bluetooth(m: &Model) -> Vec<G> {
             .iter()
             .flatten()
             .map(|d| {
-                let sym = match d.kind {
-                    bluetooth::Kind::Audio => Sym::Headphones,
-                    bluetooth::Kind::Keys => Sym::Keyboard,
-                    bluetooth::Kind::Mouse => Sym::Mouse,
-                    bluetooth::Kind::Phone => Sym::Phone,
-                    bluetooth::Kind::Computer => Sym::Laptop,
-                    bluetooth::Kind::Game => Sym::Game,
-                    bluetooth::Kind::Other => Sym::Bluetooth,
-                };
+                // AirPods have a page of their own, and can be connected from here.
+                if let Some((words, label, order, key)) = super::pods::in_list(m, &d.name) {
+                    let act = move |m: &mut Model, i: usize| match i {
+                        0 => m.act("", {
+                            let o = order.clone();
+                            move || {
+                                crate::sys::pods::share::ask(&o);
+                            }
+                        }),
+                        _ => m.go_sub("pods", &key),
+                    };
+                    let both = buttons(&[(label, Tone::Plain), ("Settings…", Tone::Plain)], act);
+                    return row(d.name.clone(), words, both).mark(Mark::Plain(Sym::Pods));
+                }
                 let (id, name) = (d.id.clone(), d.name.clone());
                 let forget = button("Forget…", move |m| {
                     let id = id.clone();
@@ -240,28 +300,38 @@ pub fn bluetooth(m: &Model) -> Vec<G> {
                         },
                     );
                 });
-                row(d.name.clone(), if d.connected { "Connected" } else { "Not connected" }, forget).mark(Mark::Plain(sym))
+                row(d.name.clone(), if d.connected { "Connected" } else { "Not connected" }, forget).mark(Mark::Plain(symbol(d.kind)))
             })
             .collect();
-    let some = !rows.is_empty();
-    if some {
+    if !rows.is_empty() {
         out.push(group("My devices", rows));
     }
-    out.push(group(
-        if some { "" } else { "My devices" },
-        vec![row(
-            "Add a device",
-            "Put it in pairing mode first. Windows’ own window does the pairing.",
-            button("Add…", |m| {
-                // The window for it has been the same one since Windows 7.
-                let h = m.hwnd;
-                m.act("", move || {
-                    let _ = h;
-                    crate::sys::shell::open("DevicePairingWizard.exe", None, None);
-                });
-            }),
-        )],
-    ));
+    let wizard = row(
+        "Something is missing",
+        "Windows’ own window finds devices of every kind.",
+        // It has been the same one since Windows 7.
+        button("Add…", |m| m.act("", || crate::sys::shell::open("DevicePairingWizard.exe", None, None))),
+    );
+    let mut near: Vec<R> =
+        m.f.nearby
+            .iter()
+            .map(|d| {
+                let pods = d.name.to_lowercase().contains("airpods");
+                let sym = if pods { Sym::Pods } else { symbol(d.kind) };
+                let ctl = if m.pairing.as_ref() == Some(&d.id) {
+                    info("Connecting…")
+                } else {
+                    let d = d.clone();
+                    button("Connect", move |m| pair(m, &d))
+                };
+                row(d.name.clone(), "", ctl).mark(Mark::Plain(sym)).when(m.pairing.is_none())
+            })
+            .collect();
+    if near.is_empty() {
+        near.push(row("Looking for devices…", "Put them in pairing mode. For AirPods, open their case and hold its button.", Ctl::Nothing));
+    }
+    near.push(wizard);
+    out.push(group("Nearby devices", near));
     out
 }
 

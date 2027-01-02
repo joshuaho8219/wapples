@@ -88,6 +88,29 @@ pub fn read() -> Option<Pods> {
     None
 }
 
+/// Hear of it whenever they are doing differently, for as long as `tell` wants to.
+pub fn watch(tell: impl Fn(Pods) -> bool + Send + 'static) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let run = move || {
+        let (mut view, mut last) = (None, 0);
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let now = view.as_ref().map_or(0, |v: &View| v.count().load(SeqCst));
+            if view.is_none() {
+                // There is nothing to see until somebody looks after them.
+                let map = unsafe { OpenFileMappingW(FILE_MAP_READ.0, false, NAME) }.ok();
+                view = map.and_then(|m| View::of(m, FILE_MAP_READ));
+            } else if now != last {
+                last = now;
+                if read().is_some_and(|p| !tell(p)) {
+                    return;
+                }
+            }
+        }
+    };
+    let _ = std::thread::Builder::new().name("wapples-pods".into()).stack_size(256 * 1024).spawn(run);
+}
+
 /// Ask for something.
 pub fn ask(o: &Order) -> bool {
     serde_json::to_string(o).is_ok_and(|s| crate::sys::core::ask_main(crate::app::ipc::PODS, &s))

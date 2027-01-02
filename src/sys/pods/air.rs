@@ -298,6 +298,12 @@ pub fn set_hands_free(address: u64, on: bool) -> bool {
     done
 }
 
+/// Have Windows forget a pair. It has to be paired again to be used.
+pub fn forget(address: u64) -> bool {
+    let b = BLUETOOTH_ADDRESS { Anonymous: BLUETOOTH_ADDRESS_0 { ullLong: address } };
+    unsafe { BluetoothRemoveDevice(&b) == 0 }
+}
+
 // ---- Changes ------------------------------------------------------------------------------------------
 
 /// Tells when a pair is paired or removed.

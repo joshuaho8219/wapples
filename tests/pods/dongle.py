@@ -48,6 +48,9 @@ class Controller(controller.Controller):
     total_num_acl_data_packets = 8
     le_acl_data_packet_length = 251
     total_num_le_acl_data_packets = 8
+    # Nothing but what every adapter with low energy can do.
+    le_features = hci.LeFeatureMask.LE_ENCRYPTION
+    le_states = bytes.fromhex("ffffffffff030000")
 
     # Everything in range that can be found: address, class of device, name.
     around = ()
@@ -152,12 +155,47 @@ class Controller(controller.Controller):
         connection = self.to_whom(raw)
         self.status(code, 0 if connection else 2)
         if connection:
-            on = 2 if raw[2] else 0
-            self.event(0x08, struct.pack("<BHB", 0, connection.handle, on))
-            peer = self.link.find_classic_controller(connection.peer_address)
-            back = peer and peer.classic_connections.get(self.public_address)
-            if back:
-                peer.event(0x08, struct.pack("<BHB", 0, back.handle, on))
+            self.encrypted(connection, 2 if raw[2] else 0)
+
+    def encrypted(self, connection, on):
+        """Both sides hear of it."""
+        self.event(0x08, struct.pack("<BHB", 0, connection.handle, on))
+        peer = self.link.find_classic_controller(connection.peer_address)
+        back = peer and peer.classic_connections.get(self.public_address)
+        if back:
+            peer.event(0x08, struct.pack("<BHB", 0, back.handle, on))
+
+    def secure(self, address):
+        """Encrypt a connection from this side, as those do who have been paired before. The other side is asked for
+        the key that it has kept."""
+        peer = self.link.find_classic_controller(address)
+        if peer and self.classic_connections.get(address):
+            peer.asked = True
+            peer.event(0x17, bytes(self.public_address))
+
+    def key(self, code, raw, command):
+        if not self.__dict__.pop("asked", False):
+            return self.on_hci_packet(command)
+        self.answer(code, b"\x00" + raw[:6])
+        connection = self.classic_connections.get(hci.Address(raw[:6], hci.Address.PUBLIC_DEVICE_ADDRESS))
+        if connection:
+            self.encrypted(connection, 2)
+
+    # ---- Calls
+
+    def call(self, code, raw, _):
+        """A connection for the sound of a call. Nothing is ever heard on it."""
+        connection = self.to_whom(raw)
+        self.status(code, 0 if connection else 2)
+        if connection:
+            body = struct.pack("<BH", 0, CALL) + bytes(connection.peer_address) + struct.pack("<BBBHHB", 2, 12, 0, 60, 60, 3)
+            self.event(0x2C, body)
+
+    def hang_up(self, code, raw, command):
+        if int.from_bytes(raw[:2], "little") != CALL:
+            return self.on_hci_packet(command)
+        self.status(code)
+        self.event(0x05, struct.pack("<BHB", 0, CALL, 0x16))
 
     def version(self, code, raw, _):
         self.status(code)
@@ -188,6 +226,9 @@ class Controller(controller.Controller):
         self.answer(code, SIMPLY[code])
 
 
+CALL = 0x0060
+# What it can be told, as a common adapter says it.
+COMMANDS = bytes.fromhex("ffffff03fe" + "ff" * 19 + "61f7ffff7f").ljust(64, b"\0")
 # What a question about a connection is answered with, after the connection itself.
 ABOUT = {
     0x080C: b"\x05\x00",  # Read Link Policy Settings
@@ -203,6 +244,7 @@ ABOUT = {
     0x1408: b"\x10",  # Read Encryption Key Size
 }
 SIMPLY = {
+    0x1002: b"\x00" + COMMANDS,  # Read Local Supported Commands
     0x0C0D: b"\x00\x10\x00\x00\x00",  # Read Stored Link Key
     0x0C12: b"\x00\x00\x00",  # Delete Stored Link Key
     0x0C58: b"\x00\x04",  # Read Inquiry Response Transmit Power Level
@@ -212,13 +254,17 @@ OWN = {
     0x0401: "inquiry",
     0x0402: "inquiry_cancel",
     0x0405: "create_connection",
+    0x0406: "hang_up",
     0x0408: "create_connection_cancel",
+    0x040B: "key",
     0x040F: "packet_type",
     0x0411: "authentication",
     0x0413: "encryption",
     0x0419: "remote_name",
     0x041D: "version",
     0x041F: "clock_offset",
+    0x0428: "call",
+    0x043D: "call",
     0x0807: "qos",
     0x0809: "role",
     **{code: "about" for code in ABOUT},

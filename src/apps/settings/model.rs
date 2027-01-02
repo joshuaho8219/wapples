@@ -3,6 +3,7 @@
 //! Much of this takes Windows a while, so nothing is asked or changed on the thread that draws.
 
 use crate::gfx::image::Pixels;
+use crate::logic::pods::state::Pods;
 use crate::settings::*;
 use crate::sys::pc::*;
 use crate::sys::services::{self, RadioWhich, Radios};
@@ -10,6 +11,7 @@ use crate::sys::win::now;
 use crate::sys::{core, dialogs};
 use crate::ui::kit::{tag, Alert, Id, Tone};
 use crate::ui::pics::Pics;
+use crate::ui::pods::Pictures;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -36,6 +38,7 @@ pub struct Facts {
     pub links: Option<Vec<net::Link>>,
     pub radios: Option<Radios>,
     pub devices: Option<Vec<bluetooth::Device>>,
+    pub nearby: Vec<bluetooth::Device>,
     pub displays: Option<Vec<displays::Display>>,
     pub sharing: Option<displays::Share>,
     pub brightness: Option<f32>,
@@ -79,11 +82,13 @@ pub struct Trial {
 }
 
 pub const PASSWORD: Id = tag("wifi password");
+pub const PIN: Id = tag("bluetooth pin");
 pub const ASK_PASSWORD: u32 = 1;
 pub const ASK_KEEP: u32 = 2;
 pub const ASK_FORGET: u32 = 3;
 pub const ASK_UNINSTALL: u32 = 4;
 pub const ASK_RESET: u32 = 5;
+pub const ASK_PAIR: u32 = 6;
 pub const TOLD: u32 = 9;
 
 pub const CHOOSE_LOGIN: u32 = 1;
@@ -105,6 +110,9 @@ pub struct Model {
     pub choose: Option<dialogs::Ask>,
     /// The network that is being joined, or that a password is asked for.
     pub joining: Option<String>,
+    /// The device that is being paired, and whoever waits for an answer to its question.
+    pub pairing: Option<String>,
+    pub answer: Option<Sender<Option<String>>>,
     pub wanted: Option<wifi::Net>,
     /// What a question is about.
     pub about: Option<Box<dyn FnOnce(&mut Model)>>,
@@ -130,6 +138,9 @@ pub struct Model {
     /// The user's own picture, and those of programs.
     pub face: Option<Option<ID2D1Bitmap1>>,
     pub icons: Pics,
+    /// How the AirPods are doing, and pictures of them.
+    pub pods: Option<Pods>,
+    pub pictures: Pictures,
 }
 
 fn com() {
@@ -144,6 +155,12 @@ impl Model {
         let (tx, rx) = channel::<Then>();
         let (deeds, todo) = channel::<Deed>();
         let done = tx.clone();
+        let news = tx.clone();
+        crate::sys::pods::share::watch(move |p| {
+            let sent = news.send(Box::new(move |m: &mut Model| m.pods = Some(p))).is_ok();
+            core::wake(core);
+            sent
+        });
         // One after the other, so that the last choice is the one that stands.
         std::thread::spawn(move || {
             com();
@@ -172,6 +189,8 @@ impl Model {
             ask: None,
             choose: None,
             joining: None,
+            pairing: None,
+            answer: None,
             wanted: None,
             about: None,
             trial: None,
@@ -190,6 +209,8 @@ impl Model {
             thumbs: (None, vec![]),
             face: None,
             icons: Pics::new(core, false),
+            pods: crate::sys::pods::share::read(),
+            pictures: Pictures::default(),
         }
     }
 
@@ -308,6 +329,29 @@ impl Model {
             buttons: vec![(yes.into(), Tone::Danger), ("Cancel".into(), Tone::Plain)],
             ..Default::default()
         });
+    }
+
+    /// A device that is being paired has a question.
+    pub fn ask_pairing(&mut self, name: &str, q: bluetooth::Question, tx: Sender<Option<String>>) {
+        use bluetooth::Question::*;
+        let (title, text, yes, field) = match &q {
+            Same(n) => (format!("Does “{name}” show this number?"), n.clone(), "Yes", None),
+            Type(n) => (format!("Type this on “{name}”"), format!("{n}\n\nThen press Enter there."), "OK", None),
+            Number => (
+                format!("What is the code of “{name}”?"),
+                "It shows it, or it is printed on it. Often it is 0000.".into(),
+                "Connect",
+                Some((PIN, "Code", false)),
+            ),
+        };
+        if matches!(q, Type(_)) {
+            // It waits for what is typed there, not for anything here.
+            let _ = tx.send(Some(String::new()));
+        } else {
+            self.answer = Some(tx);
+        }
+        let buttons = vec![(yes.into(), Tone::Main), ("Cancel".into(), Tone::Plain)];
+        self.ask = Some(Alert { about: ASK_PAIR, title, text, buttons, field });
     }
 
     // ---- Wireless ----

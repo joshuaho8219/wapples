@@ -64,18 +64,21 @@ pub fn batteries(p: &Pair) -> Vec<(&'static str, Level)> {
 
 const SMALL: Style = Style::new(11.5).medium().tabular();
 
-/// One battery in a line: what it is of, how full it is, and a picture of that. Returns how wide that is.
-pub fn battery(c: &Canvas, gpu: &Gpu, x: f32, cy: f32, (name, l): (&str, Level), ink: Color) -> f32 {
+/// One battery in a line: what it is of, how full it is, and a picture of that, or only the picture. Returns how
+/// wide that is.
+pub fn battery(c: &Canvas, gpu: &Gpu, x: f32, cy: f32, (name, l): (&str, Level), ink: Color, bare: bool) -> f32 {
     let mut at = x;
     if !name.is_empty() {
         let w = canvas::text_width(gpu, name, SMALL).ceil();
         c.text(name, rect(at, cy - 9.0, w + 2.0, 18.0), SMALL, ink.alpha(0.6));
         at += w + 4.0;
     }
-    let text = format!("{}%", l.percent);
-    let w = canvas::text_width(gpu, &text, SMALL).ceil();
-    c.text(&text, rect(at, cy - 9.0, w + 2.0, 18.0), SMALL, ink);
-    at += w + 4.0;
+    if !bare {
+        let text = format!("{}%", l.percent);
+        let w = canvas::text_width(gpu, &text, SMALL).ceil();
+        c.text(&text, rect(at, cy - 9.0, w + 2.0, 18.0), SMALL, ink);
+        at += w + 4.0;
+    }
     let b = rect(at, cy - 5.0, 20.0, 10.0);
     c.stroke_round(b, 3.2, 1.0, ink.alpha(0.5));
     c.fill_round(rect(b.right() + 0.8, cy - 1.8, 1.5, 3.6), 0.7, ink.alpha(0.5));
@@ -96,7 +99,7 @@ pub fn battery(c: &Canvas, gpu: &Gpu, x: f32, cy: f32, (name, l): (&str, Level),
 pub fn battery_row(c: &Canvas, gpu: &Gpu, r: Rect, p: &Pair, ink: Color) {
     let mut x = r.x;
     for b in batteries(p) {
-        x += battery(c, gpu, x, r.cy(), b, ink) + 10.0;
+        x += battery(c, gpu, x, r.cy(), b, ink, false) + 10.0;
         if x > r.right() {
             return;
         }

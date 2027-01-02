@@ -342,6 +342,8 @@ class Simulation:
         self.radio.awake = True
         config = DeviceConfiguration(name=pods.name, class_of_device=0x240418)
         config.classic_enabled, config.le_enabled = True, False
+        # Windows would use whatever else is offered here.
+        config.l2cap_extended_features = [l2cap.L2CAP_Information_Request.ExtendedFeatures.FIXED_CHANNELS]
         config.keystore = None
         self.device = Device(config=config, host=Host(self.radio, AsyncPipeSink(self.radio)))
         self.device.public_address = hci.Address(address, hci.Address.PUBLIC_DEVICE_ADDRESS)
@@ -356,14 +358,19 @@ class Simulation:
         self.lines.listen(self.called, 8)
         self.device.on("connection", self.connected)
         self.played = 0
+        # Somebody has been paired with them.
+        self.paired = False
 
     def connected(self, connection):
         log.info("connected by %s", connection.peer_address)
         self.pods.up = True
+        if self.paired:
+            asyncio.get_running_loop().call_later(0.15, self.radio.secure, connection.peer_address)
 
         def gone(reason):
             log.info("disconnected (%s)", reason)
             self.pods.up, self.pods.send = False, None
+            self.paired |= bool(connection.is_encrypted)
 
         connection.on("disconnection", gone)
 

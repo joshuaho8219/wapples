@@ -338,6 +338,12 @@ impl Work {
     /// Find out which pairs are paired, and whether they are connected.
     fn look_around(&mut self) {
         self.look = None;
+        // To look at everything without any.
+        #[cfg(debug_assertions)]
+        if let Some(p) = std::env::var_os("WAPPLES_PODS").and_then(|f| serde_json::from_slice(&std::fs::read(f).ok()?).ok()) {
+            self.pods = p;
+            return;
+        }
         let known = air::known();
         self.pods.pairs.retain(|p| known.iter().any(|k| k.address == p.address));
         let gone: Vec<u64> = self.mates.keys().filter(|a| !known.iter().any(|k| k.address == **a)).copied().collect();

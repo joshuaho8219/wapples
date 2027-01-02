@@ -5,6 +5,7 @@ mod input;
 mod links;
 mod looks;
 mod model;
+mod pods;
 mod rows;
 mod system;
 
@@ -73,6 +74,15 @@ fn parts(id: &str) -> Parts {
         "wapples" => (system::wapples, None, 0.0),
         "windows" => (system::rest, None, 0.0),
         "welcome" => (system::welcome, None, 0.0),
+        "pods" => (pods::pods, Some(pods::find), 3.0),
+        "pods-audio" => (pods::audio, None, 0.0),
+        "pods-controls" => (pods::controls, None, 0.0),
+        "pods-hearing" => (pods::hearing, None, 0.0),
+        "pods-access" => (pods::access, None, 0.0),
+        "pods-battery" => (pods::battery, None, 0.0),
+        "pods-heart" => (pods::heart, None, 0.0),
+        "pods-about" => (pods::about, None, 0.0),
+        "pods-full" => (pods::full, None, 0.0),
         _ => (system::general, None, 0.0),
     }
 }
@@ -176,6 +186,29 @@ impl SystemSettings {
             self.m.go("account");
         }
         y += 60.0;
+        // AirPods have a place of their own, as on a Mac.
+        let page = self.page();
+        let about = (page.id == "pods" || page.up == "pods").then(|| self.m.pair().map(|p| p.address)).flatten();
+        let pairs: Vec<(u64, String, Sym)> =
+            self.m.pods.iter().flat_map(|p| &p.pairs).map(|p| (p.address, p.name.clone(), crate::ui::pods::symbol(p))).collect();
+        for (i, (a, name, sym)) in pairs.iter().enumerate() {
+            let r = rect(10.0, y - 4.0, SIDE - 20.0, 30.0);
+            let on = about == Some(*a);
+            let t = ui.touch(nth("pair", i), r, name);
+            if on || t.hover {
+                ui.c.fill_round(r, 9.0, if on { th.accent } else { ink.alpha(0.07) });
+            }
+            form::tile(ui, rect(r.x + 8.0, r.cy() - 10.0, 20.0, 20.0), *sym, 0x8a93a3);
+            let c = if on { on_accent(th.accent) } else { ink };
+            ui.text(name, rect(r.x + 37.0, r.y, r.w - 42.0, r.h), Style::new(13.0).medium(), c);
+            if t.clicked {
+                self.m.go_sub("pods", &crate::settings::Airpods::key(*a));
+            }
+            y += 30.0;
+        }
+        if !pairs.is_empty() {
+            y += 7.0;
+        }
         let mut block = 0;
         // The page that led to this one is the one to see here.
         let mut shown = self.page();
@@ -254,6 +287,7 @@ impl SystemSettings {
         }
         let title = match self.m.here.page {
             "link" => self.m.here.sub.clone(),
+            "pods" => self.m.pair().map_or("AirPods".into(), |p| p.name.clone()),
             "energy" if self.m.f.energy.as_ref().is_some_and(|e| !e.battery.present) => "Energy".into(),
             _ => self.page().name.to_string(),
         };
@@ -378,6 +412,13 @@ impl App for SystemSettings {
         }
         if self.m.wanted.is_none() && !ui.st.text(PASSWORD).is_empty() {
             ui.st.set_text(PASSWORD, "");
+        }
+        if let Some(i) = ui.answer(ASK_PAIR) {
+            let said = ui.st.text(PIN).to_string();
+            ui.st.set_text(PIN, "");
+            if let Some(tx) = self.m.answer.take() {
+                let _ = tx.send((i == 0).then_some(said));
+            }
         }
         for a in [ASK_FORGET, ASK_UNINSTALL, ASK_RESET] {
             if let Some(i) = ui.answer(a) {
