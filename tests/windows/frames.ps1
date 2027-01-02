@@ -37,6 +37,9 @@ Check "still running" (-not $p.HasExited)
 "work area $([U]::Work())"; [U]::Ours()
 # How many colours there are along a line, which tells whether anything is written there
 function Colours($x0, $x1, $y) { $b = New-Object System.Drawing.Bitmap ($x1 - $x0), 1; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x0, $y, 0, 0, $b.Size); $g.Dispose(); $s = @{}; foreach ($i in 0..($b.Width - 1)) { $s[$b.GetPixel($i, 0).ToArgb()] = 1 }; $b.Dispose(); $s.Count }
+# How hard the hardest step between neighbours along a line is. A gradient has none, and letters do
+function Steps($x0, $x1, $y) { $b = New-Object System.Drawing.Bitmap ($x1 - $x0), 1; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($x0, $y, 0, 0, $b.Size); $g.Dispose(); $m = 0; $p = $null
+  foreach ($i in 0..($b.Width - 1)) { $c = $b.GetPixel($i, 0); if ($p) { $m = [math]::Max($m, [math]::Max([math]::Abs($c.R - $p.R), [math]::Max([math]::Abs($c.G - $p.G), [math]::Abs($c.B - $p.B)))) }; $p = $c }; $b.Dispose(); $m }
 # Red, yellow and green, where the three are on a window
 function Lit($x) { $c = 0..2 | ForEach-Object { $d = Dot $x $_; Pixel $d[0] $d[1] }; $v = $c | ForEach-Object { , [int[]]$_.Split(",") }; "  round buttons: $($c -join ' ')" | Write-Host
   $v[0][0] -gt 200 -and $v[0][1] -lt 140 -and $v[1][0] -gt 200 -and $v[1][1] -gt 140 -and $v[1][2] -lt 120 -and $v[2][0] -lt 110 -and $v[2][1] -gt 150 }
@@ -73,8 +76,8 @@ foreach ($n in "Chrome", "Edge", "Firefox", "Explorer", "Chatter", "Roomy", "Nam
   $free = if ($inside) { , $mid } else { 12, 30, 60, 200, ($f[2] - $f[0] - $wide[$n] - 30) | ForEach-Object { $f[0] + $_ } }
   Check "${n}: nothing else in its title row is covered" (@($free | Where-Object { [U]::At($_, $f[1] + 20) -ne $hw }).Count -eq 0)
   Check "${n}: its own buttons cannot be clicked" ([U]::At($f[2] - 20, $f[1] + 12) -ne $hw)
-  $c = Traces $hw $wide[$n] 4; $t = if ($inside) { 1 } else { (-19, -14, -9 | ForEach-Object { Colours ($f[0] + 120) ($f[2] - 40) ($f[1] + $_) } | Measure-Object -Maximum).Maximum }
-  "${n}: $c colours where its buttons were, and $t along the bar"; Check "${n}: nothing of them shows, and no title either" ($c -le 2 -and $t -le 2)
+  $c = Traces $hw $wide[$n] 4; $t = if ($inside) { 0 } else { (-19, -14, -9 | ForEach-Object { Steps ($f[0] + 120) ($f[2] - 40) ($f[1] + $_) } | Measure-Object -Maximum).Maximum }
+  "${n}: $c colours where its buttons were, and steps of $t along the bar"; Check "${n}: nothing of them shows, and no title either" ($c -le 2 -and $t -le 12)
 }
 if ($wins.Contains("Named")) {
   $hw = $wins["Named"]; $f = Rect $hw; function Name-Seen { (12, 16, 20, 24 | ForEach-Object { Colours ($f[0] + 78) ($f[0] + 330) ($f[1] + $_) } | Measure-Object -Maximum).Maximum }

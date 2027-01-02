@@ -778,8 +778,13 @@ fn plain(lang: &str, t: &str, pace: f32, man: bool) -> std::result::Result<Vec<u
     // So many words a minute.
     let speed = ((150.0 * pace) as u32).clamp(80, 400).to_string();
     let name = sounds::plain_name(lang);
-    let say = |v: &str| espeak_ng(v, &["-s", &speed, "--stdout"], t).ok().filter(|s| ears::heard(s).is_some_and(|s| !s.0.is_empty()));
-    let sound = say(&format!("{name}+{}", if man { "m3" } else { "f3" })).or_else(|| say(name)).ok_or("it said nothing")?;
+    let say = |v: &str, pitch: &str| {
+        let sound = espeak_ng(v, &["-s", &speed, "-p", pitch, "--stdout"], t).ok()?;
+        ears::heard(&sound).is_some_and(|s| !s.0.is_empty()).then_some(sound)
+    };
+    // By itself, it sounds like a man. Of its women, speech recognition understands this one best. She is a little shrill.
+    let woman = || if man { None } else { say(&format!("{name}+anika"), "25") };
+    let sound = woman().or_else(|| say(name, "50")).ok_or("it said nothing")?;
     if crate::log::verbose() {
         crate::log!("speaks with espeak-ng, {lang}, like a {}", if man { "man" } else { "woman" });
     }

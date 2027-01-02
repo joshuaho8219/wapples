@@ -1,6 +1,6 @@
 //! Has the natural voice say sentences into files, for the tests. `speaker sentences.txt folder` fetches all that it takes
 //! and writes `0.wav`, `1.wav` and so on, one for each line. Which language a line is in, it has to find out. After "[zh] ",
-//! all of a line is for the Chinese voice.
+//! all of a line is for the Chinese voice. With a third word, it fetches nothing, and makes do with Windows' voices.
 #[cfg(not(windows))]
 fn main() {}
 
@@ -18,8 +18,9 @@ fn main() {
         let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
     }
     // All at once, because they come from different places.
+    let parts: &[_] = if std::env::args().nth(3).is_some() { &[] } else { &[&ENGINE, &VOICE, &TONGUES, &EARS] };
     std::thread::scope(|s| {
-        for p in [&ENGINE, &VOICE, &TONGUES, &EARS] {
+        for p in parts {
             s.spawn(move || {
                 let begun = Instant::now();
                 let r = store::get(p, &AtomicBool::new(false), &mut |_| {}).map_err(|e| e.words());

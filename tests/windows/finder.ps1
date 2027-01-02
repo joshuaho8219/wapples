@@ -89,7 +89,7 @@ Chord 0x5B, 0x26; Start-Sleep 1.5; Click 63 $y; Move-To 960 900; Start-Sleep 1.5
 Chord 0x5B, 0x25; Start-Sleep 1.5; Key 0x1B; Start-Sleep 1; Shot "15-snapped"; "snapped: $([U]::Frame($f)) arranged $([U]::IsWindowArranged($f))"
 Check "Win+Left snaps" ([U]::IsWindowArranged($f)); Check "all the way up to the menu bar, with its buttons inside" ([U]::Frame($f) -eq "0,$Bar,$($W / 2),$($H - 81)" -and [U]::At(21, ($Bar + 25)) -eq $f)
 $f0 = Rect $f; $was = [int[]]$w0.Split(","); Drag ($f0[0] + 420) ($f0[1] + 12) 900 420 30; Start-Sleep 1; $f1 = Rect $f; "pulled away: $($f1 -join ',')"; Check "and pulled away from there, it has its own size again" ($f1[2] - $f1[0] -eq $was[2] - $was[0] -and $f1[3] - $f1[1] -eq $was[3] - $was[1])
-[U]::SetForegroundWindow($f) | Out-Null; Start-Sleep 1; Click (Cell "Window") 14; Start-Sleep 1; Key 0x4C; Start-Sleep -Milliseconds 300; Key 0x0D; Start-Sleep 1.5; Shot "15b-left-half"; "after Left Half: $([U]::Frame($f))"; Check "Window > Left Half, found by its first letter, leaves no gap either" ([U]::Frame($f) -eq "0,$Bar,$($W / 2),$($H - 81)")
+[U]::SetForegroundWindow($f) | Out-Null; Start-Sleep 1; Click (Cell "Window") 14; Start-Sleep 1; Key 0x4C; Start-Sleep -Milliseconds 300; Key 0x0D; Start-Sleep 1.5; Shot "15b-left-half"; "after Left Half: $([U]::Inside($f))"; Check "Window > Left Half, found by its first letter, leaves no gap either" ([U]::Inside($f) -eq "0,$Bar,$($W / 2),$($H - 81)")
 [U]::MoveWindow($f, $was[0], $was[1], $was[2] - $was[0], $was[3] - $was[1], $true) | Out-Null; [U]::SetForegroundWindow($f) | Out-Null; Start-Sleep 1
 Set-Theme 0; Start-Sleep 3; Shot "16-dark"; Set-Theme 1; Start-Sleep 2
 

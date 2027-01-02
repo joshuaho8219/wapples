@@ -734,7 +734,7 @@ impl Frame {
         let Kind::Above(own) = self.kind else { return None };
         // Its first row or two belong to the hairline around it, and its corners may be round.
         let (r, y) = (self.at, self.at.t + (2.0 * self.k) as i32);
-        let inset = if self.form.zoomed { 0 } else { (10.0 * self.k) as i32 };
+        let inset = ((if self.form.zoomed { 3.0 } else { 10.0 }) * self.k) as i32;
         let (from, to) = (r.l + inset, r.r - own.map_or(inset, |o| o.0));
         if to - from < 50 || ![0.02, 0.25, 0.5, 0.75, 0.98].iter().all(|t| self.seen(from + ((to - from) as f32 * t) as i32, y)) {
             return None;
@@ -1584,8 +1584,8 @@ impl Deck {
             // Once they are covered, they can no longer be seen. And nothing has changed about a window for being
             // busy just now.
             Ok(Some(Kind::Above(None))) | Err(Busy) if self.covered(h, &form).is_some() => self.covered(h, &form).unwrap(),
-            Ok(Some(Kind::Above(None))) if !bars || !form.topped() => {
-                // Two sets of buttons are worse than one, so it keeps its own. They may be found later.
+            Ok(Some(Kind::Above(None))) if !bars || !form.zoomed || form.cramped => {
+                // Two sets of buttons are worse than one, so it keeps its own, if it has any. They may be found later.
                 self.frames.retain(|f| id(f.target) != h);
                 self.plain.insert(h, form);
                 self.lost.insert(h);
@@ -1802,7 +1802,8 @@ impl Deck {
             cover: cover.as_ref(),
             lights: &sprite,
             title: f.label.as_ref().map(|l| &l.1),
-            seam: matches!(f.kind, Kind::Above(_)) && !f.form.zoomed,
+            // One of ours has an edge of light all around it, which is not to be in the middle of things.
+            seam: matches!(f.kind, Kind::Above(own) if own.is_none() || !f.form.zoomed),
             ink: if dark {
                 Color::WHITE.alpha(if active { 0.90 } else { 0.45 })
             } else {

@@ -533,7 +533,7 @@ pub fn blended(bgra: &[u8]) -> Option<Vec<[u8; 3]>> {
     let first = px.first()?;
     let even = px.iter().all(|p| apart(p, first) <= 2);
     // Glass is a little restless, so what counts is where it is a few pixels further on.
-    let smooth = px.windows(5).all(|w| apart(&w[0], &w[4]) <= 14);
+    let smooth = px.windows(5).all(|w| apart(&w[0], &w[4]) <= 20);
     (!even && smooth).then_some(px)
 }
 
