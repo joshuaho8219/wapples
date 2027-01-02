@@ -1,0 +1,76 @@
+name: build
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["src/**", "assets/**", "tests/windows/**", "Cargo.*", "build.rs", ".github/workflows/build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cross-${{ hashFiles('Cargo.lock') }}
+      # The compiler's packages are kept from one run to the next, because the mirrors can be very slow.
+      - uses: actions/cache@v4
+        with:
+          path: ~/debs
+          key: mingw-${{ runner.os }}-1
+      - run: |
+          if ls ~/debs/*.deb >/dev/null 2>&1 && sudo dpkg -i ~/debs/*.deb; then exit 0; fi
+          mkdir -p ~/debs/partial
+          opt="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Dir::Cache::archives=$HOME/debs"
+          sudo apt-get $opt update -q
+          sudo apt-get $opt install -yq --no-install-recommends gcc-mingw-w64-x86-64-posix
+          sudo chown -R "$USER" ~/debs
+        timeout-minutes: 8
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: cargo test --lib
+      - run: |
+          cargo build --release --target x86_64-pc-windows-gnu
+          cargo build --release --target x86_64-pc-windows-gnu --example recorder
+          cp target/x86_64-pc-windows-gnu/release/examples/recorder.exe target/x86_64-pc-windows-gnu/release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wapples
+          path: |
+            target/x86_64-pc-windows-gnu/release/wapples.exe
+            target/x86_64-pc-windows-gnu/release/recorder.exe
+
+  # Runs the very file built above on a real Windows desktop: a tour of Wapples itself, and a check
+  # that Windows' own features keep working beside it.
+  windows:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [desktop, live, recordings, features, frames, icons, finder, apps]
+    name: ${{ matrix.test }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.test }}
+          path: shots

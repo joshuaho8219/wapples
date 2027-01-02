@@ -1,0 +1,49 @@
+name: judge
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/try.ps1"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: judge-${{ hashFiles('Cargo.lock') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/debs
+          key: mingw-${{ runner.os }}-1
+      - run: sudo dpkg -i ~/debs/*.deb || sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64-posix
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: cargo build --target x86_64-pc-windows-gnu --bin wapples --example pods
+      - run: |
+          cd target/x86_64-pc-windows-gnu/debug && mkdir -p /tmp/out && cp wapples.exe examples/pods.exe /tmp/out/
+          x86_64-w64-mingw32-strip /tmp/out/*.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: trial, path: /tmp/out }
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, stage: plain }
+          - { os: windows-latest, stage: helper }
+          - { os: windows-2022, stage: plain }
+    name: ${{ matrix.os }}-${{ matrix.stage }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: trial }
+      - shell: pwsh
+        run: ./.github/try.ps1 ${{ matrix.stage }}

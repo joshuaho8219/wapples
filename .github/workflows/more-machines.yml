@@ -1,0 +1,177 @@
+# Tests too slow for every push: several displays, through Microsoft's sample virtual display
+# driver, and the older shell that Windows 10 has. Started by hand from the Actions tab.
+name: more machines
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cross-${{ hashFiles('Cargo.lock') }}
+      # The compiler's packages are kept from one run to the next, because the mirrors can be very slow.
+      - uses: actions/cache@v4
+        with:
+          path: ~/debs
+          key: mingw-${{ runner.os }}-1
+      - run: |
+          if ls ~/debs/*.deb >/dev/null 2>&1 && sudo dpkg -i ~/debs/*.deb; then exit 0; fi
+          mkdir -p ~/debs/partial
+          opt="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Dir::Cache::archives=$HOME/debs"
+          sudo apt-get $opt update -q
+          sudo apt-get $opt install -yq --no-install-recommends gcc-mingw-w64-x86-64-posix
+          sudo chown -R "$USER" ~/debs
+        timeout-minutes: 8
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: |
+          cargo build --release --target x86_64-pc-windows-gnu
+          cargo build --release --target x86_64-pc-windows-gnu --example recorder --example speaker
+          cp target/x86_64-pc-windows-gnu/release/examples/{recorder,speaker}.exe target/x86_64-pc-windows-gnu/release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wapples
+          path: |
+            target/x86_64-pc-windows-gnu/release/wapples.exe
+            target/x86_64-pc-windows-gnu/release/recorder.exe
+            target/x86_64-pc-windows-gnu/release/speaker.exe
+  displays:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - name: Build Microsoft's sample virtual display driver
+        shell: pwsh
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/microsoft/Windows-driver-samples idd
+          git -C idd sparse-checkout set video/IndirectDisplay
+          Push-Location idd
+          nuget restore packages.config -PackagesDirectory packages -Verbosity quiet
+          Pop-Location
+          $tools = Get-ChildItem idd\packages -Recurse -Include stampinf.exe, inf2cat.exe, signtool.exe, infverif.exe, makecert.exe | Where-Object FullName -NotMatch "arm" | ForEach-Object DirectoryName | Sort-Object -Unique
+          $tools; $env:PATH = ($tools -join ";") + ";" + $env:PATH
+          $env:_CL_ = "/WX-"
+          $msb = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\amd64\MSBuild.exe | Select-Object -First 1
+          & $msb idd\video\IndirectDisplay\IddSampleDriver.sln /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:RunCodeAnalysis=false /p:EnablePREfast=false /p:SkipPackageVerification=true /m /v:minimal
+          Get-ChildItem idd\video\IndirectDisplay -Recurse -Include *.dll, *.inf, *.cat, *.cer, *.exe | ForEach-Object FullName
+      - name: Install it
+        shell: pwsh
+        run: |
+          $dir = (Get-ChildItem idd\video\IndirectDisplay -Recurse -Filter IddSampleDriver.inf | Where-Object { Test-Path (Join-Path $_.DirectoryName "*.cat") } | Select-Object -First 1).DirectoryName
+          "package: $dir"; Get-ChildItem $dir
+          $cat = (Get-ChildItem $dir -Filter *.cat | Select-Object -First 1).FullName
+          $cert = (Get-AuthenticodeSignature $cat).SignerCertificate
+          foreach ($st in "Root", "TrustedPublisher") { $s = [Security.Cryptography.X509Certificates.X509Store]::new($st, "LocalMachine"); $s.Open("ReadWrite"); $s.Add($cert); $s.Close() }
+          pnputil /add-driver "$dir\IddSampleDriver.inf" /install
+      - shell: pwsh
+        run: |
+          $app = (Get-ChildItem idd\video\IndirectDisplay -Recurse -Filter IddSampleApp.exe | Select-Object -First 1).FullName
+          "control program: $app"
+          ./tests/windows/displays.ps1 -Exe wapples.exe -Plug $app -Out shots
+  older:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [desktop, live, recordings, features, frames, icons, finder, apps]
+    name: older-${{ matrix.test }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
+  # Qwen, with its models fetched from where everybody gets them, which is several gigabytes.
+  assistant:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: assistant, test: assistant, on: windows-latest }
+          - { name: older-assistant, test: assistant, on: windows-2022 }
+          - { name: questions, test: questions, on: windows-latest }
+          - { name: older-questions, test: questions, on: windows-2022 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    # Most of it is the download, which has come at 3 MB a second before.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - if: matrix.test == 'assistant'
+        name: Take away Microsoft's runtime for C++, which a new Windows does not have
+        shell: pwsh
+        run: |
+          foreach ($n in "msvcp140", "vcruntime140", "vcruntime140_1") {
+            $f = "$env:SystemRoot\System32\$n.dll"; takeown /f $f | Out-Null; icacls $f /grant "*S-1-5-32-544:F" | Out-Null; Rename-Item $f "$n.away"
+          }
+          Get-ChildItem "$env:SystemRoot\System32\*140*"
+      - shell: pwsh
+        run: ./tests/windows/${{ matrix.test }}.ps1 -Exe wapples.exe -Out shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: shots
+  # The natural voice in all of its languages, as speech recognition hears it.
+  voices:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: voices, on: windows-latest }
+          - { name: older-voices, on: windows-2022 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - name: Take away Microsoft's runtime for C++, which a new Windows does not have
+        shell: pwsh
+        run: |
+          foreach ($n in "msvcp140", "vcruntime140", "vcruntime140_1") {
+            $f = "$env:SystemRoot\System32\$n.dll"; takeown /f $f | Out-Null; icacls $f /grant "*S-1-5-32-544:F" | Out-Null; Rename-Item $f "$n.away"
+          }
+          Get-ChildItem "$env:SystemRoot\System32\*140*"
+      - shell: pwsh
+        run: ./tests/windows/voices.ps1 -Exe wapples.exe -Speaker ./speaker.exe -Out shots
+  # Somebody who is no administrator, in a session of their own, as on most computers.
+  user:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: user, on: windows-latest }
+          - { name: older-user, on: windows-2022 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/user.ps1 -Exe wapples.exe -Out shots
