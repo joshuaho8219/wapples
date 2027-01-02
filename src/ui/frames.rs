@@ -4,9 +4,9 @@
 //! Nothing is put into the programs themselves. Each window is given a few small companions that
 //! follow it about: a strip drawn like a title bar, an invisible one in the same place to take the
 //! clicks, and patches over its corners. A window whose title bar is only a title has all of it
-//! covered. One that keeps tabs or menus up there has just its own buttons covered, and the round ones
-//! go into the same row: to the left if there is nothing else, and otherwise to where its own were. Those
-//! who prefer them on the left everywhere can have a bar on top of such windows instead, in the same colour.
+//! covered. One that keeps tabs or menus up there has just its own buttons covered. The round ones are on
+//! the left everywhere: in the same row if there is nothing else, and otherwise on a bar on top of the window,
+//! in the same colour. Those who do without such bars have them at the right end of the row then.
 //!
 //! The companions live on a thread of their own, so they keep up with a window being dragged no
 //! matter what the rest of Wapples is busy with.
@@ -46,7 +46,8 @@ pub struct Wanted {
     pub round: bool,
     /// Titles are wanted, where there is room for them.
     pub titles: bool,
-    /// Windows with a title row of their own get a bar on top, rather than round buttons in that row.
+    /// Windows that have tabs or tools where the round buttons would be get a bar on top for them. Otherwise, the
+    /// buttons go to the other end of that row.
     pub bars: bool,
     /// The desktop has a background that moves.
     pub alive: bool,
@@ -142,6 +143,8 @@ struct Form {
     zoomed: bool,
     /// Maximised without room above it for a strip.
     cramped: bool,
+    /// Snapped into place by Windows, right at the top of what there is for windows.
+    snug: bool,
     full: bool,
     style: u32,
     dpi: u32,
@@ -153,7 +156,13 @@ impl Form {
         let style = style(h) & (WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME).0;
         // Some keep a title bar while they fill the screen, where nobody can see it.
         let full = !zoomed && on_monitor(h).is_some_and(|m| window_rect(h).covers(&m.rect));
-        Form { zoomed, cramped: zoomed && !has_headroom(h, STRIP), full, style, dpi: unsafe { GetDpiForWindow(h) } }
+        let snug = !zoomed && is_arranged(h) && work_area(h).is_some_and(|w| frame_rect(h).t == w.t);
+        Form { zoomed, cramped: zoomed && !has_headroom(h, STRIP), snug, full, style, dpi: unsafe { GetDpiForWindow(h) } }
+    }
+
+    /// There is room for a bar above it, which nothing else would fill.
+    fn topped(&self) -> bool {
+        self.zoomed && !self.cramped || self.snug
     }
 }
 
@@ -286,10 +295,10 @@ fn inspect(h: HWND, f: IRect, form: &Form, k: f32, way: Way) -> Result<Option<Ki
     let who = if hit(h, x0, y)? == HTCLOSE { h } else { child_at(h, x0, y) };
     if hit(who, x0, y)? != HTCLOSE {
         // It has made its own, and tells nobody where. They still look like what they are.
-        return Ok(match way.bars {
-            true => (!form.cramped).then(|| Kind::Above(by_look(h, &f, k))),
-            false => Some(by_look(h, &f, k).map_or(Kind::Above(None), |own| Kind::Within { own, left: None })),
-        });
+        return Ok(Some(match by_look(h, &f, k) {
+            Some(own) if !way.bars || form.cramped => Kind::Within { own, left: None },
+            own => Kind::Above(own),
+        }));
     }
     let mut x = f.r - 2;
     let mut left = x;
@@ -321,20 +330,20 @@ fn inspect(h: HWND, f: IRect, form: &Form, k: f32, way: Way) -> Result<Option<Ki
         }
         x += (22.0 * k) as i32;
     }
+    if free {
+        return Ok(Some(Kind::Over(deep)));
+    }
     let own = (f.r - left, deep);
-    Ok(match way.bars {
-        _ if free => Some(Kind::Over(deep)),
-        true => (!form.cramped).then_some(Kind::Above(Some(own))),
-        false => {
-            let left = match way.left {
-                // A program may put something there once it has finished loading.
-                Some(Some(_)) if !idle_at_left(h, &f, own, k)? => None,
-                Some(known) => known,
-                None => room_at_left(h, &f, own, k)?,
-            };
-            Some(Kind::Within { own, left })
-        }
-    })
+    if way.bars && form.topped() {
+        return Ok(Some(Kind::Above(Some(own))));
+    }
+    let left = match way.left {
+        // A program may put something there once it has finished loading.
+        Some(Some(_)) if !idle_at_left(h, &f, own, k)? => None,
+        Some(known) => known,
+        None => room_at_left(h, &f, own, k)?,
+    };
+    Ok(Some(if left.is_none() && way.bars && !form.cramped { Kind::Above(Some(own)) } else { Kind::Within { own, left } }))
 }
 
 /// Whether there is nothing to click on where the round buttons would be at the left end of a title row.
@@ -514,7 +523,7 @@ impl Frame {
         let (above, over) = match self.kind {
             Kind::Above(_) => (self.band, 0),
             Kind::Within { .. } => (0, 0),
-            Kind::Over(h) if self.form.zoomed => (if self.form.cramped { 0 } else { self.band }, h),
+            Kind::Over(h) if self.form.zoomed || self.form.snug => (if self.form.cramped { 0 } else { self.band }, h),
             // Far enough up that the window's own corners stay inside the rounder ones, but never under the
             // menu bar. A window that begins right below that is as round as Windows makes it.
             Kind::Over(h) => (((radius - native).ceil() as i32).min(self.at.t - self.ceiling()).max(0), h),
@@ -760,10 +769,10 @@ impl Frame {
         self.reseat(left);
     }
 
-    /// Have the buttons in the window's own row somewhere else, or clear it further for them.
+    /// Have the buttons somewhere else, or clear the window's own row further for them.
     fn reseat(&mut self, to: Option<i32>) {
-        if let Kind::Within { left, .. } = &mut self.kind {
-            *left = to;
+        if let Kind::Within { own, .. } = self.kind {
+            self.kind = if to.is_none() && self.band > 0 { Kind::Above(Some(own)) } else { Kind::Within { own, left: to } };
             self.forget();
         }
     }
@@ -1412,10 +1421,12 @@ impl Deck {
         // The top of the work area already leaves room for a bar, which only some windows have.
         let least = if matches!(f.kind, Kind::Above(_)) { m.work.t } else { m.work.t - f.band };
         if m.work.t > m.rect.t && r.t < least && r.b > least {
-            let o = window_rect(f.target);
+            let (o, by) = (window_rect(f.target), least - r.t);
+            // One that has just enough room has to become smaller, rather than reach below the dock.
+            let over = if f.form.style & WS_THICKFRAME.0 != 0 { (r.b + by - m.work.b).clamp(0, by) } else { 0 };
             unsafe {
-                let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-                let _ = SetWindowPos(f.target, None, o.l, o.t + least - r.t, 0, 0, flags);
+                let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+                let _ = SetWindowPos(f.target, None, o.l, o.t + by, o.w(), o.h() - over, flags);
             }
         }
     }
@@ -1425,6 +1436,7 @@ impl Deck {
             Later::Examine => self.examine(h),
             Later::Sample => {
                 if let Some(i) = self.find(h).filter(|i| self.frames[*i].shown) {
+                    let was = self.frames[i].kind;
                     if self.frames[i].revealed() {
                         self.frames[i].unveil();
                         self.frames[i].place(self.want.round);
@@ -1447,6 +1459,7 @@ impl Deck {
                         // Mostly something happens before that. See `uncover`.
                         self.after(4.0, h, Later::Sample);
                     }
+                    self.rise(i, was);
                 }
             }
             Later::Filled => {
@@ -1474,6 +1487,16 @@ impl Deck {
                     }
                 }
             }
+        }
+    }
+
+    /// The buttons of a window were in its own row, and something has turned up there. So it has got a bar by now, and
+    /// has to make room for that.
+    fn rise(&mut self, i: usize, was: Kind) {
+        if matches!((was, self.frames[i].kind), (Kind::Within { .. }, Kind::Above(_))) {
+            let h = id(self.frames[i].target);
+            self.keep_clear(h);
+            self.after(0.05, h, Later::Examine);
         }
     }
 
@@ -1508,7 +1531,7 @@ impl Deck {
         let tried = self.tries.get(&h).copied().unwrap_or(0);
         let (known, bars) = (is_ours(w), self.want.bars);
         // What the round buttons are on cannot be looked at any more.
-        let left = self.covered(h, &form).and_then(|_| self.find(h)).map(|i| self.frames[i].left());
+        let left = self.covered(h, &form).and_then(|kind| if let Kind::Within { left, .. } = kind { Some(left) } else { None });
         let kind = match examine(w, &form, k, Way { bars, left }) {
             // A window still being set up looks just like one without buttons. Give it time. One that does
             // not even answer may need a good deal more, on a slow computer.
@@ -1522,8 +1545,8 @@ impl Deck {
             // Once they are covered, they can no longer be seen. And nothing has changed about a window for being
             // busy just now.
             Ok(Some(Kind::Above(None))) | Err(Busy) if self.covered(h, &form).is_some() => self.covered(h, &form).unwrap(),
-            Ok(Some(Kind::Above(None))) if !bars => {
-                // Without a bar there is nowhere to put any, so it keeps its own. They may be found later.
+            Ok(Some(Kind::Above(None))) if !bars || !form.topped() => {
+                // Two sets of buttons are worse than one, so it keeps its own. They may be found later.
                 self.frames.retain(|f| id(f.target) != h);
                 self.plain.insert(h, form);
                 self.lost.insert(h);
@@ -1777,11 +1800,12 @@ impl Deck {
         };
         match ev {
             Ev::Move(x, y) => {
-                let on = (target, button_at(x, y), near_buttons(x, y));
+                let (on, was) = ((target, button_at(x, y), near_buttons(x, y)), self.frames[i].kind);
                 if self.hover.is_none_or(|v| v.0 != target) && self.frames[i].recheck() {
                     // Whoever comes to click finds what the program has put there in the meantime.
                     self.frames[i].place(self.want.round);
                     self.draw(i);
+                    self.rise(i, was);
                     return;
                 }
                 if self.hover != Some(on) {
@@ -2032,17 +2056,6 @@ impl Deck {
         }
         self.after(0.16, d.target, Later::Feet);
     }
-}
-
-/// Whether Windows has a window snapped into place. Nothing older than 2019 can say.
-fn is_arranged(h: HWND) -> bool {
-    type Ask = unsafe extern "system" fn(HWND) -> i32;
-    static F: std::sync::OnceLock<Option<Ask>> = std::sync::OnceLock::new();
-    let f = F.get_or_init(|| {
-        system_fn(windows::core::w!("user32.dll"), windows::core::s!("IsWindowArranged"))
-            .map(|f| unsafe { std::mem::transmute::<_, Ask>(f) })
-    });
-    f.is_some_and(|f| unsafe { f(h) != 0 })
 }
 
 /// Let Windows animate a window's changes of state, or keep it from doing so for a moment.

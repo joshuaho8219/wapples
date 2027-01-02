@@ -225,15 +225,15 @@ function Drag($x0, $y0, $x1, $y1, $steps = 24, [switch]$Hold, [scriptblock]$Each
   if (-not $Hold) { [U]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150 }
 }
 function Rect($h) { ,([int[]]([U]::Frame($h).Split(","))) }
-# Where windows may begin, which is right below the menu bar
-$Top = 30
+# Where the menu bar ends, and where windows may begin: below the bar that some of them have on top
+$Bar = 30; $Top = 58
 # Middle of a round button (0 close, 1 minimise, 2 zoom) on a window's strip
 function Dot($h, $n) {
   $k = [U]::GetDpiForWindow($h) / 96; $f = Rect $h; $p = [U]::Strip($h); $s = [int[]]([U]::Bounds("", $p).Split(",")); $y = [int](($s[1] + $s[3]) / 2)
   # In the window's own title row they can be at the right, in the opposite order. Then there is no strip at the left
   if ($s[1] -eq $f[1] -and [U]::At([int]($s[0] + 21 * $k), $y) -ne $p) { return , @([int]($s[2] - (21 + 21 * $n) * $k), $y) }
-  # A strip that stands on top of its window also reaches down over the old buttons, which are further off
-  $deep = if ($s[3] - $f[1] -gt 28 * $k -and [math]::Abs($f[1] - $s[1] - 28 * $k) -le 1) { $f[1] - $s[1] } else { $s[3] - $s[1] }
+  # A bar that stands on top of its window also reaches down over the old buttons, but not over what is beside them
+  $bar = [U]::At([int](($s[0] + $s[2]) / 2), $f[1] + 6) -ne $p; $deep = if ($bar -and $s[3] - $f[1] -gt 28 * $k -and [math]::Abs($f[1] - $s[1] - 28 * $k) -le 1) { $f[1] - $s[1] } else { $s[3] - $s[1] }
   , @([int]($s[0] + (21 + 21 * $n) * $k), [int]($s[1] + $deep / 2))
 }
 function Click-Dot($h, $n) { $d = Dot $h $n; Click $d[0] $d[1] }

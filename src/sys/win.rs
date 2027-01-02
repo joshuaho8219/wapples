@@ -90,6 +90,17 @@ pub fn has_headroom(h: HWND, strip: f32) -> bool {
     m.is_some_and(|m| frame_rect(h).t - (strip * m.scale).round() as i32 >= m.rect.t)
 }
 
+/// Whether Windows has a window snapped into place. Nothing older than 2019 can say.
+pub fn is_arranged(h: HWND) -> bool {
+    type Ask = unsafe extern "system" fn(HWND) -> i32;
+    static F: std::sync::OnceLock<Option<Ask>> = std::sync::OnceLock::new();
+    let f = F.get_or_init(|| {
+        system_fn(windows::core::w!("user32.dll"), windows::core::s!("IsWindowArranged"))
+            .map(|f| unsafe { std::mem::transmute::<_, Ask>(f) })
+    });
+    f.is_some_and(|f| unsafe { f(h) != 0 })
+}
+
 /// The visible frame, without the invisible resize borders `GetWindowRect` includes.
 pub fn frame_rect(h: HWND) -> IRect {
     if is_ours(h) {

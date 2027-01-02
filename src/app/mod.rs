@@ -491,7 +491,7 @@ impl App {
             calm: status::wants_less_motion(),
             round: windows_rounds(cx.gpu.software),
             titles: cx.cfg.windows.titles,
-            bars: cx.cfg.windows.bar,
+            bars: !cx.cfg.windows.right,
             alive: cx.desk.alive,
             areas: monitors().iter().map(|m| m.work).collect(),
         });

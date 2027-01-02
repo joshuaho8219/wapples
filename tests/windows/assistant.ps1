@@ -14,7 +14,7 @@ Check "and that says what has to be fetched, before anything is" ((Panel) -match
 $null = Tap "A natural voice"; $t = [Diagnostics.Stopwatch]::StartNew(); $null = Tap "Download"; Start-Sleep 8; Cam "02-fetching"
 $ok = Until { (Test-Path "$ai/hey-qwen-3m/complete.txt") -and (Test-Path "$ai/kokoro*/complete.txt") -and (Test-Path "$ai/tongues*/complete.txt") -and (Panel) -match "Ask Qwen=" } 1200; "fetched after $([int]$t.Elapsed.TotalSeconds) s: $(Get-ChildItem $ai -Directory | ForEach-Object { "$($_.Name) $([int]((Get-ChildItem $_.FullName -Recurse | Measure-Object Length -Sum).Sum / 1MB)) MB" })"
 After 0 "could not fetch", "damaged" | ForEach-Object { "$_" }
-Check "everything arrives, and is what it should be" $ok; Check "the natural voice is used once it is there" (Until { (Kept "settings").assistant.voice -eq "natural" } 10)
+Check "everything arrives, and is what it should be" $ok
 $ok = Until { (After 0 "read how to begin", "remembered how").Count -gt 0 } 120; After 0 "is ready after", "how to begin" | ForEach-Object { "$_" }
 Check "the model is ready without anybody asking" $ok; Cam "03-ready"
 $null = Until { Test-Path "$ai/warm/*.bin" } 10; Check "and does not have to read its instructions again" (Test-Path "$ai/warm/*.bin")
@@ -64,10 +64,20 @@ Stop-Process $np -Force -ErrorAction SilentlyContinue
 # ---- Everything it says is spoken, for whoever wants that
 Ask-For "settings" "qwen"; $null = Until { (App "settings") -ne [IntPtr]::Zero -and "$(Last-Log 'window System Settings:')" -match "; Model=" } 15; $at = Row "Always speak answers"; Click $at[0] $at[1]
 Check "a switch in System Settings has everything spoken" (Until { (Kept "settings").assistant.speak -eq "always" } 8); Start-Sleep 1; Cam "10a-switch"; Close-Settings
-Ask-For "qwen"; Start-Sleep 1; $n = Lines; $a = Ask "what is the capital of France"; $ok = Until { (After $n "says something").Count -gt 0 } 40; After $n "speaks with", "says something", "speaking:" | ForEach-Object { "$_" }; Check "then what is typed is answered aloud too" ($ok -and $a -match "Paris")
+Ask-For "qwen"; Start-Sleep 1; $n = Lines; $a = Ask "what is the capital of France"; $ok = Until { (After $n "says something").Count -gt 0 } 40; After $n "speaks with", "says something", "speaking:" | ForEach-Object { "$_" }; Check "then what is typed is answered aloud too" ($ok -and $a -match "Paris"); Check "in the natural voice, a woman's" ((After $n "natural voice af_heart").Count -gt 0)
 "The library opens at nine, and children pay nothing." | Set-Content "$tmp/spoken.txt"; $np = Start-Process notepad "$tmp/spoken.txt" -PassThru; Start-Sleep 3; $win = Titled "spoken"; [U]::SetForegroundWindow($win) | Out-Null; Start-Sleep 1; Write-Keys "^a"; Start-Sleep 1; Ask-For "qwen"; Start-Sleep 2
 $n = Lines; $a = Ask "translate this into Spanish"; $ok = Until { (After $n "natural voice ef_dora").Count -gt 0 -and (After $n "says something").Count -gt 0 } 60; After $n "speaks with", "says something", "speaking:", "the natural voice" | ForEach-Object { "$_" }; Cam "10b-spanish"
 Check "a translation is written out, not into a file" ($a -match "biblioteca" -and $a -notmatch "Wrote"); Check "and spoken in its own language" $ok; Engines | ForEach-Object { "an engine: $(Memory $_)" }; Stop-Process $np -Force -ErrorAction SilentlyContinue
+# Every language has a voice of its own to choose. Without the switch for that, a single one reads everything
+function Voices { $a = (Kept "settings").assistant; "follow $($a.follow), tongue '$($a.tongue)', voices $($a.voices | ConvertTo-Json -Compress)" }
+Ask-For "settings" "qwen"; $null = Until { (App "settings") -ne [IntPtr]::Zero -and "$(Last-Log 'window System Settings:')" -match "; Model=" } 15; $n = Lines
+$at = Row "Spanish"; Click $at[0] $at[1]; Start-Sleep 1; Cam "10d-voices"; Key 0x28; Start-Sleep -Milliseconds 300; Key 0x0D; Check "another voice for a language" (Until { (Kept "settings").assistant.voices.es -eq "natural:em_alex" } 8)
+$ok = Until { (After $n "natural voice em_alex").Count -gt 0 } 40; After $n "speaks with", "speaking:" | ForEach-Object { "$_" }; Check "which says something at once" $ok
+$at = Row "Switch languages automatically"; Click $at[0] $at[1]; $null = Until { -not (Kept "settings").assistant.follow } 8; Voices; Start-Sleep 1; $at = Row "Language"; Click $at[0] $at[1]; Start-Sleep 1; foreach ($q in 1, 2) { Key 0x43; Start-Sleep -Milliseconds 300 }; Cam "10e-languages"; Key 0x0D
+Check "one language for everything, found by its first letter" (Until { (Kept "settings").assistant.tongue -eq "zh" -and -not (Kept "settings").assistant.follow } 8); Voices; Start-Sleep 1; Cam "10f-one-voice"; Close-Settings
+Ask-For "qwen"; Start-Sleep 1; $n = Lines; $a = Ask "what is the capital of France"; $null = Until { (After $n "says something").Count -gt 0 } 60; After $n "speaks with", "says something", "speaking" | ForEach-Object { "$_" }
+Check "then its voice reads English too, and no other does" ($a -match "Paris" -and (After $n "natural voice zf_xiaoxiao").Count -gt 0 -and (After $n "natural voice [a-y]").Count -eq 0)
+Ask-For "settings" "qwen"; $null = Until { (App "settings") -ne [IntPtr]::Zero -and "$(Last-Log 'window System Settings:')" -match "; Model=" } 15; $at = Row "Switch languages automatically"; Click $at[0] $at[1]; Check "and back to switching by itself" (Until { (Kept "settings").assistant.follow } 8); Voices; Close-Settings; Ask-For "qwen"; Start-Sleep 1
 $null = Tap "More"; Start-Sleep 1; Cam "10c-menu"; Key 0x28; Start-Sleep -Milliseconds 300; Key 0x0D; Check "the menu of the panel has the same switch" (Until { (Kept "settings").assistant.speak -eq "asked" } 8)
 $n = Lines; $a = Ask "what is 17.5 percent of 1280" 20; Start-Sleep 4; Check "and without it, what is typed is answered in silence" ($a -match "224" -and (After $n "says something").Count -eq 0)
 

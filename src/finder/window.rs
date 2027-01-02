@@ -17,7 +17,7 @@ use crate::ui::field::Field;
 use crate::ui::menu::{Item, MenuRequest, Place as At};
 use crate::ui::shadow::Shadow;
 use crate::ui::veil::Veil;
-use crate::ui::window::{set_drag_regions, Kind, Window, WM_CHANGED};
+use crate::ui::window::{set_drag_regions, set_headroom, Kind, Window, WM_CHANGED};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -824,6 +824,7 @@ impl FileWindow {
 
     /// Like any other maximised window, this one may then have a bar above it, which has the buttons.
     pub fn see_cap(&mut self, cx: &Ctx) {
+        set_headroom(cx.cfg.windows.headroom());
         let room = self.zoomed && has_headroom(self.win.hwnd, STRIP);
         let capped = room && cx.cfg.windows.headroom() > 0.0 && crate::sys::core::running();
         self.dirty |= capped != self.capped;

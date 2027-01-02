@@ -16,7 +16,7 @@ use crate::ui::field::Field;
 use crate::ui::menu::{on_accent, Item, MenuRequest, Place};
 use crate::ui::shadow::Shadow;
 use crate::ui::veil::Veil;
-use crate::ui::window::{set_cursor, set_drag_area, set_largest, set_smallest, Kind, Window};
+use crate::ui::window::{set_cursor, set_drag_area, set_headroom, set_largest, set_smallest, Kind, Window};
 use std::collections::HashMap;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -1005,6 +1005,7 @@ impl Pane {
 
     /// Like any other maximised window, this one may then have a bar above it, which has the buttons.
     pub fn see_cap(&mut self, cx: &Ctx) {
+        set_headroom(cx.cfg.windows.headroom());
         let room = self.zoomed && has_headroom(self.win.hwnd, STRIP);
         let capped = room && cx.cfg.windows.headroom() > 0.0 && crate::sys::core::running();
         self.dirty |= capped != self.capped;

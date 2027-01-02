@@ -225,7 +225,7 @@ Shot "36-language"; Old-PowerShell 'Set-WinUserLanguageList (New-WinUserLanguage
 # ---- Display scaling, changed while running
 [U]::SpiSet(0x9F, 2, [IntPtr]::Zero, 1) | Out-Null; Start-Sleep 5
 "at 150%: dpi $([U]::GetDpiForWindow([U]::Surface('Dock'))), work area $([U]::Work())"
-Check "150%: edges follow" ([U]::Work() -eq "0,45,$W,$($H - 122)")
+Check "150%: edges follow" ([U]::Work() -eq "0,87,$W,$($H - 122)")
 [U]::MoveWindow($nh, 300, 160, 1200, 700, $true) | Out-Null; [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 2; Shot "40-scaled"
 $f = [U]::Frame($nh).Split(","); "notepad: $([U]::Frame($nh)), dpi $([U]::GetDpiForWindow($nh))"
 Click-Dot $nh 1; Start-Sleep 1; Check "150%: window buttons still work" ([U]::IsIconic($nh))

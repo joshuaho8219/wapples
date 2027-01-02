@@ -213,9 +213,9 @@ pub fn desktop(m: &Model) -> Vec<G> {
                 ),
                 row(
                     "Windows with tabs or tools at the top",
-                    "Where their round buttons go. In the title bar they are on the left if there is room, and on the right if not.",
-                    popup(vec!["In the title bar".into(), "In a bar above it".into()], s.windows.bar as usize, |m, v| {
-                        m.edit(|s| s.windows.bar = v == 1)
+                    "Their round buttons are on the left too. Without room for them there, such a window gets a bar above it.",
+                    popup(vec!["Buttons on the left".into(), "On the right, without a bar".into()], s.windows.right as usize, |m, v| {
+                        m.edit(|s| s.windows.right = v == 1)
                     }),
                 ),
                 row(

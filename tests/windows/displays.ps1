@@ -64,7 +64,7 @@ $t = Place "desktop icons:" "traveller.zz9"; $icons = [U]::Surfaces("Icon"); "an
 Check "displays: an icon can go to another" ((On $s0 $t) -and (Test-Path $file)); [U]::ShowWindow($nh, 9) | Out-Null; Start-Sleep 1
 $now = Screens | Where-Object DeviceName -eq $side.DeviceName
 "side display work area: $($now.WorkingArea)"
-Check "displays: the bar on the scaled one is scaled" ($now.WorkingArea.Y - $now.Bounds.Y -eq [int](30 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96))
+Check "displays: the bar on the scaled one is scaled" ($now.WorkingArea.Y - $now.Bounds.Y -eq [int](30 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96) + [int](28 * [D]::Dpi($s0.X + 5, $s0.Y + 5) / 96))
 
 [U]::SetForegroundWindow($nh) | Out-Null; Start-Sleep 1
 $k = [U]::GetDpiForWindow($nh) / 96; $f = [U]::Frame($nh).Split(","); "notepad on the side display: $([U]::Frame($nh)) at $k"

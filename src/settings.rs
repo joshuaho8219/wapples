@@ -242,20 +242,21 @@ pub struct Windows {
     /// Show the title where there is nothing but a title bar. Programs that keep tabs or tools up there
     /// never get one.
     pub titles: bool,
-    /// Those programs get a bar on top for the round buttons, rather than having them in their own row.
-    pub bar: bool,
+    /// Where there is no room for the round buttons at the left end of that row, they go to the right end, rather than on a
+    /// bar on top of the window.
+    pub right: bool,
 }
 
 impl Default for Windows {
     fn default() -> Self {
-        Windows { frames: true, titles: true, bar: false }
+        Windows { frames: true, titles: true, right: false }
     }
 }
 
 impl Windows {
     /// Room to keep free above windows that fill the screen, for bars on top of them. In DIPs.
     pub fn headroom(&self) -> f32 {
-        if self.frames && self.bar {
+        if self.frames && !self.right {
             crate::logic::framing::STRIP
         } else {
             0.0

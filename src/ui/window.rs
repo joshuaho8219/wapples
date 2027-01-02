@@ -77,6 +77,8 @@ pub const APP: &str = "WapplesApp.";
 pub const GROUND: PCWSTR = w!("WapplesDesktop");
 /// Sent by the shell when a folder being watched has changed.
 pub const WM_CHANGED: u32 = WM_APP + 7;
+/// A window of ours has been snapped into place, with more room above it than it needs.
+const WM_GROW: u32 = WM_APP + 9;
 
 thread_local! {
     /// Client-pixel areas that drag the window, and what within them does not, per window.
@@ -92,6 +94,7 @@ thread_local! {
     /// Called from inside Windows' own loops, such as the one that runs while a window is being
     /// resized, so that there is something to see in the meantime.
     static PUMP: Cell<Option<fn()>> = const { Cell::new(None) };
+    static HEADROOM: Cell<f32> = const { Cell::new(0.0) };
     static SMALLEST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     static LARGEST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
 }
@@ -115,6 +118,11 @@ pub fn set_smallest(w: i32, h: i32) {
 /// The most, where nothing is for no limit.
 pub fn set_largest(w: i32, h: i32) {
     LARGEST.set((w, h));
+}
+
+/// How much room there is for bars above windows that fill the screen or are snapped into place, in DIPs.
+pub fn set_headroom(v: f32) {
+    HEADROOM.set(v);
 }
 
 /// Choose the pointer shown over a window from now on.
@@ -545,6 +553,15 @@ fn try_edges(gpu: &Gpu) -> Option<bool> {
     }
 }
 
+/// Windows that are snapped into place begin as far below the menu bar as a bar on top of them is high. Ours need none.
+/// By how much one of them can grow for that.
+fn grows(h: HWND) -> Option<i32> {
+    let m = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }).filter(|_| HEADROOM.get() > 0.0)?;
+    let band = (HEADROOM.get() * m.scale).round() as i32;
+    let snapped = !unsafe { IsZoomed(h).as_bool() } && window_rect(h).t == m.work.t && is_arranged(h);
+    (snapped && crate::sys::core::running()).then_some(band)
+}
+
 /// Maximised windows hang over the edges of the screen by the width of their borders. Windows 10 loses track of
 /// where the inside of one of ours is then, so there they are just as large as the room there is.
 fn hangs_over(h: HWND) -> bool {
@@ -665,6 +682,10 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
                 pull_in(h);
             }
             if !IsIconic(h).as_bool() {
+                if grows(h).is_some() {
+                    // Once Windows is done with it.
+                    let _ = PostMessageW(Some(h), WM_GROW, WPARAM(0), LPARAM(0));
+                }
                 if p.flags.0 & SWP_NOSIZE.0 == 0 {
                     push(hid, Ev::Resized);
                 } else if p.flags.0 & SWP_NOMOVE.0 == 0 {
@@ -673,6 +694,13 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             }
             push(hid, Ev::Paint);
             pump();
+            Some(LRESULT(0))
+        }
+        WM_GROW => {
+            if let Some(by) = grows(h) {
+                let r = window_rect(h);
+                let _ = SetWindowPos(h, None, r.l, r.t - by, r.w(), r.h() + by, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
             Some(LRESULT(0))
         }
         WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {
@@ -875,7 +903,8 @@ pub mod grab {
     static OWNER: AtomicU32 = AtomicU32::new(0);
     static HOOKED: AtomicU32 = AtomicU32::new(0);
 
-    /// `all_nav` also claims the arrow keys and Enter (menus); otherwise only Escape is claimed.
+    /// `all_nav` also claims the arrow keys, Enter and everything that can begin a word (menus); otherwise only Escape
+    /// is claimed.
     pub fn start(core: HWND, all_nav: bool) {
         TARGET.store(id(core), Relaxed);
         KEYS.store(all_nav, Relaxed);
@@ -931,7 +960,9 @@ pub mod grab {
             let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
             let (vk, keys) = (VIRTUAL_KEY(k.vkCode as u16), KEYS.load(Relaxed));
             let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            let nav = vk == VK_ESCAPE || (keys && matches!(vk, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_RETURN));
+            // A letter goes to what begins with it.
+            let sign = matches!(vk.0, 0x30..=0x39 | 0x41..=0x5a);
+            let nav = vk == VK_ESCAPE || keys && (sign || matches!(vk, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_RETURN));
             // Win+Left is not for a menu, and nor is Ctrl+Esc. They go where they always do, and close it.
             let held = [VK_LWIN, VK_RWIN, VK_CONTROL, VK_MENU].iter().any(|k| GetAsyncKeyState(k.0 as i32) < 0);
             if nav && held {
