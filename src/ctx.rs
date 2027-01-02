@@ -7,7 +7,7 @@ use crate::gfx::live::{self, Hub};
 use crate::gfx::surface::Dib;
 use crate::gfx::*;
 use crate::logic::pixels::Pixels;
-use crate::logic::pods::state::Pods;
+use crate::logic::pods::state::{Order, Pods};
 use crate::logic::taskbutton::Buttons;
 use crate::settings::*;
 use crate::sys::apps::Apps;
@@ -69,6 +69,9 @@ pub enum Cmd {
     Overview,
     Control(IRect),
     Calendar(IRect),
+    /// The panel about AirPods, or something to do with them.
+    Airpods(IRect),
+    Pods(Order),
     Settings(&'static str),
     /// One of our own apps.
     App(&'static str),

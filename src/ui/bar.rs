@@ -50,6 +50,7 @@ enum What {
     Network,
     Search,
     Qwen,
+    Pods,
     Control,
     Clock,
 }
@@ -268,6 +269,9 @@ impl Bar {
         if s.volume.is_some() {
             right.push((What::Volume, String::new(), 32.0));
         }
+        if cx.cfg.airpods.icon && s.pods.connected().is_some() {
+            right.push((What::Pods, String::new(), 32.0));
+        }
         if let Some(k) = clock::keyboard_layout() {
             let tw = canvas::text_width(&gpu, &k, Style::new(11.0).semi()).ceil() + 22.0;
             right.push((What::Keyboard, k, tw));
@@ -462,6 +466,7 @@ impl Bar {
             }
             What::Volume if b != Btn::Left => cx.cmd(Cmd::ToggleMute),
             What::Volume | What::Control => cx.cmd(Cmd::Control(self.anchor_control())),
+            What::Pods => cx.cmd(Cmd::Airpods(r)),
             What::Search => cx.cmd(Cmd::Search),
             What::Qwen => cx.cmd(Cmd::Assistant("toggle".into())),
             What::Clock => cx.cmd(Cmd::Calendar(r)),
@@ -502,6 +507,7 @@ impl Bar {
             What::Search => format!("Search  ({})", cx.cfg.shortcuts.search.label()),
             What::Qwen => format!("Qwen  ({})", cx.cfg.shortcuts.assistant.label()),
             What::Control => "Control Center".into(),
+            What::Pods => s.pods.connected().map(|p| format!("{}  {}", p.name, p.charge())).unwrap_or_default(),
             What::Clock => clock::date(&clock::local(), "dddd, MMMM d, yyyy"),
             What::TrayMore => if self.tray_open { "Show Fewer" } else { "Show More" }.into(),
             _ => String::new(),
@@ -915,6 +921,10 @@ impl Bar {
                 What::Search => c.symbol(Sym::Search, mid(16.5), ink),
                 What::Qwen => c.symbol(Sym::Qwen, mid(17.5), ink),
                 What::Control => c.symbol(Sym::Controls, mid(17.5), ink),
+                What::Pods => {
+                    let sym = cx.status.pods.connected().map_or(Sym::Pods, crate::ui::pods::symbol);
+                    c.symbol(sym, mid(18.0), ink);
+                }
                 What::TrayMore => c.symbol(if self.tray_open { Sym::Right } else { Sym::Left }, mid(12.0), ink.alpha(0.8)),
                 What::Keyboard => {
                     let b = Rect::from_center(r.cx(), h * 0.5, r.w - 8.0, 16.0);

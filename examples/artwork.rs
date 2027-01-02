@@ -3,6 +3,7 @@
 
 use wapples::logic::icons::*;
 use wapples::logic::pixels::Pixels;
+use wapples::logic::pods;
 use wapples::logic::symbols::Sym;
 use wapples::logic::tile;
 use wapples::settings::IconStyle;
@@ -24,6 +25,11 @@ fn main() {
             for n in [56, 128] {
                 save(&format!("{tag}-{i:?}"), &tile::art(&app(i, n, look), n, style, dark));
             }
+        }
+    }
+    for look in [pods::Look::Classic, pods::Look::Short, pods::Look::Pro, pods::Look::Max] {
+        for v in pods::pictures::View::ALL {
+            save(&format!("pods-{look:?}-{v:?}"), &pods::pictures::draw(look, v, 256));
         }
     }
     for n in [56, 128, 256] {

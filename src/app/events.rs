@@ -1,6 +1,7 @@
 //! Reacting to input, system notifications, worker replies and timers.
 
 use super::*;
+use crate::logic::pods::state as pods_state;
 use crate::logic::taskbutton::Change;
 use crate::ui::menu::{Item, MenuRequest, Place};
 
@@ -115,9 +116,15 @@ impl App {
                 Reply::Do(v) => cx.cmds.extend(v),
                 Reply::Pods(p) => {
                     cx.status.pods = *p;
+                    if self.airpods.as_mut().is_some_and(|a| !a.refresh(cx)) {
+                        self.airpods = None;
+                    }
+                    if let Some(c) = &mut self.card {
+                        c.refresh(cx);
+                    }
                     self.status_changed();
                 }
-                Reply::Card(_) => {}
+                Reply::Card(c) => self.show_card(c),
                 Reply::Focus => cx.after(Tick::WindowsChanged, 0.0),
                 // Whoever it is for finds it with the next frame.
                 Reply::LiveFrame => {
@@ -139,6 +146,17 @@ impl App {
         }
     }
 
+    /// Say something about AirPods, unless somebody plays or watches something on the whole display, or has their
+    /// panel open anyway.
+    fn show_card(&mut self, c: pods_state::Card) {
+        let cx = &mut self.cx;
+        if self.card.as_mut().is_some_and(|k| k.news(cx, c)) || matches!(c, pods_state::Card::Gone(_)) {
+            return;
+        }
+        let busy = self.locked || self.full.iter().any(|f| f.0 == cx.primary().handle);
+        self.card = if busy || self.airpods.is_some() { None } else { Card::new(cx, c) };
+    }
+
     pub(super) fn event(&mut self, h: isize, ev: Ev) {
         if h != id(self.cx.core) {
             if matches!(ev, Ev::Down(..)) {
@@ -158,6 +176,12 @@ impl App {
                 if self.calendar.as_mut().unwrap().event(&mut self.cx, &ev) {
                     self.calendar = None;
                 }
+            } else if self.airpods.as_ref().is_some_and(|c| c.owns(h)) {
+                if self.airpods.as_mut().unwrap().event(&mut self.cx, &ev) {
+                    self.airpods = None;
+                }
+            } else if let Some(c) = self.card.as_mut().filter(|c| c.owns(h)) {
+                c.event(&mut self.cx, &ev);
             } else if self.previews.as_ref().is_some_and(|c| c.owns(h)) {
                 if self.previews.as_mut().unwrap().event(&mut self.cx, &ev) {
                     self.previews = None;
@@ -505,6 +529,11 @@ impl App {
                 let (x, y) = cursor();
                 if let Some(a) = self.corners.iter().find(|c| c.0.rect.contains(x, y)).map(|c| c.1) {
                     self.corner_action(a);
+                }
+            }
+            Tick::Card => {
+                if let Some(c) = &mut self.card {
+                    c.timer(cx);
                 }
             }
             Tick::Alarm => self.plan_alarm(),

@@ -25,6 +25,7 @@ use crate::ui::library::Library;
 use crate::ui::menu::Menu;
 use crate::ui::overview::Overview;
 use crate::ui::peek::Peek;
+use crate::ui::pods::{Card, Panel};
 use crate::ui::previews::Previews;
 use crate::ui::search::Search;
 use crate::ui::window::{Kind, Window};
@@ -76,6 +77,9 @@ pub struct App {
     menu: Menu,
     control: Option<Control>,
     calendar: Option<Calendar>,
+    /// A panel and a card about AirPods.
+    airpods: Option<Panel>,
+    card: Option<Card>,
     search: Option<Search>,
     library: Option<Library>,
     overview: Option<Overview>,
@@ -151,6 +155,8 @@ impl App {
             menu: Menu::default(),
             control: None,
             calendar: None,
+            airpods: None,
+            card: None,
             search: None,
             library: None,
             overview: None,
@@ -373,6 +379,7 @@ impl App {
             self.leaving = d.stop();
         }
         self.close_panels();
+        self.card = None;
         self.search = None;
         self.library = None;
         self.overview = None;
@@ -586,6 +593,7 @@ impl App {
         self.menu.close(&mut self.cx);
         self.control = None;
         self.calendar = None;
+        self.airpods = None;
         self.previews = None;
         self.peek = None;
         self.peeking = None;
@@ -818,6 +826,10 @@ impl App {
             self.calendar = None;
             self.closed_by_click = self.cx.now;
         }
+        if self.airpods.as_ref().is_some_and(|c| !c.owns(h)) {
+            self.airpods = None;
+            self.closed_by_click = self.cx.now;
+        }
     }
 
     fn refresh_windows(&mut self) {
@@ -957,6 +969,17 @@ impl App {
         }
         if let Some(c) = &mut self.calendar {
             busy |= c.frame(cx, dt);
+        }
+        if let Some(c) = &mut self.airpods {
+            busy |= c.frame(cx, dt);
+        }
+        if let Some(c) = &mut self.card {
+            busy |= c.frame(cx, dt);
+            if c.finished() {
+                self.card = None;
+                cx.timers.cancel(Tick::Card);
+                cx.after(Tick::Trim, 1.0);
+            }
         }
         if let Some(c) = &mut self.previews {
             busy |= c.frame(cx, dt);

@@ -66,7 +66,8 @@ pub fn paired() -> Vec<Device> {
         let mut out: Vec<Device> = vec![];
         for aqs in [BluetoothDevice::GetDeviceSelectorFromPairingState(true)?, BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?]
         {
-            for d in DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&aqs, &wanted())?.join()? {
+            let kind = DeviceInformationKind::AssociationEndpoint;
+            for d in DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&aqs, &wanted(), kind)?.join()? {
                 let d = describe(&d)?;
                 // Many a device speaks both kinds of Bluetooth, and is there twice.
                 match out.iter_mut().find(|o| o.name == d.name) {
@@ -92,27 +93,39 @@ fn words(v: IInspectable) -> Option<Vec<String>> {
 /// Looks for devices that wait to be paired, as long as it exists.
 pub struct Search {
     watchers: Vec<DeviceWatcher>,
-    found: Arc<Mutex<Vec<Device>>>,
+    found: Arc<Mutex<Vec<DeviceInformation>>>,
     over: Arc<AtomicBool>,
 }
 
 impl Search {
-    /// `tell` whenever there is one more, or one less.
+    /// `tell` whenever there may be one more, or one less.
     pub fn start(tell: impl Fn() + Send + Sync + 'static) -> Option<Search> {
         let (found, tell, over) = (Arc::new(Mutex::new(vec![])), Arc::new(tell), Arc::new(AtomicBool::new(false)));
         let run = |aqs: HSTRING| -> Result<DeviceWatcher> {
-            let w = DeviceInformation::CreateWatcherAqsFilterAndAdditionalProperties(&aqs, &wanted())?;
+            let w = DeviceInformation::CreateWatcherWithKindAqsFilterAndAdditionalProperties(
+                &aqs,
+                &wanted(),
+                DeviceInformationKind::AssociationEndpoint,
+            )?;
             let (to, say) = (found.clone(), tell.clone());
             w.Added(&TypedEventHandler::new(move |_, d: Ref<DeviceInformation>| {
                 let Some(d) = d.as_ref() else { return Ok(()) };
-                let can = d.Pairing().and_then(|p| Ok(p.CanPair()? && !p.IsPaired()?)).unwrap_or(false);
-                let d = describe(d)?;
-                // Many only broadcast something, and have no name.
-                if can && !d.name.is_empty() && !d.name.starts_with("Bluetooth ") {
-                    let mut all = to.lock().unwrap();
-                    all.retain(|o: &Device| o.name != d.name);
-                    all.push(d);
-                    drop(all);
+                let id = d.Id()?;
+                let mut all: std::sync::MutexGuard<Vec<DeviceInformation>> = to.lock().unwrap();
+                all.retain(|o| o.Id().as_ref() != Ok(&id));
+                all.push(d.clone());
+                drop(all);
+                say();
+                Ok(())
+            }))?;
+            // Much of what is known of one, such as its name, comes only a little later.
+            let (to, say) = (found.clone(), tell.clone());
+            w.Updated(&TypedEventHandler::new(move |_, d: Ref<DeviceInformationUpdate>| {
+                let Some(d) = d.as_ref() else { return Ok(()) };
+                let id = d.Id()?;
+                let one = to.lock().unwrap().iter().find(|o| o.Id().as_ref() == Ok(&id)).cloned();
+                if let Some(o) = one {
+                    o.Update(d)?;
                     say();
                 }
                 Ok(())
@@ -120,13 +133,11 @@ impl Search {
             let (to, say) = (found.clone(), tell.clone());
             w.Removed(&TypedEventHandler::new(move |_, d: Ref<DeviceInformationUpdate>| {
                 let Some(d) = d.as_ref() else { return Ok(()) };
-                let id = d.Id()?.to_string();
-                to.lock().unwrap().retain(|o| o.id != id);
+                let id = d.Id()?;
+                to.lock().unwrap().retain(|o| o.Id().as_ref() != Ok(&id));
                 say();
                 Ok(())
             }))?;
-            // Without this, nothing is said at all.
-            w.Updated(&TypedEventHandler::new(|_, _| Ok(())))?;
             // It looks around for half a minute, and then only when it is told to.
             w.EnumerationCompleted(&TypedEventHandler::new(|w: Ref<DeviceWatcher>, _| {
                 if let Some(w) = w.as_ref() {
@@ -145,12 +156,28 @@ impl Search {
             Ok(w)
         };
         let all = [BluetoothDevice::GetDeviceSelectorFromPairingState(false), BluetoothLEDevice::GetDeviceSelectorFromPairingState(false)];
-        let watchers: Vec<DeviceWatcher> = all.into_iter().flatten().filter_map(|a| run(a).ok()).collect();
+        let watchers: Vec<DeviceWatcher> =
+            all.into_iter().flatten().filter_map(|a| run(a).inspect_err(|e| crate::log!("nobody looks for devices: {e}")).ok()).collect();
         (!watchers.is_empty()).then_some(Search { watchers, found, over })
     }
 
     pub fn found(&self) -> Vec<Device> {
-        self.found.lock().unwrap().clone()
+        let all = self.found.lock().unwrap().clone();
+        let mut out: Vec<Device> = vec![];
+        for d in &all {
+            let can = d.Pairing().and_then(|p| Ok((p.CanPair()?, p.IsPaired()?)));
+            let Ok(one) = describe(d) else { continue };
+            if crate::log::verbose() {
+                crate::log!("found {one:?}, pairing {can:?}");
+            }
+            // Many only broadcast something, and have no name. Others speak both kinds of Bluetooth.
+            let nameless = one.name.is_empty() || one.name.starts_with("Bluetooth ");
+            if can.is_ok_and(|c| !c.1) && !nameless && !out.iter().any(|o| o.name == one.name) {
+                out.push(one);
+            }
+        }
+        out.sort_by_key(|d| d.name.to_lowercase());
+        out
     }
 }
 

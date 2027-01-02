@@ -5,11 +5,13 @@ use crate::ctx::*;
 use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
+use crate::logic::pods::state::{Link, Order};
 use crate::sys::services::{MediaCmd, RadioWhich};
 use crate::sys::work::Job;
 use crate::ui::bar::volume_symbol;
 use crate::ui::behind::Behind;
 use crate::ui::menu::on_accent;
+use crate::ui::pods;
 use crate::ui::window::{grab, Kind, Window};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -30,6 +32,7 @@ enum What {
     Capture,
     Brightness,
     Volume,
+    Pods,
     Media,
     Project,
     Energy,
@@ -48,6 +51,8 @@ pub struct Control {
     tiles: Vec<Tile>,
     open: Spring,
     seed: Rect,
+    /// What it hangs from.
+    anchor: IRect,
     hover: Option<What>,
     press: Option<What>,
     art: Option<ID2D1Bitmap1>,
@@ -59,7 +64,7 @@ impl Control {
     pub fn new(cx: &mut Ctx, anchor: IRect) -> Option<Control> {
         let m = cx.monitor_at(anchor.l, anchor.t);
         let k = m.scale;
-        let h = ROW * 3.0 + 46.0 * 2.0 + 88.0 + GAP * 5.0;
+        let h = ROW * 4.0 + 46.0 * 2.0 + 88.0 + GAP * 6.0;
         let (pw, ph) = (((WIDTH + EDGE * 2.0) * k) as i32, ((h + EDGE * 2.0) * k) as i32);
         let e = (EDGE * k) as i32;
         let x = (anchor.r + (60.0 * k) as i32 - pw + e).min(m.rect.r - pw + e - (10.0 * k) as i32);
@@ -80,6 +85,7 @@ impl Control {
             tiles: vec![],
             open,
             seed: rect(ax - 16.0, EDGE - 26.0, 32.0, 20.0),
+            anchor,
             hover: None,
             press: None,
             art: None,
@@ -115,6 +121,10 @@ impl Control {
         if cx.status.volume.is_some() {
             v.push(Tile { what: What::Volume, rect: rect(EDGE, y, WIDTH, 46.0) });
             y += 46.0 + GAP;
+        }
+        if cx.status.pods.first().is_some_and(|p| p.link != Link::Away) {
+            v.push(Tile { what: What::Pods, rect: rect(EDGE, y, WIDTH, ROW) });
+            y += ROW + GAP;
         }
         if cx.status.media.is_some() {
             v.push(Tile { what: What::Media, rect: rect(EDGE, y, WIDTH, 88.0) });
@@ -261,6 +271,16 @@ impl Control {
                 }
             },
             What::Dark => cx.cmd(Cmd::ToggleDark),
+            What::Pods => {
+                let Some(p) = cx.status.pods.first() else { return false };
+                let (a, here) = (p.address, p.link == Link::Connected);
+                if on_button {
+                    cx.cmd(Cmd::Pods(if here { Order::Disconnect(a) } else { Order::Connect(a) }));
+                } else {
+                    cx.cmd(Cmd::Airpods(self.anchor));
+                    return true;
+                }
+            }
             What::Media => {
                 for (b, c) in Self::media_buttons(r).iter().zip([MediaCmd::Previous, MediaCmd::PlayPause, MediaCmd::Next]) {
                     if b.contains(x, y) {
@@ -369,6 +389,20 @@ impl Control {
                 let w = r.w - 62.0;
                 c.text(name, rect(r.x + 57.0, r.y + 12.0, w, 18.0), Style::new(13.0).semi(), ink);
                 c.text(&sub, rect(r.x + 57.0, r.y + 30.0, w, 17.0), Style::new(11.5), ink.alpha(0.66));
+            }
+            What::Pods => {
+                let Some(p) = st.pods.first() else { return };
+                let on = p.link == Link::Connected;
+                let b = Rect::from_center(r.x + 31.0, r.cy(), 36.0, 36.0);
+                c.circle(b.cx(), b.cy(), 18.0, if on { cx.accent } else { ink.alpha(0.13) });
+                c.symbol(pods::symbol(p), b.inset(8.0, 8.0), if on { on_accent(cx.accent) } else { ink });
+                let w = r.w - 90.0;
+                c.text(&p.name, rect(r.x + 57.0, r.y + 12.0, w, 18.0), Style::new(13.0).semi(), ink);
+                let all = [Some(p.charge()).filter(|c| on && !c.is_empty()), p.mode().filter(|_| p.ready()).map(|m| m.name().into())];
+                let words = all.into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+                let words = if words.is_empty() { pods::link(p).to_string() } else { words };
+                c.text(&words, rect(r.x + 57.0, r.y + 30.0, w, 17.0), Style::new(11.5), ink.alpha(0.66));
+                c.symbol_w(Sym::Right, Rect::from_center(r.right() - 20.0, r.cy(), 13.0, 13.0), ink.alpha(0.5), 1.5);
             }
             What::Brightness | What::Volume => {
                 let (v, sym) = if tile.what == What::Volume {

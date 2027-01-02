@@ -328,6 +328,19 @@ impl App {
                     self.control = Control::new(&mut self.cx, a);
                 }
             }
+            Cmd::Airpods(a) => {
+                let toggle = self.airpods.is_some() || cx.now - self.closed_by_click < 0.3;
+                self.close_panels();
+                if !toggle {
+                    self.card = None;
+                    self.airpods = Panel::new(&mut self.cx, a);
+                }
+            }
+            Cmd::Pods(o) => {
+                if let Some(p) = &self.pods {
+                    p.order(o);
+                }
+            }
             Cmd::Calendar(a) => {
                 let toggle = self.calendar.is_some() || cx.now - self.closed_by_click < 0.3;
                 self.close_panels();

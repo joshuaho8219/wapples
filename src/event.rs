@@ -185,6 +185,8 @@ pub enum Tick {
     FilesRename,
     /// An app has something to show that nothing else would bring up.
     Again,
+    /// A card about AirPods has been there for long enough.
+    Card,
     /// An alarm or a timer of the Clock is due, or it is time to look when the next one is.
     Alarm,
 }

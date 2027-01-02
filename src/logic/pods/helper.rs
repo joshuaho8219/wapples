@@ -14,10 +14,10 @@ pub const MICROPHONE: &str = "WPods.Mic";
 pub const PROGRAM: &str = "wair-pods.exe";
 
 /// The version that this has been made for and tested with, and what its file has to be.
-pub const VERSION: &str = "0.6.0";
-pub const LINK: &str = "https://github.com/Liu223344/super-airpods/releases/download/0.6.0/super-airpods.exe";
-pub const SIZE: u64 = 113_944_845;
-pub const SHA256: &str = "dc16ed0b0b7f46f102563e29e5a5774dd297e74f81313d29ad4d2392776a95c3";
+pub const VERSION: &str = "0.6.1";
+pub const LINK: &str = "https://github.com/Liu223344/super-airpods/releases/download/0.6.1/super-airpods.exe";
+pub const SIZE: u64 = 114_764_152;
+pub const SHA256: &str = "ddbb522da85eafe8f3f99fc005e4e52d589c84c768a1b4d4720837165507fe67";
 pub const HOME: &str = "https://github.com/Liu223344/super-airpods";
 /// How it is known to Windows as an installed program.
 pub const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{08E1B0A8-4D58-46F6-B9EC-006F5CC3A69F}_is1";

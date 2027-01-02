@@ -8,6 +8,7 @@ pub mod care;
 pub mod helper;
 pub mod hush;
 pub mod listen;
+pub mod pictures;
 pub mod state;
 pub mod voice;
 pub mod warn;
@@ -58,7 +59,7 @@ pub struct Model {
     numbers: &'static [&'static str],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Look {
     /// Long stems and no tips.
     Classic,
