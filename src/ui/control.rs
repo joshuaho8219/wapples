@@ -398,9 +398,7 @@ impl Control {
                 c.symbol(pods::symbol(p), b.inset(8.0, 8.0), if on { on_accent(cx.accent) } else { ink });
                 let w = r.w - 90.0;
                 c.text(&p.name, rect(r.x + 57.0, r.y + 12.0, w, 18.0), Style::new(13.0).semi(), ink);
-                let all = [Some(p.charge()).filter(|c| on && !c.is_empty()), p.mode().filter(|_| p.ready()).map(|m| m.name().into())];
-                let words = all.into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
-                let words = if words.is_empty() { pods::link(p).to_string() } else { words };
+                let words = Some(p.charge()).filter(|c| on && !c.is_empty()).unwrap_or(pods::link(p).into());
                 c.text(&words, rect(r.x + 57.0, r.y + 30.0, w, 17.0), Style::new(11.5), ink.alpha(0.66));
                 c.symbol_w(Sym::Right, Rect::from_center(r.right() - 20.0, r.cy(), 13.0, 13.0), ink.alpha(0.5), 1.5);
             }

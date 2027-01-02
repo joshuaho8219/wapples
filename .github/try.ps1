@@ -16,6 +16,9 @@ function Sim([string]$line) {
 function Devices($what) { Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match $what } | ForEach-Object { Say "  device $($_.Class) $($_.Status) '$($_.FriendlyName)' $($_.InstanceId) $($_.Problem)" } }
 function Log($n = 90, $what = ".") { Get-Content "$env:LOCALAPPDATA\Wapples\wapples.log" -ErrorAction Ignore | Select-String $what | Select-String -NotMatch "taskbar button|dock slots|bar cells|desktop icons|frame:" | Select-Object -Last $n | ForEach-Object { Say "  log $_" } }
 Say "start $Stage"
+Set-Service Audiosrv -StartupType Automatic; Start-Service AudioEndpointBuilder, Audiosrv
+Get-Service Audiosrv, AudioEndpointBuilder | ForEach-Object { Say "service $($_.Name): $($_.Status)" }
+$env:PODS_DEBUG = "1"
 Invoke-WebRequest "https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe" -OutFile usbip.exe
 $p = Start-Process .\usbip.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru -Wait; Say "usbip installed ($($p.ExitCode))"
 pip install -q bumble 2>&1 | Select-Object -Last 1
@@ -60,6 +63,6 @@ Say "---- logs"; Log
 Start-Process .\wapples.exe "--quit" -Wait; Start-Sleep 6
 Get-Process wapples -ErrorAction Ignore | ForEach-Object { Say "still there: $($_.Id)" }
 if ($Stage -eq "helper") { Get-Content "C:\ProgramData\WPods\logs\service.log" | Select-String -NotMatch "\[hci\]" | Select-Object -Last 70 | ForEach-Object { Say "  svc $_" } }
-Get-Content sim.txt | Select-String -NotMatch "never heard of|event 13|event 3e" | Select-Object -Last 110 | ForEach-Object { Say "  sim $_" }
+Get-Content sim.txt | Select-String -NotMatch "never heard of|event 13|event 3e|HCI_READ|event 0e" | Select-Object -Last 130 | ForEach-Object { Say "  sim $_" }
 Get-Content sim.err | Select-Object -Last 20 | ForEach-Object { Say "  ! $_" }
 Say "end"

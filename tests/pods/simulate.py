@@ -5,6 +5,7 @@
 
 import asyncio
 import logging
+import os
 import sys
 
 from bumble.link import LocalLink
@@ -30,4 +31,6 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(relativeCreated)d %(name)s %(message)s", stream=sys.stdout)
     for noisy in ("bumble", "asyncio"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    if os.environ.get("PODS_DEBUG"):
+        logging.getLogger("bumble.avdtp").setLevel(logging.DEBUG)
     asyncio.run(main())

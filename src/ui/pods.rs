@@ -71,18 +71,18 @@ pub fn battery(c: &Canvas, gpu: &Gpu, x: f32, cy: f32, (name, l): (&str, Level),
     if !name.is_empty() {
         let w = canvas::text_width(gpu, name, SMALL).ceil();
         c.text(name, rect(at, cy - 9.0, w + 2.0, 18.0), SMALL, ink.alpha(0.6));
-        at += w + 4.0;
+        at += w + 3.0;
     }
     if !bare {
         let text = format!("{}%", l.percent);
         let w = canvas::text_width(gpu, &text, SMALL).ceil();
         c.text(&text, rect(at, cy - 9.0, w + 2.0, 18.0), SMALL, ink);
-        at += w + 4.0;
+        at += w + 3.0;
     }
-    let b = rect(at, cy - 5.0, 20.0, 10.0);
-    c.stroke_round(b, 3.2, 1.0, ink.alpha(0.5));
+    let b = rect(at, cy - 4.5, 17.0, 9.0);
+    c.stroke_round(b, 3.0, 1.0, ink.alpha(0.5));
     c.fill_round(rect(b.right() + 0.8, cy - 1.8, 1.5, 3.6), 0.7, ink.alpha(0.5));
-    let inner = b.inset(1.8, 1.8);
+    let inner = b.inset(1.7, 1.7);
     let col = match l {
         Level { charging: true, .. } => hex(0x34c77b),
         Level { percent: ..=20, .. } => hex(0xf2545b),
@@ -90,9 +90,9 @@ pub fn battery(c: &Canvas, gpu: &Gpu, x: f32, cy: f32, (name, l): (&str, Level),
     };
     c.fill_round(Rect { w: (inner.w * l.percent as f32 / 100.0).max(1.6), ..inner }, 1.7, col);
     if l.charging {
-        c.symbol(Sym::Bolt, Rect::from_center(b.cx(), cy, 9.0, 9.0), if ink.luma() > 0.5 { Color::WHITE } else { hex(0x111217) });
+        c.symbol(Sym::Bolt, Rect::from_center(b.cx(), cy, 8.5, 8.5), if ink.luma() > 0.5 { Color::WHITE } else { hex(0x111217) });
     }
-    at + 24.0 - x
+    at + 20.0 - x
 }
 
 /// All of them beside each other.
@@ -210,7 +210,8 @@ impl Panel {
         let modes = p.modes(own.allow_off);
         if p.ready() {
             if !modes.is_empty() {
-                let r = plate(96.0);
+                // With four of them, a name takes two lines.
+                let r = plate(if modes.len() > 3 { 96.0 } else { 84.0 });
                 self.plates.push(r);
                 let w = (r.w - 16.0) / modes.len() as f32;
                 let at = |i: usize| rect(r.x + 8.0 + i as f32 * w, r.y + 6.0, w, r.h - 12.0);
@@ -382,8 +383,8 @@ impl Panel {
             match w {
                 What::Head => {
                     self.art.draw(&gpu, &c, p.model().look, View::Pair, rect(r.x + 12.0, r.cy() - 33.0, 66.0, 66.0), 1.0);
-                    let x = r.x + 92.0;
-                    let w = r.right() - x - 12.0;
+                    let x = r.x + 86.0;
+                    let w = r.right() - x - 8.0;
                     c.text(&p.name, rect(x, r.y + 16.0, w, 20.0), Style::new(14.0).semi(), ink);
                     c.text(link(p), rect(x, r.y + 35.0, w, 17.0), Style::new(11.5), ink.alpha(0.66));
                     battery_row(&c, &gpu, rect(x, r.y + 55.0, w, 20.0), p, ink);

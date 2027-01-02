@@ -231,6 +231,7 @@ struct Work {
     pods: Pods,
     /// As it was last told to everybody.
     shown: Option<Pods>,
+    cards: Vec<Card>,
     mates: HashMap<u64, Mate>,
     around: Around,
     _watch: Option<Watch>,
@@ -264,6 +265,7 @@ impl Work {
             board: share::Board::new(),
             pods: Pods::default(),
             shown: None,
+            cards: vec![],
             mates: HashMap::new(),
             around: Around::default(),
             _watch: Watch::new(tx.clone()),
@@ -342,6 +344,13 @@ impl Work {
         #[cfg(debug_assertions)]
         if let Some(p) = std::env::var_os("WAPPLES_PODS").and_then(|f| serde_json::from_slice(&std::fs::read(f).ok()?).ok()) {
             self.pods = p;
+            let a = self.pods.first().map_or(0, |p| p.address);
+            match std::env::var("WAPPLES_CARD").as_deref() {
+                Ok("near") => self.card(Card::Near(a)),
+                Ok("low") => self.card(Card::Low(a)),
+                Ok(_) => self.card(Card::Connected(a)),
+                _ => {}
+            }
             return;
         }
         let known = air::known();
@@ -1214,20 +1223,23 @@ impl Work {
         }
     }
 
-    fn card(&self, c: Card) {
+    fn card(&mut self, c: Card) {
         if self.cfg.card {
-            self.tell(Reply::Card(c));
+            self.cards.push(c);
         }
     }
 
     fn publish(&mut self) {
-        if self.shown.as_ref() == Some(&self.pods) {
-            return;
+        if self.shown.as_ref() != Some(&self.pods) {
+            if let Some(b) = &self.board {
+                b.write(&self.pods);
+            }
+            self.tell(Reply::Pods(Box::new(self.pods.clone())));
+            self.shown = Some(self.pods.clone());
         }
-        if let Some(b) = &self.board {
-            b.write(&self.pods);
+        // Whoever shows a card has to know what it is about by then.
+        for c in std::mem::take(&mut self.cards) {
+            self.tell(Reply::Card(c));
         }
-        self.tell(Reply::Pods(Box::new(self.pods.clone())));
-        self.shown = Some(self.pods.clone());
     }
 }
