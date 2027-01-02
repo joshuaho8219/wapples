@@ -254,8 +254,10 @@ pub fn find_files(query: &str) -> Vec<FileHit> {
         return vec![];
     }
     match indexed(&words) {
-        Ok(v) => v,
-        Err(_) => scan(&words),
+        Ok(v) if !v.is_empty() => v,
+        // What has just been saved is not in there yet, and on some computers nothing ever is.
+        Ok(_) if words.iter().map(|w| w.chars().count()).sum::<usize>() < 3 => vec![],
+        _ => scan(&words),
     }
 }
 

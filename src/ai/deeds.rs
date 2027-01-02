@@ -70,6 +70,38 @@ impl Hands {
         s
     }
 
+    /// What the window in use is called at the moment.
+    pub fn title(&self) -> String {
+        window_text(hw(self.front))
+    }
+
+    /// What "this" is, in a few words: what is selected in the window in use, or else what that is called.
+    pub fn this(&self, longest: usize) -> Option<String> {
+        let title = || {
+            let t = article::page_title(&self.title());
+            let t = called(hw(self.front)).and_then(|n| t.strip_suffix(&format!(" - {n}")).map(String::from)).unwrap_or(t);
+            Some(t.trim_start_matches('*').trim().to_string()).filter(|t| !t.is_empty())
+        };
+        let marked = reading::marked(self.front).and_then(|t| Some(t.lines().find(|l| !l.trim().is_empty())?.trim().to_string()));
+        let t = marked.or_else(title)?;
+        if t.chars().count() <= longest {
+            return Some(t);
+        }
+        let cut: String = t.chars().take(longest).collect();
+        let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |c| c.0).trim_end_matches([',', ';', ':', '.', ' ']);
+        Some(format!("{cut}\u{2026}"))
+    }
+
+    /// The same for somebody who wants to keep it: all of what is selected, or else what the page is called, and where
+    /// it is.
+    pub fn whole(&self) -> Option<String> {
+        reading::marked(self.front).or_else(|| {
+            let title = self.this(200)?;
+            let address = reading::window(self.front).map(|r| r.address).unwrap_or_default();
+            Some(format!("{title}\n{address}").trim().to_string())
+        })
+    }
+
     /// `wide` is how large a picture of the screen may be.
     pub fn perform(&mut self, d: &Deed, wide: u32, tell: &mut dyn FnMut(u32, u32) -> bool) -> Came {
         match d {
@@ -158,7 +190,8 @@ impl Hands {
             }
             Deed::Note(t) => {
                 apps::show("stickies", &format!("text:{}", text::hex(t)));
-                did(Sym::Pen, format!("Note: {t}"))
+                let short: String = t.replace('\n', " ").chars().take(80).collect();
+                did(Sym::Pen, format!("Note: {short}{}", if short.len() < t.len() { "\u{2026}" } else { "" }))
             }
             Deed::Window(to) => self.arrange(*to),
             Deed::Screenshot => {
@@ -217,6 +250,11 @@ impl Hands {
 
     /// `tell` hears how far it is with a long file, and says whether to go on.
     fn read(&self, from: From, tell: &mut dyn FnMut(u32, u32) -> bool) -> Came {
+        let from = match from {
+            From::This | From::It if reading::marked(self.front).is_some() => From::Selection,
+            From::This | From::It => From::Page,
+            f => f,
+        };
         // A file that is selected in the Finder, or open in Preview.
         if let Some(path) = Some(from).filter(|f| *f == From::Page).and_then(|_| reading::about(self.front)) {
             let name = files::file_name(&path).to_string();
@@ -228,17 +266,12 @@ impl Hands {
             }
         }
         let (r, what) = match from {
-            From::Page => (reading::window(self.front), "the window in front"),
-            From::Selection => (
-                reading::selection(self.front, self.own).map(|text| Read { title: "Selected text".into(), text, ..Default::default() }),
-                "the selected text",
-            ),
+            From::Page | From::This | From::It => (reading::window(self.front), "the window in front"),
+            From::Selection => {
+                (reading::selection(self.front, self.own).map(|text| Read { text, ..Default::default() }), "the selected text")
+            }
             From::Clipboard => (
-                crate::ui::field::paste(hw(self.own)).filter(|t| !t.trim().is_empty()).map(|text| Read {
-                    title: "Copied text".into(),
-                    text,
-                    ..Default::default()
-                }),
+                crate::ui::field::paste(hw(self.own)).filter(|t| !t.trim().is_empty()).map(|text| Read { text, ..Default::default() }),
                 "the clipboard",
             ),
         };

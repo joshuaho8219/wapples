@@ -134,14 +134,38 @@ pub fn agrees(said: &str) -> Option<bool> {
 
 /// What to do about it, if that is plain. `now` is how many minutes of the day have gone by.
 pub fn plain(said: &str, now: u32) -> Option<Deed> {
-    let raw: String = said.trim().trim_end_matches(['.', '!', '?', ' ']).replace('\u{2019}', "'").replace('\n', " ");
-    let raw = heard(&raw).unwrap_or(raw);
+    let raw = tidy(said);
     // Only these have to do with each other letter by letter.
     let low = raw.to_ascii_lowercase();
     if raw.len() > 160 || raw.is_empty() {
         return None;
     }
-    let mut w = Words { low: &low, raw: &raw };
+    let w = polite(Words { low: &low, raw: &raw });
+    // Two things at once take somebody who can think, but names and notes may have that in them.
+    timer(w)
+        .or_else(|| reminder(w, now))
+        .or_else(|| alarm(w, now))
+        .or_else(|| unplan(w))
+        .or_else(|| appointment(w))
+        .or_else(|| sound(w))
+        .or_else(|| look(w))
+        .or_else(|| text(w).map(|t| Deed::Read(t.0)))
+        .or_else(|| around_here(w))
+        .or_else(|| diary(w))
+        .or_else(|| sum(w))
+        .or_else(|| web(w))
+        .or_else(|| search(w))
+        .or_else(|| apps(w))
+}
+
+/// Without what makes no difference, and with the words that were misheard.
+fn tidy(said: &str) -> String {
+    let raw: String = said.trim().trim_end_matches(['.', '!', '?', ' ']).replace('\u{2019}', "'").replace('\n', " ");
+    heard(&raw).unwrap_or(raw)
+}
+
+/// Without the name and the polite words around what is wanted.
+fn polite(mut w: Words) -> Words {
     const FIRST: [&str; 13] = [
         "hey qwen",
         "ok qwen",
@@ -165,20 +189,7 @@ pub fn plain(said: &str, now: u32) -> Option<Deed> {
     while let Some(r) = w.before(&LAST).filter(|r| !r.empty()) {
         w = r.cut(0, r.low.trim_end_matches([',', ' ']).len());
     }
-    // Two things at once take somebody who can think, but names and notes may have that in them.
-    timer(w)
-        .or_else(|| reminder(w, now))
-        .or_else(|| alarm(w, now))
-        .or_else(|| unplan(w))
-        .or_else(|| appointment(w))
-        .or_else(|| sound(w))
-        .or_else(|| look(w))
-        .or_else(|| around_here(w))
-        .or_else(|| diary(w))
-        .or_else(|| sum(w))
-        .or_else(|| web(w))
-        .or_else(|| search(w))
-        .or_else(|| apps(w))
+    w
 }
 
 /// "Set a timer" is often written down as "said a timer" or "sat a timer" by somebody who only heard it.
@@ -670,37 +681,25 @@ fn look(w: Words) -> Option<Deed> {
     ]) {
         return Some(Deed::Screenshot);
     }
-    // What is to be done with it can be anything, as long as it is clear what "it" is.
-    const PAGES: [&str; 10] = ["article", "page", "website", "web page", "webpage", "site", "email", "document", "thread", "post"];
-    let about = |s: &str| {
-        let s = s.trim();
-        let s = s.strip_suffix(" to me").or(s.strip_suffix(" for me")).unwrap_or(s);
-        if s.ends_with("selected text")
-            || s.ends_with("highlighted text")
-            || s.ends_with("marked text")
-            || s.ends_with("my selection")
-            || s.ends_with("the selection")
-        {
-            return Some(From::Selection);
-        }
-        if s.ends_with("text i have selected")
-            || s.ends_with("text i selected")
-            || s.ends_with("what i have selected")
-            || s.ends_with("what i selected")
-        {
-            return Some(From::Selection);
-        }
-        if s.ends_with("what i copied")
-            || s.ends_with("text i copied")
-            || s.ends_with("copied text")
-            || s.ends_with("my clipboard")
-            || s.ends_with("the clipboard")
-        {
-            return Some(From::Clipboard);
-        }
-        PAGES.iter().any(|p| s.ends_with(&format!("this {p}")) || s.ends_with(&format!("the {p}"))).then_some(From::Page)
-    };
-    let work = [
+    None
+}
+
+/// What somebody wants to have done with a text that is there already.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Task {
+    /// The mistakes are to go, and nothing else.
+    Correct,
+    /// They want another text in its place, such as a translation.
+    Change,
+    /// They want to send something back.
+    Reply,
+    /// They want to know what is in it.
+    Tell,
+}
+
+/// Which text somebody is talking about, as long as that is clear, what they want from it, and what else they said.
+fn text(w: Words) -> Option<(From, Task, Words)> {
+    const TELL: [&str; 12] = [
         "summarize",
         "summarise",
         "sum up",
@@ -709,19 +708,292 @@ fn look(w: Words) -> Option<Deed> {
         "give me the gist of",
         "give me the key points of",
         "what are the key points of",
+        "what is the point of",
+        "what's the point of",
+        "what's wrong with",
         "tl;dr",
     ];
-    if let Some(r) = w.after(&work) {
-        return about(r.low).map(Deed::Read);
+    const CORRECT: [&str; 13] = [
+        "proofread",
+        "correct",
+        "fix",
+        "spellcheck",
+        "spell check",
+        "check the spelling of",
+        "check the spelling in",
+        "check the grammar of",
+        "fix the spelling of",
+        "fix the grammar of",
+        "fix the mistakes in",
+        "correct the mistakes in",
+        "find the mistakes in",
+    ];
+    const CHANGE: [&str; 9] = ["translate", "rewrite", "rephrase", "paraphrase", "reword", "shorten", "simplify", "improve", "polish"];
+    const REPLY: [&str; 8] = [
+        "answer",
+        "reply to",
+        "respond to",
+        "write a reply to",
+        "write an answer to",
+        "write a response to",
+        "draft a reply to",
+        "draft a response to",
+    ];
+    for (starts, t) in [(&TELL[..], Task::Tell), (&CORRECT, Task::Correct), (&CHANGE, Task::Change), (&REPLY, Task::Reply)] {
+        if let Some(r) = w.after(starts) {
+            return which(r).map(|(f, more)| (f, t, more));
+        }
     }
-    if let Some((what, _)) = w.after(&["translate"]).and_then(|r| r.around("into").or_else(|| r.around("to"))) {
-        return about(what.low).map(Deed::Read);
+    // "Make this sound nicer", "turn it into a poem"
+    const HOW: [&str; 34] = [
+        "sound",
+        "read",
+        "more",
+        "less",
+        "shorter",
+        "longer",
+        "simpler",
+        "clearer",
+        "nicer",
+        "friendlier",
+        "kinder",
+        "politer",
+        "better",
+        "easier",
+        "funnier",
+        "warmer",
+        "formal",
+        "polite",
+        "concise",
+        "brief",
+        "short",
+        "long",
+        "simple",
+        "clear",
+        "friendly",
+        "professional",
+        "official",
+        "rhyme",
+        "a bit",
+        "a little",
+        "a lot",
+        "much",
+        "even",
+        "into",
+    ];
+    if let Some((f, more)) = w.after(&["make", "put", "turn", "change"]).and_then(which) {
+        return more.after(&HOW).map(|_| (f, Task::Change, more));
+    }
+    const MISTAKES: [&str; 8] = ["spelled", "spelt", "spelling", "grammar", "mistake", "mistakes", "typo", "typos"];
+    let f = w.low.split_whitespace().find_map(|p| match p {
+        "this" | "these" => Some(From::This),
+        "it" | "that" => Some(From::It),
+        _ => None,
+    })?;
+    if w.after(&["is", "are", "does", "any", "check", "did"]).is_some() && w.low.split_whitespace().any(|p| MISTAKES.contains(&p)) {
+        return Some((f, Task::Correct, w.cut(w.low.len(), w.low.len())));
+    }
+    if w.is(&[
+        "what does this mean",
+        "what does that mean",
+        "what does it mean",
+        "what does this say",
+        "what is this about",
+        "what's this about",
+        "what language is this",
+    ]) {
+        return Some((f, Task::Tell, w.cut(w.low.len(), w.low.len())));
     }
     let asked = w
         .after(&["what is", "what's"])
         .and_then(|r| r.before(&["about"]))
-        .or_else(|| w.after(&["what does"]).and_then(|r| r.before(&["say"])));
-    about(asked?.low).map(Deed::Read)
+        .or_else(|| w.after(&["what does"]).and_then(|r| r.before(&["say"])))?;
+    which(asked).map(|(f, more)| (f, Task::Tell, more))
+}
+
+/// Which text these words begin with, and what comes after it.
+fn which(w: Words) -> Option<(From, Words)> {
+    const PAGES: [&str; 12] =
+        ["article", "page", "website", "web page", "webpage", "site", "email", "mail", "document", "thread", "post", "story"];
+    const SELECTED: [&str; 14] = [
+        "the selected text",
+        "this selected text",
+        "my selected text",
+        "the highlighted text",
+        "the marked text",
+        "the selection",
+        "my selection",
+        "this selection",
+        "what i have selected",
+        "what i've selected",
+        "what i selected",
+        "the text i have selected",
+        "the text i've selected",
+        "the text i selected",
+    ];
+    const COPIED: [&str; 9] = [
+        "what i copied",
+        "what i have copied",
+        "what i've copied",
+        "the text i copied",
+        "the text i have copied",
+        "the text i've copied",
+        "the copied text",
+        "my clipboard",
+        "the clipboard",
+    ];
+    // Something may follow about how it is to be done, but not the text itself.
+    if w.low.contains([':', '"']) || w.low.split_whitespace().count() > 16 {
+        return None;
+    }
+    if let Some(r) = w.after(&SELECTED) {
+        return Some((From::Selection, r));
+    }
+    if let Some(r) = w.after(&COPIED) {
+        return Some((From::Clipboard, r));
+    }
+    let r = w.after(&["this", "the", "that", "these", "my"]);
+    if let Some(r) = r.and_then(|r| r.after(&PAGES)) {
+        return Some((From::Page, r));
+    }
+    if let Some(r) = r.and_then(|r| r.after(&["text", "paragraph", "sentence", "message"])) {
+        return Some((From::This, r));
+    }
+    if let Some(r) = w.after(&["this", "these"]) {
+        return Some((From::This, r));
+    }
+    w.after(&["it", "that"]).map(|r| (From::It, r))
+}
+
+/// Something that somebody wants to have in another language, and which one that is.
+pub fn translation(said: &str) -> Option<(String, String)> {
+    const LANGUAGES: [&str; 48] = [
+        "arabic",
+        "bengali",
+        "bulgarian",
+        "cantonese",
+        "catalan",
+        "chinese",
+        "croatian",
+        "czech",
+        "danish",
+        "dutch",
+        "english",
+        "estonian",
+        "filipino",
+        "finnish",
+        "french",
+        "german",
+        "greek",
+        "hebrew",
+        "hindi",
+        "hungarian",
+        "icelandic",
+        "indonesian",
+        "irish",
+        "italian",
+        "japanese",
+        "korean",
+        "latin",
+        "latvian",
+        "lithuanian",
+        "malay",
+        "mandarin",
+        "norwegian",
+        "persian",
+        "polish",
+        "portuguese",
+        "romanian",
+        "russian",
+        "serbian",
+        "slovak",
+        "slovenian",
+        "spanish",
+        "swahili",
+        "swedish",
+        "thai",
+        "turkish",
+        "ukrainian",
+        "vietnamese",
+        "welsh",
+    ];
+    let (raw, low) = (tidy(said), tidy(said).to_ascii_lowercase());
+    let w = polite(Words { low: &low, raw: &raw });
+    let (r, mids) = match w.after(&["translate"]) {
+        Some(r) => (r, &[" into ", " to "][..]),
+        None => (w.after(&["how do you say", "how do i say", "how would you say", "how to say", "what is", "what's"])?, &[" in "][..]),
+    };
+    let (i, mid) = mids.iter().filter_map(|m| Some((r.low.rfind(m)?, m))).max()?;
+    let (text, to) = (r.cut(0, i), r.cut(i + mid.len(), r.low.len()));
+    let known = to.low.split_whitespace().last().is_some_and(|l| LANGUAGES.contains(&l)) && to.low.split_whitespace().count() <= 2;
+    let text = text.raw.trim_matches(|c: char| c.is_whitespace() || "'\"\u{201c}\u{201d}\u{2018}\u{2019}:,".contains(c));
+    // "This" has to be read first.
+    let small = text.to_ascii_lowercase();
+    let there = which(Words { low: &small, raw: text }).is_some();
+    (known && !text.is_empty() && !there).then(|| (text.to_string(), to.owned()))
+}
+
+/// Whether more than words is wanted, such as a reminder or a file.
+fn more_than_words(w: Words) -> bool {
+    const TOOLS: [&str; 41] = [
+        "remind",
+        "reminder",
+        "reminders",
+        "alarm",
+        "timer",
+        "calendar",
+        "event",
+        "appointment",
+        "meeting",
+        "schedule",
+        "note",
+        "notes",
+        "sticky",
+        "stickies",
+        "document",
+        "file",
+        "files",
+        "folder",
+        "pdf",
+        "save",
+        "send",
+        "email",
+        "mail",
+        "open",
+        "close",
+        "search",
+        "google",
+        "look",
+        "play",
+        "screenshot",
+        "copy",
+        "paste",
+        "print",
+        "delete",
+        "remove",
+        "move",
+        "window",
+        "wallpaper",
+        "background",
+        "volume",
+        "download",
+    ];
+    w.low.split(|c: char| !c.is_alphanumeric()).any(|p| TOOLS.contains(&p))
+}
+
+/// What is to be done with a text, if that takes the text and nothing else. `marked` is whether something is selected
+/// in the window in front.
+pub fn task(said: &str, marked: bool) -> Option<Task> {
+    let (raw, low) = (tidy(said), tidy(said).to_ascii_lowercase());
+    let w = polite(Words { low: &low, raw: &raw });
+    match text(w) {
+        Some((_, t, more)) => (!more_than_words(more)).then_some(t),
+        // Something about what is selected. What exactly is for the model to find out.
+        None => {
+            let this = low.split(|c: char| !c.is_alphanumeric()).any(|p| matches!(p, "this" | "these"));
+            (marked && this && points(said) && !more_than_words(w)).then_some(Task::Tell)
+        }
+    }
 }
 
 /// The window in use, and how this computer is doing.
@@ -787,6 +1059,24 @@ fn diary(w: Words) -> Option<Deed> {
         "note that",
         "make a note to",
     ];
+    // "Make a note of this", "add that to my notes": what is meant is for others to find out.
+    let meant = w.after(&["make a note of", "take a note of", "note", "note down", "write down", "jot down", "remember"]).or_else(|| {
+        let r = w.after(&["save", "add", "put", "turn", "keep", "write", "jot"])?;
+        r.before(&[
+            "as a note",
+            "to my notes",
+            "in my notes",
+            "to the notes",
+            "into a note",
+            "in a note",
+            "down",
+            "to stickies",
+            "in stickies",
+        ])
+    });
+    if let Some(what) = meant.map(|r| r.before(&["down"]).unwrap_or(r)).and_then(|r| pronoun(r.low)) {
+        return Some(Deed::Note(what.into()));
+    }
     if let Some(r) = w.after(&notes) {
         let t = r.owned();
         return (t.chars().count() > 1).then(|| {
@@ -906,6 +1196,66 @@ fn search(w: Words) -> Option<Deed> {
     ((1..=6).contains(&n) && !r.low.split_whitespace().any(|w| odd.contains(&w))).then(|| Deed::Files(r.owned(), false))
 }
 
+/// "This" for what is in the window in front, and "it" for what the talk was about, if that is all that is said.
+pub fn pronoun(said: &str) -> Option<&'static str> {
+    match said.trim().to_ascii_lowercase().as_str() {
+        "this" | "these" | "this page" | "this article" | "this website" | "this text" | "the selected text" | "the selection" => {
+            Some("this")
+        }
+        "it" | "that" | "your answer" | "the answer" | "that answer" => Some("it"),
+        _ => None,
+    }
+}
+
+/// What "this" is called, put in where somebody speaks of it in something that is to be kept: "Read this article" becomes
+/// "Read \u{201c}The Norbury lighthouse\u{201d}". Nothing if nobody does.
+pub fn named(words: &str, name: &str) -> Option<String> {
+    const THINGS: [&str; 15] = [
+        "article", "page", "web page", "webpage", "website", "site", "email", "mail", "document", "thread", "post", "text", "message",
+        "file", "story",
+    ];
+    if pronoun(words).is_some() {
+        return Some(name.to_string());
+    }
+    let low = words.to_ascii_lowercase();
+    let w = Words { low: &low, raw: words };
+    let (before, r) = w.around("this").or_else(|| w.before(&["this"]).map(|b| (b, w.cut(low.len(), low.len()))))?;
+    let rest = if r.empty() { r } else { r.after(&THINGS)? };
+    Some(format!("{} \u{201c}{name}\u{201d} {}", before.raw, rest.raw).trim().to_string())
+}
+
+/// Whether somebody points at something, as in "can you make this sound nicer". "This week" is not pointing.
+pub fn points(said: &str) -> bool {
+    const THIS: [&str; 13] =
+        ["these", "dies", "diese", "diesen", "dieses", "das", "ceci", "cela", "\u{e7}a", "esto", "questo", "isto", "isso"];
+    const TIMES: [&str; 20] = [
+        "morning",
+        "noon",
+        "afternoon",
+        "evening",
+        "night",
+        "day",
+        "week",
+        "weekend",
+        "month",
+        "quarter",
+        "year",
+        "time",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "pc",
+    ];
+    let low = said.to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let this = |i: usize| words[i] == "this" && !words.get(i + 1).is_some_and(|n| TIMES.contains(n));
+    (0..words.len()).any(|i| this(i) || THIS.contains(&words[i])) || low.contains('\u{8fd9}') || low.contains('\u{9019}')
+}
+
 /// "Find the chronicle" may be about a file as well: these words, if there is one that goes by them.
 pub fn perhaps_file(said: &str) -> Option<String> {
     let raw = said.trim().trim_end_matches(['.', '!', '?', ' ']).to_string();
@@ -951,7 +1301,7 @@ fn apps(w: Words) -> Option<Deed> {
         let odd = r
             .low
             .split(|c: char| !c.is_alphanumeric())
-            .any(|w| ELSE.contains(&w) || matches!(w, "and" | "then" | "with" | "called" | "named"));
+            .any(|w| ELSE.contains(&w) || matches!(w, "and" | "then" | "with" | "called" | "named" | "this" | "that" | "these" | "them"));
         ((1..=4).contains(&n) && !odd).then(|| r.owned())
     };
     if let Some(r) = w.after(&["open", "show", "show me", "go to", "launch", "take me to"]) {
@@ -1043,6 +1393,12 @@ mod tests {
             ("Explain the text I have selected to me", Deed::Read(From::Selection)),
             ("translate what I copied into English", Deed::Read(From::Clipboard)),
             ("what is this page about?", Deed::Read(From::Page)),
+            ("translate this into German", Deed::Read(From::This)),
+            ("Summarize this in one sentence", Deed::Read(From::This)),
+            ("summarize this article in three sentences", Deed::Read(From::Page)),
+            ("explain this to me", Deed::Read(From::This)),
+            ("What does this mean?", Deed::Read(From::This)),
+            ("rewrite it", Deed::Read(From::It)),
             ("how much battery do I have left?", Deed::Status),
             ("why is my computer so slow?", Deed::Status),
             ("put this window on the left half", Deed::Window(Side::Left)),
@@ -1064,6 +1420,107 @@ mod tests {
             ("show me the wifi settings", Deed::Settings(s("wifi"))),
         ] {
             assert_eq!(plain(said, NOW), Some(want), "{said}");
+        }
+    }
+
+    #[test]
+    fn what_to_do_with_a_text() {
+        use Task::*;
+        // Whether something is selected only matters for what is not one of the usual ways to say it.
+        for (t, want) in [
+            ("translate this into German", Some(Change)),
+            ("Can you make this sound more official?", Some(Change)),
+            ("make it shorter", Some(Change)),
+            ("turn this into a poem", Some(Change)),
+            ("translate this page into German and make it shorter", Some(Change)),
+            ("Is this spelled right?", Some(Correct)),
+            ("are there any mistakes in this", Some(Correct)),
+            ("fix the grammar of this text", Some(Correct)),
+            ("reply to this email, Friday is fine", Some(Reply)),
+            ("what does this mean?", Some(Tell)),
+            ("summarize this page", Some(Tell)),
+            ("summarize this document in one sentence", Some(Tell)),
+            // Here something has to be done as well, which takes the tools.
+            ("summarize this page and save it as a note", None),
+            ("turn this into a reminder", None),
+            ("make this window bigger", None),
+            ("fix my wifi", None),
+            ("translate good morning into French", None),
+            ("explain how a fridge works", None),
+            ("answer the phone", None),
+            ("what time is it", None),
+        ] {
+            assert_eq!(task(t, false), want, "{t}");
+        }
+        for (t, want) in [
+            ("is this a good deal?", Some(Tell)),
+            ("who wrote this", Some(Tell)),
+            ("remind me about this tomorrow", None),
+            ("put this in my calendar", None),
+            ("do I have anything on this week?", None),
+            ("who wrote Romeo and Juliet?", None),
+        ] {
+            assert_eq!(task(t, true), want, "{t}");
+        }
+    }
+
+    #[test]
+    fn what_is_to_be_translated() {
+        for (t, want) in [
+            ("translate 'good morning' into French", Some(("good morning", "French"))),
+            ("Translate I want to go to the station to Japanese, please", Some(("I want to go to the station", "Japanese"))),
+            ("how do you say thank you in Brazilian Portuguese?", Some(("thank you", "Brazilian Portuguese"))),
+            ("What's the German for cheese", None),
+            ("what is cheese in German", Some(("cheese", "German"))),
+            ("translate this into German", None),
+            ("translate this page to Spanish", None),
+            ("translate it to French", None),
+            ("what is 5 miles in kilometers", None),
+            ("what is the time in Tokyo", None),
+        ] {
+            assert_eq!(translation(t), want.map(|w| (w.0.to_string(), w.1.to_string())), "{t}");
+        }
+    }
+
+    #[test]
+    fn this_is_never_taken_at_its_word() {
+        let note = |t: &str| Some(Deed::Note(t.into()));
+        for (t, want) in [
+            ("make a note of this", note("this")),
+            ("note this down", note("this")),
+            ("add this to my notes", note("this")),
+            ("save that as a note", note("it")),
+            ("write that down please", note("it")),
+            ("make a note of the milk", note("Of the milk")),
+            ("note that Anna called", note("Anna called")),
+            ("open this", None),
+            ("close this", None),
+        ] {
+            assert_eq!(plain(t, 800), want, "{t}");
+        }
+        let name = |t: &str| named(t, "The roof");
+        assert_eq!(name("This").as_deref(), Some("The roof"));
+        assert_eq!(name("Read this article").as_deref(), Some("Read “The roof”"));
+        assert_eq!(name("Call Anna about this").as_deref(), Some("Call Anna about “The roof”"));
+        assert_eq!(name("Send this page to Tom").as_deref(), Some("Send “The roof” to Tom"));
+        assert_eq!(name("Finish this week's report"), None);
+        assert_eq!(name("Call the bank"), None);
+    }
+
+    #[test]
+    fn pointing_at_something() {
+        for (t, want) in [
+            ("can you make this sound nicer", true),
+            ("Is this spelled right?", true),
+            ("Mach das freundlicher", true),
+            ("把这个翻译成英文", true),
+            ("who wrote Romeo and Juliet?", false),
+            ("is it going to rain", false),
+            ("do I have anything on this week?", false),
+            ("am I free this Friday evening", false),
+            ("does this week's plan say this?", true),
+        ] {
+            assert_eq!(points(t), want, "{t}");
         }
     }
 

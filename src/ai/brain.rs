@@ -1,17 +1,18 @@
 //! The assistant's mind: a thread that keeps the model running for as long as it is needed, asks it, does what it
 //! asks for, and tells the panel about all of that.
 
-use super::deeds::Hands;
+use super::deeds::{Came, Hands};
 use super::engine::{self, Engine, Role};
 use super::eyes::Seen;
 use super::reading::Read;
 use super::{eyes, store};
 use crate::apps::calendar;
 use crate::logic::parts::{Mind, ENGINE};
+use crate::logic::phrases::{self, Task};
 use crate::logic::symbols::Sym;
 use crate::logic::talk::*;
 use crate::logic::writing::{self, Way};
-use crate::logic::{article, phrases, text, when};
+use crate::logic::{article, text, when};
 use crate::sys::services::FileHit;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -86,6 +87,7 @@ impl Brain {
             talk: Talk::default(),
             hands: Hands::default(),
             said: String::new(),
+            place: (0, String::new()),
             foreign: false,
             count: 0,
             did: false,
@@ -163,6 +165,8 @@ struct Thinker {
     hands: Hands,
     /// What the user said last, in their own words.
     said: String,
+    /// The window that was in use when they did, and its title.
+    place: (isize, String),
     /// The model has read something by somebody else, which it may take for the user's wish.
     foreign: bool,
     /// How many questions there have been.
@@ -467,14 +471,48 @@ impl Thinker {
     fn ask(&mut self, said: &str, think: bool) -> Done<()> {
         self.said = said.to_string();
         let now = self.hands.now();
+        let place = (self.hands.front, self.hands.title());
+        let moved = std::mem::replace(&mut self.place, place) != self.place;
         // Much of what people ask needs no thought, and so no model.
         let t = crate::sys::clock::local();
         let plain = phrases::plain(said, t.wHour as u32 * 60 + t.wMinute as u32);
         let file = || phrases::perhaps_file(said).filter(|w| super::deeds::is_file(w));
         let plain = plain.or_else(|| file().map(|w| Deed::Files(w, said.trim_start().to_lowercase().starts_with("open"))));
+        // No tool is needed for a translation, and small models would only get lost among them.
+        if let Some((text, to)) = phrases::translation(said).filter(|_| plain.is_none()) {
+            self.wake()?;
+            let done = self.say(&rework(&format!("Translate the text into {to}."), &text, false), &text)?;
+            self.out.tell(News::Says(done.clone()));
+            self.talk.user(&now, said);
+            self.talk.said.push(Said::Model(done, vec![]));
+            return Ok(());
+        }
+        // Whoever has selected something and speaks of "this" means that.
+        let this = matches!(plain, Some(Deed::Read(From::This | From::It))) || plain.is_none() && phrases::points(said);
+        let marked = this && super::reading::marked(self.hands.front).is_some();
+        let task = phrases::task(said, marked);
+        // "It" is about the last answer, if there has been one. So is "this", right after an answer that is worth it.
+        // Otherwise it is about what is in the window.
+        let own = match plain {
+            Some(Deed::Read(From::It)) => self.talk.last(),
+            Some(Deed::Read(From::This)) if !marked && !moved => {
+                let long = if task == Some(Task::Tell) { 200 } else { 1 };
+                self.talk.answer().filter(|t| t.chars().count() >= long)
+            }
+            _ => None,
+        };
+        if let (Some(t), Some(k)) = (own.map(String::from), task) {
+            self.wake()?;
+            return self.about(&now, said, &Read { text: t, ..Default::default() }, k, think);
+        }
+        let plain = match plain {
+            Some(Deed::Read(From::This | From::It)) | None if marked => Some(Deed::Read(From::Selection)),
+            Some(Deed::Read(From::This | From::It)) => Some(Deed::Read(From::Page)),
+            p => p,
+        };
         self.count += 1;
         let id = format!("plain{}", self.count);
-        if let Some((d, c)) = plain.as_ref().filter(|d| d.complete()).and_then(|d| Some((d, d.call(&id)?))) {
+        if let Some((d, c)) = plain.as_ref().filter(|d| d.complete()).map(|d| (d, d.call(&id))) {
             let s = self.perform(d)?;
             if let Some(more) = s.worked {
                 self.talk.user(&now, said);
@@ -500,9 +538,15 @@ impl Thinker {
         self.talk.shorten(how.longest);
         self.talk.user(&now, said);
         let mut before: Vec<Call> = vec![];
-        if let Some((d, c)) = plain.filter(|d| !d.complete()).and_then(|d| Some((d.clone(), d.call(&id)?))) {
+        if let Some((d, c)) = plain.filter(|d| !d.complete()).map(|d| (d.clone(), d.call(&id))) {
             // It is clear what to look at first. What to say about that is not.
-            let s = self.perform(&d)?;
+            let task = task.filter(|k| d != Deed::Read(From::Page) || *k != Task::Tell);
+            let (w, came) = self.carry_out(&d);
+            if let (Some(r), Some(k)) = (&came.read, task) {
+                self.talk.said.pop();
+                return self.about(&now, said, r, k, think);
+            }
+            let s = self.took(came, w)?;
             before.push(c.clone());
             self.talk.said.extend([Said::Model(String::new(), vec![c]), Said::Came(id, s.told)]);
             if let Some(t) = s.answer {
@@ -512,9 +556,10 @@ impl Thinker {
             self.out.tell(News::Awake(true));
         }
         for _ in 0..STEPS {
-            let (body, out) = (self.talk.request(how), self.out.clone());
+            let (body, out, guided) = (self.talk.request(how), self.out.clone(), self.talk.guided(how));
             let a = self.stream(&self.running()?.engine, &body, &mut |a| {
-                let t = a.shown();
+                // What they say before they choose a tool is not worth much, such as that they cannot do it.
+                let t = if guided { a.chosen() } else { a.shown() };
                 if !t.trim().is_empty() {
                     out.tell(News::Says(t));
                 }
@@ -533,6 +578,9 @@ impl Thinker {
                 if t.trim().is_empty() && before.is_empty() {
                     return Err("The model had nothing to say".into());
                 }
+                if guided {
+                    self.out.tell(News::Says(t.clone()));
+                }
                 self.talk.said.push(Said::Model(t, vec![]));
                 return Ok(());
             }
@@ -542,7 +590,7 @@ impl Thinker {
                 return Ok(());
             }
             before.extend(calls.clone());
-            self.talk.said.push(Said::Model(a.text.clone(), calls.clone()));
+            self.talk.said.push(Said::Model(if guided { String::new() } else { a.text.clone() }, calls.clone()));
             let (mut plain, mut answer) = (true, None);
             for c in &calls {
                 let s = match deed(c) {
@@ -569,8 +617,27 @@ impl Thinker {
         Ok(())
     }
 
+    /// What "this" and "it" stand for, put in where they would end up in a note, a reminder or a search.
+    fn meant(&self, d: &Deed) -> Option<Deed> {
+        match d {
+            Deed::Note(t) => {
+                let last = self.talk.last().filter(|_| phrases::pronoun(t) == Some("it")).map(String::from);
+                phrases::pronoun(t).and_then(|_| last.or_else(|| self.hands.whole())).map(Deed::Note)
+            }
+            Deed::Web(q) => phrases::pronoun(q).and_then(|_| self.hands.this(120)).map(Deed::Web),
+            Deed::Event(t, day, at, long, place) => {
+                phrases::named(t, "")?;
+                let t = phrases::named(t, &self.hands.this(60)?)?;
+                Some(Deed::Event(t, day.clone(), *at, *long, place.clone()))
+            }
+            _ => None,
+        }
+    }
+
     /// Do something that the model asks for.
     fn perform(&mut self, d: &Deed) -> Done<Step> {
+        let meant = self.meant(d);
+        let d = meant.as_ref().unwrap_or(d);
         // Models like to work out dates, and are bad at it. What the user said is better.
         let today = calendar::today();
         let fixed = match d {
@@ -580,6 +647,14 @@ impl Thinker {
             _ => None,
         };
         let d = fixed.as_ref().unwrap_or(d);
+        if !asked_for(d, &self.said) {
+            // What they have written may well be the answer, but not to somebody who is looking for something.
+            let Some(t) = d.text().filter(|t| !looks_for(&self.said) && !t.trim().is_empty()) else {
+                return Ok(Step::told("That was not done, because the user has not asked for it. Answer them, or do what they asked for."));
+            };
+            self.out.tell(News::Says(t.to_string()));
+            return Ok(Step { answer: Some(t.to_string()), ..Step::told("The user has seen this text. Nothing else was done with it.") });
+        }
         if let Some(q) = risk(d).filter(|_| self.foreign && !wanted(d, &self.said)) {
             self.out.tell(News::Wants(q, "The idea may come from something that was read here."));
             if !self.agreed() {
@@ -600,6 +675,12 @@ impl Thinker {
                 return Ok(Step::told("The calendar has changed in the meantime, so nothing was deleted."));
             }
         }
+        let (worked, c) = self.carry_out(d);
+        self.took(c, worked)
+    }
+
+    /// Do it, and say so in the panel. What the first part of the answer means is in `Step::worked`.
+    fn carry_out(&mut self, d: &Deed) -> (Option<String>, Came) {
         match d {
             Deed::Look(_) => self.out.tell(News::Busy("Looking".into())),
             Deed::Read(_) => self.out.tell(News::Busy("Reading".into())),
@@ -608,7 +689,7 @@ impl Thinker {
         }
         let wide = if engine::good_graphics() { 1280 } else { 896 };
         let (out, stop) = (self.out.clone(), self.stop.clone());
-        let c = self.hands.perform(d, wide, &mut |n, all| {
+        let mut c = self.hands.perform(d, wide, &mut |n, all| {
             if all > 1 {
                 out.tell(News::Busy(format!("Reading page {n} of {all}")));
             }
@@ -620,14 +701,19 @@ impl Thinker {
             .and_then(|s| c.told.strip_prefix(&format!("Done: {}", s.1)))
             .map(|m| m.trim_start_matches(['.', ' ']).to_string());
         let worked = worked.or((!c.files.is_empty()).then(String::new));
-        let plain = worked.as_ref().is_some_and(String::is_empty);
-        if let Some((sym, t)) = c.shown {
+        if let Some((sym, t)) = c.shown.take() {
             self.did |= d.complete();
-            self.out.tell(News::Did(sym, t, c.files));
+            self.out.tell(News::Did(sym, t, std::mem::take(&mut c.files)));
         }
         if c.leads {
             self.out.tell(News::Leads);
         }
+        (worked, c)
+    }
+
+    /// What to tell the model of what came of something.
+    fn took(&mut self, c: Came, worked: Option<String>) -> Done<Step> {
+        let plain = worked.as_ref().is_some_and(String::is_empty);
         if let Some(s) = c.seen {
             self.foreign = true;
             let said = self.said.clone();
@@ -641,7 +727,9 @@ impl Thinker {
         }
         if let Some(r) = c.read {
             self.foreign = true;
-            return Ok(Step::told(self.digest(&r)?));
+            // What to do with it comes first. Whatever comes after a text, small models take for a part of it.
+            let (head, text) = self.digest(&r)?;
+            return Ok(Step::told(format!("The user asks: {}\n\n{head}<text>\n{text}\n</text>", self.said)));
         }
         Ok(Step { told: c.told, answer: None, plain, worked })
     }
@@ -666,25 +754,24 @@ impl Thinker {
 
     // ---- Reading and seeing ----
 
-    /// What to tell the model of a text: all of it, or what matters in each part of a long one.
-    fn digest(&mut self, r: &Read) -> Done<String> {
-        let mut head = vec![];
+    /// What to tell the model of a text: what it is, and then all of it, or what matters in each part of a long one.
+    fn digest(&mut self, r: &Read) -> Done<(String, String)> {
+        let mut head = String::new();
         if !r.title.is_empty() {
-            head.push(format!("Title: {}", r.title));
+            head += &format!("Title: {}\n", r.title);
         }
         if !r.address.is_empty() {
-            head.push(format!("Address: {}", r.address));
+            head += &format!("Address: {}\n", r.address);
         }
         let all = article::pieces(&r.text, PIECE);
-        let end = "(That was the text. Now do what the user asked, in the language of the user.)";
         if all.len() <= 1 {
-            return Ok(format!("{}\n\n{}\n\n{end}", head.join("\n"), r.text));
+            return Ok((head, r.text.clone()));
         }
         // Of a book, some parts from all over it.
         let n = all.len().min(PIECES);
         let some: Vec<&str> = (0..n).map(|i| all[i * all.len() / n]).collect();
         if n < all.len() {
-            head.push(format!("The text is so long that only {n} of its {} parts were read.", all.len()));
+            head += &format!("The text is so long that only {n} of its {} parts were read.\n", all.len());
         }
         let mut notes = vec![];
         for (i, p) in some.iter().enumerate() {
@@ -695,7 +782,7 @@ impl Thinker {
             }
             notes.push(format!("Part {}: {}", i + 1, a.text.trim()));
         }
-        Ok(format!("{}\n\nNotes on the parts of a long text:\n{}\n\n{end}", head.join("\n"), notes.join("\n")))
+        Ok((head, format!("Notes on the parts of a long text:\n{}", notes.join("\n"))))
     }
 
     /// Look at a picture, and answer the user's question about it. Nothing if there is nothing to see with.
@@ -738,21 +825,10 @@ impl Thinker {
             return self.ask_about(&s, said);
         };
         self.wake()?;
-        self.foreign = true;
-        let text = self.digest(&r)?;
         let question = if said.trim().is_empty() { "Summarize this file briefly." } else { said };
-        let now = self.hands.now();
         self.talk.shorten(Manner::default().longest);
-        self.talk.user(&now, &format!("{question}\n\n{text}"));
         // Nothing has to be done for that, so nothing is offered.
-        let body = rework(question, &text, true);
-        let a = self.stream(&self.running()?.engine, &body, &mut |a| {
-            if !a.text.trim().is_empty() {
-                out.tell(News::Says(a.text.clone()));
-            }
-        })?;
-        self.talk.said.push(Said::Model(a.text, vec![]));
-        Ok(())
+        self.about(&self.hands.now(), question, &r, phrases::task(question, true).unwrap_or(Task::Tell), false)
     }
 
     /// A question about a picture that the user has given to it.
@@ -773,42 +849,79 @@ impl Thinker {
 
     fn work(&mut self, way: Way, text: &str) -> Done<()> {
         self.wake()?;
-        let all = article::pieces(text, PIECE);
-        let mut done = String::new();
-        let out = self.out.clone();
-        if way.by_pieces() || all.len() <= 1 {
-            for (i, p) in all.iter().enumerate() {
-                let (before, n) = (done.clone(), all.len());
-                if n > 1 {
-                    out.tell(News::Busy(format!("Part {} of {n}", i + 1)));
-                }
-                let a = self.stream(&self.running()?.engine, &rework(&way.rule(), p, way != Way::Proofread), &mut |a| {
-                    if !a.text.trim().is_empty() {
-                        out.tell(News::Says(format!("{before}{}", a.text)));
-                    }
-                })?;
-                if !done.is_empty() {
-                    done.push_str("\n\n");
-                }
-                done.push_str(writing::bare(&a.text, p));
-                if self.stopped() {
-                    break;
-                }
-            }
+        let (rule, freely) = (way.rule(), way != Way::Proofread);
+        let done = if way.by_pieces() {
+            self.rewrite(text, &|t| rework(&rule, t, freely))?
         } else {
-            let r = Read { text: text.to_string(), ..Default::default() };
-            let notes = self.digest(&r)?;
-            let a =
-                self.stream(&self.running()?.engine, &rework(&way.rule(), &notes, true), &mut |a| out.tell(News::Says(a.text.clone())))?;
-            done = writing::bare(&a.text, text).to_string();
-        }
-        out.tell(News::Says(done.clone()));
-        // What they say next may be about the result.
-        let short: String = text.chars().take(3000).collect();
+            let (_, text) = self.digest(&Read { text: text.to_string(), ..Default::default() })?;
+            self.say(&rework(&rule, &text, freely), &text)?
+        };
+        self.out.tell(News::Says(done.clone()));
         self.foreign = true;
-        self.talk.user("", &format!("{} this text:\n{short}", way.name()));
-        self.talk.said.push(Said::Model(done, vec![]));
+        self.wrote("", &format!("{} this text:", way.name()), text, done);
         Ok(())
+    }
+
+    /// Do what somebody wants to have done with a text, or answer their question about it.
+    fn about(&mut self, now: &str, said: &str, r: &Read, task: Task, think: bool) -> Done<()> {
+        self.foreign = true;
+        let think = think && !self.running()?.mind.small();
+        let (done, text) = match task {
+            Task::Correct => (self.rewrite(&r.text, &|t| rework(&Way::Proofread.rule(), t, false))?, r.text.clone()),
+            Task::Change => (self.rewrite(&r.text, &|t| about(said, t, think))?, r.text.clone()),
+            Task::Reply | Task::Tell => {
+                let (head, text) = self.digest(r)?;
+                let text = format!("{head}{text}");
+                (self.say(&about(said, &text, think), &text)?, text)
+            }
+        };
+        let done = if task == Task::Correct && done.trim() == text.trim() { "I found no mistakes in it.".into() } else { done };
+        self.out.tell(News::Says(done.clone()));
+        self.wrote(now, said, &text, done);
+        Ok(())
+    }
+
+    /// Have the model write something, without what it likes to put around that.
+    fn say(&mut self, body: &str, text: &str) -> Done<String> {
+        let out = self.out.clone();
+        let a = self.stream(&self.running()?.engine, body, &mut |a| {
+            if !a.text.trim().is_empty() {
+                out.tell(News::Says(a.text.clone()));
+            }
+        })?;
+        Ok(writing::bare(&a.text, text).to_string())
+    }
+
+    /// Have the model make another text out of one, piece by piece if it is long.
+    fn rewrite(&mut self, text: &str, body: &dyn Fn(&str) -> String) -> Done<String> {
+        let (all, out) = (article::pieces(text, PIECE), self.out.clone());
+        let mut done = String::new();
+        for (i, p) in all.iter().enumerate() {
+            let (before, n) = (done.clone(), all.len());
+            if n > 1 {
+                out.tell(News::Busy(format!("Part {} of {n}", i + 1)));
+            }
+            let a = self.stream(&self.running()?.engine, &body(p), &mut |a| {
+                if !a.text.trim().is_empty() {
+                    out.tell(News::Says(format!("{before}{}", a.text)));
+                }
+            })?;
+            if !done.is_empty() {
+                done.push_str("\n\n");
+            }
+            done.push_str(writing::bare(&a.text, p));
+            if self.stopped() {
+                break;
+            }
+        }
+        Ok(done)
+    }
+
+    /// What they say next may be about the text, or about what has become of it.
+    fn wrote(&mut self, now: &str, said: &str, text: &str, done: String) {
+        let short: String = text.chars().take(PIECE).collect();
+        self.talk.user(now, &format!("{said}\n\n<text>\n{short}\n</text>"));
+        self.talk.said.push(Said::Model(done, vec![]));
     }
 }
 

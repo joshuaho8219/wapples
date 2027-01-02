@@ -48,8 +48,9 @@ $a = Ask "remind me tomorrow at 9 to call the bank"; $e = (Kept "calendar").even
 $a = Ask "wake me up at 7:30"; "alarms: $((Kept 'clock').alarms | ConvertTo-Json -Compress)"; Check "an alarm" ((Kept "clock").alarms.Count -gt 0 -or (Kept "clock").alarms)
 $a = Ask "what time is it in Tokyo"; Check "the time in Tokyo" ($a -match "Tokyo"); $a = Ask "find the chronicle"; Check "a file by its name" ($a -match "Files for|Opened")
 "The library opens at nine, and children pay nothing." | Set-Content "$tmp/text.txt"; $np = Start-Process notepad "$tmp/text.txt" -PassThru; Start-Sleep 3; $win = Titled "text"; [U]::SetForegroundWindow($win) | Out-Null; Start-Sleep 1; Write-Keys "^a"; Start-Sleep 1; Ask-For "qwen"; Start-Sleep 2
-$a = Ask "translate this into German"; Cam "d1-german"; Check "a translation of what is selected" ($a -match "Bibliothek|Bücherei|Kinder")
-$a = Ask "put this window on the left half"; Start-Sleep 1; "the window is at $([U]::Inside((Titled 'text')))"; Cam "d2-left"; Check "a window on the left half" ($a -match "left"); Stop-Process $np -Force -ErrorAction SilentlyContinue
+$a = Ask "translate this into German"; Cam "d1-german"; Check "a translation of what is selected" ($a -match "Bibliothek|Bücherei|Kinder"); $a = Ask "can you make this sound more official"; Check "and something else to do with it" ($a -match "library" -and $a -match "Read" -and $a -notmatch "Wrote")
+$a = Ask "make it shorter" -Keep; Check "and with what came of that" ($a -match "librar|nine|child" -and $a -notmatch "Wrote|Read"); $a = Ask "remind me about this tomorrow at 10"; Check "a reminder that says what it is about" ($a -match "Reminder: The library opens")
+$a = Ask "put this window on the left half"; Start-Sleep 1; "the window is at $([U]::Inside((Titled 'text')))"; Cam "d2-left"; Check "a window on the left half" ($a -match "left"); $a = Ask "make a note of this"; Cam "d3-note"; Check "a note of what is selected" ($a -match "Note: The library opens"); Gone "stickies"; Stop-Process $np -Force -ErrorAction SilentlyContinue
 $a = Ask "write a letter to my landlord about the broken heating" 300; Cam "e1-letter"; Check "a letter" ($a -match "etter|TextEdit|andlord"); Gone "textedit"
 $a = Ask "why is my PC slow?"; Cam "e2-slow"; $a = Ask "what is on my calendar tomorrow"; Check "the calendar of tomorrow" ($a -match "bank")
 

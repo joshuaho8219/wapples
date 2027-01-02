@@ -18,7 +18,9 @@ function After($n, $what) { @(Get-Content $Log -ErrorAction SilentlyContinue | S
 function Panel { "$(Last-Log 'window Qwen:')" }
 # Click on something in the panel, by the beginning of its name
 function Tap($name) {
-  if ((Panel) -notmatch "(?:: |; )$name[^=;]*=(-?\d+),(-?\d+)") { Write-Host "no $name in: $(Panel)"; return $false }
+  # It may still be on its way
+  $like = "(?:: |; )$name[^=;]*=(-?\d+),(-?\d+)"; $null = Until { (Panel) -match $like } 5
+  if ((Panel) -notmatch $like) { Write-Host "no $name in: $(Panel)"; return $false }
   Click ([int]$Matches[1]) ([int]$Matches[2]); Start-Sleep -Milliseconds 400; $true
 }
 # Ask something by keyboard, and wait until it is done. Returns what it said and did

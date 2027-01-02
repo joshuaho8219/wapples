@@ -77,22 +77,21 @@ public static class U {
   public static bool Boxes(IntPtr process) { uint v; int n; return NtQueryInformationProcess(process, 12, out v, 4, out n) == 0 && (v & 1) != 0; }
   public static bool Taskbar() { IntPtr h = Tray(); return h != IntPtr.Zero && IsWindowVisible(h); }
   // Every visible window of a class, whatever its title. (PowerShell cannot pass on "any title" itself.)
-  public static IntPtr[] All(string cls) {
-    var v = new System.Collections.Generic.List<IntPtr>(); IntPtr h = IntPtr.Zero;
-    while ((h = FindWindowEx(IntPtr.Zero, h, cls, null)) != IntPtr.Zero) if (IsWindowVisible(h)) v.Add(h);
-    return v.ToArray();
+  public static IntPtr[] All(string cls) { return All(cls, null).FindAll(h => IsWindowVisible(h)).ToArray(); }
+  // Every window of a class, and of a name if there is one, from front to back. All at once: whoever goes from one to
+  // the next loses their way when one of them comes to the front in the meantime.
+  static System.Collections.Generic.List<IntPtr> All(string cls, string name) {
+    var v = new System.Collections.Generic.List<IntPtr>();
+    EnumWindows((h, l) => { if (Class(h) == cls && (name == null || Text(h) == name)) v.Add(h); return true; }, IntPtr.Zero);
+    return v;
   }
   // How many of Wapples' own surfaces with this name are on screen.
-  public static int Surfaces(string name) {
-    int n = 0; IntPtr h = IntPtr.Zero;
-    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", name)) != IntPtr.Zero) if (IsWindowVisible(h)) n++;
-    return n;
-  }
+  public static int Surfaces(string name) { int n = 0; foreach (IntPtr h in All("WapplesSurface", name)) if (IsWindowVisible(h)) n++; return n; }
   public static bool Shown(string name) { return Surfaces(name) > 0; }
   // Whether every surface called b has one called a in front of it, in the same place.
   public static bool InFront(string a, string b) {
-    var seen = new System.Collections.Generic.List<string>(); IntPtr h = IntPtr.Zero;
-    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", null)) != IntPtr.Zero) {
+    var seen = new System.Collections.Generic.List<string>();
+    foreach (IntPtr h in All("WapplesSurface", null)) {
       string t = Text(h), at = Bounds("", h);
       if (t == a) seen.Add(at); else if (t == b && IsWindowVisible(h) && !seen.Contains(at)) return false;
     }
@@ -106,9 +105,9 @@ public static class U {
   public static IntPtr At(int x, int y) { POINT p; p.X = x; p.Y = y; return GetAncestor(WindowFromPoint(p), 2); }
   // The title strip that belongs to a window: exactly as wide, and meeting its top edge or beginning there.
   public static IntPtr Strip(IntPtr w) {
-    RECT f, r; DwmGetWindowAttribute(w, 9, out f, 16); IntPtr h = IntPtr.Zero;
-    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", "Title Bar Buttons")) != IntPtr.Zero) {
-      GetWindowRect(h, out r);
+    RECT f; DwmGetWindowAttribute(w, 9, out f, 16);
+    foreach (IntPtr h in All("WapplesSurface", "Title Bar Buttons")) {
+      RECT r; GetWindowRect(h, out r);
       if (IsWindowVisible(h) && r.L == f.L && r.R == f.R && r.T <= f.T && r.B >= f.T) return h;
     }
     return IntPtr.Zero;
@@ -166,8 +165,8 @@ public static class U {
   }
   // All of Wapples' own windows, from the top down, to see how things were put together.
   public static string[] Ours() {
-    var v = new System.Collections.Generic.List<string>(); IntPtr h = IntPtr.Zero;
-    while ((h = FindWindowEx(IntPtr.Zero, h, "WapplesSurface", null)) != IntPtr.Zero) v.Add(Text(h) + " " + Bounds("", h) + (IsWindowVisible(h) ? "" : " hidden"));
+    var v = new System.Collections.Generic.List<string>();
+    foreach (IntPtr h in All("WapplesSurface", null)) v.Add(Text(h) + " " + Bounds("", h) + (IsWindowVisible(h) ? "" : " hidden"));
     return v.ToArray();
   }
   [DllImport("dwmapi.dll", EntryPoint="DwmGetWindowAttribute")] static extern int DwmGetInt(IntPtr h, int a, out int r, int cb);
