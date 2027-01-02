@@ -4,6 +4,7 @@
 //! letters at a time, and may ask for something to be done on the way. What it can ask for is listed here
 //! in full, and none of it does any harm: it opens things, and changes what is easily changed back.
 
+use super::writing::rounds;
 use serde_json::{json, Value};
 
 /// Something that the model asks for.
@@ -255,6 +256,8 @@ pub struct Answer {
     pub calls: Vec<Call>,
     pub done: bool,
     pub error: Option<String>,
+    /// How long it was when it was last looked at to see whether it goes round in circles.
+    looked: usize,
 }
 
 impl Answer {
@@ -318,6 +321,29 @@ impl Answer {
 const MOST: usize = 6;
 
 impl Answer {
+    /// Whether it goes round in circles by now. If so, it is cut back to where that began.
+    pub fn goes_round(&mut self) -> bool {
+        let long = self.text.len() + self.thought.len() + self.calls.iter().map(|c| c.args.len()).sum::<usize>();
+        if long < self.looked + 30 {
+            return false;
+        }
+        self.looked = long;
+        if let Some(c) = self.calls.last_mut() {
+            let Some(n) = rounds(&begun(&c.args)) else { return false };
+            // As much of the JSON as it takes to say that, and then an end to it.
+            let ends: Vec<usize> = c.args.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+            let i = ends.partition_point(|i| begun(&c.args[..*i]).len() < n);
+            c.args.truncate(ends.get(i).copied().unwrap_or(c.args.len()));
+            c.args.push_str("\"}");
+            return true;
+        }
+        if let Some(n) = rounds(&self.text) {
+            self.text.truncate(n);
+            return true;
+        }
+        self.text.is_empty() && rounds(&self.thought).is_some()
+    }
+
     /// What there is to show of it so far. Small models answer by way of a tool, as `{"text": "..."}`.
     pub fn shown(&self) -> String {
         match self.calls.iter().find(|c| c.name == "answer") {
@@ -1024,6 +1050,38 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_that_goes_round_is_cut_back() {
+        let round = "Look at the screen to see whether anything is wrong there, and then look at the \"window\".\n";
+        let all = format!("First, sit down.\n{}", round.repeat(5));
+        let want = format!("First, sit down.\n{}", round.trim_end());
+        // Said plainly, and by way of a tool. It arrives a few letters at a time.
+        let mut plain = Answer::default();
+        let mut tool =
+            Answer { calls: vec![Call { id: "1".into(), name: "answer".into(), args: "{\"text\": \"".into() }], ..Default::default() };
+        let mut letter = Deed::Document("Look".into(), String::new()).call("2");
+        letter.args = "{\"title\":\"Look\",\"text\":\"".into();
+        let mut letter = Answer { calls: vec![letter], ..Default::default() };
+        let (mut a, mut b, mut c) = (false, false, false);
+        for s in all.split_inclusive(' ') {
+            let j = serde_json::to_string(s).unwrap();
+            if !a {
+                plain.text += s;
+                a = plain.goes_round();
+            }
+            for (t, done) in [(&mut tool, &mut b), (&mut letter, &mut c)] {
+                if !*done {
+                    t.calls[0].args += &j[1..j.len() - 1];
+                    *done = t.goes_round();
+                }
+            }
+        }
+        assert!(a && b && c);
+        assert_eq!(plain.text, want);
+        assert_eq!(deed(&tool.calls[0]), Ok(Deed::Say(want.clone())));
+        assert_eq!(deed(&letter.calls[0]), Ok(Deed::Document("Look".into(), want)));
+    }
+
+    #[test]
     fn nobody_gets_what_they_did_not_ask_for() {
         let doc = || Deed::Document("Chronicle".into(), "It is Friday.".into());
         let note = || Deed::Note("It is Friday.".into());
@@ -1395,12 +1453,15 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
         let ask = |t: &Talk| {
             let (mut a, begun) = (Answer::default(), std::time::Instant::now());
             let body = t.request(Manner { thinking, ..Default::default() });
-            let stop = std::sync::atomic::AtomicBool::new(false);
-            let s = crate::logic::wire::ask(port.parse().unwrap(), key, "/v1/chat/completions", Some(&body), &stop, &mut |b| {
-                a.take(b);
+            let enough = std::cell::Cell::new(false);
+            let s = crate::logic::wire::ask(port.parse().unwrap(), key, "/v1/chat/completions", Some(&body), &|| enough.get(), &mut |b| {
+                if !enough.get() {
+                    a.take(b);
+                    enough.set(a.goes_round());
+                }
             });
             a.end();
-            assert_eq!(s.unwrap(), 200, "{:?}", a.error);
+            assert!(enough.get() || s.unwrap() == 200, "{:?}", a.error);
             (a, begun.elapsed().as_secs_f32())
         };
         // To try something out: `WAPPLES_ASK`, a question on each line.

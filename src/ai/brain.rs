@@ -401,7 +401,7 @@ impl Thinker {
         let Some(r) = &self.run else { return };
         let ask = |path: &str, body: &str| {
             let mut got = vec![];
-            let n = r.engine.ask(path, Some(body), &self.stop, &mut |b| got.extend_from_slice(b));
+            let n = r.engine.ask(path, Some(body), &|| self.stopped(), &mut |b| got.extend_from_slice(b));
             if !matches!(n, Ok(200)) && !self.stopped() {
                 crate::log!("{path}: {n:?} {}", String::from_utf8_lossy(&got));
             }
@@ -440,22 +440,28 @@ impl Thinker {
     }
 
     /// Send something to the model, and hand over its answer as it arrives.
-    fn stream(&self, engine: &Engine, body: &str, tell: &mut dyn FnMut(&Answer)) -> Done<Answer> {
+    /// `from` is the text it works on, if there is one.
+    fn stream(&self, engine: &Engine, body: &str, from: &str, tell: &mut dyn FnMut(&Answer)) -> Done<Answer> {
         let (mut a, mut told, begun) = (Answer::default(), None::<Instant>, Instant::now());
-        let r = engine.ask("/v1/chat/completions", Some(body), &self.stop, &mut |b| {
-            if a.take(b) && told.is_none_or(|t| t.elapsed() > Duration::from_millis(60)) {
-                told = Some(Instant::now());
-                tell(&a);
+        let (free, enough) = (writing::repeats(&self.said, from), Cell::new(false));
+        let r = engine.ask("/v1/chat/completions", Some(body), &|| enough.get() || self.stopped(), &mut |b| {
+            if !enough.get() && a.take(b) {
+                enough.set(!free && a.goes_round());
+                if enough.get() || told.is_none_or(|t| t.elapsed() > Duration::from_millis(60)) {
+                    told = Some(Instant::now());
+                    tell(&a);
+                }
             }
         });
         a.end();
         tell(&a);
         if crate::log::verbose() {
             let calls: Vec<String> = a.calls.iter().map(|c| format!("{} {}", c.name, c.args)).collect();
-            crate::log!("the model took {:.1} s: {r:?} {:?} {calls:?}", begun.elapsed().as_secs_f32(), a.text);
+            let round = if enough.get() { ", and went round in circles" } else { "" };
+            crate::log!("the model took {:.1} s{round}: {r:?} {:?} {calls:?}", begun.elapsed().as_secs_f32(), a.text);
         }
         match r {
-            _ if self.stopped() => Ok(a),
+            _ if enough.get() || self.stopped() => Ok(a),
             Ok(200) if a.error.is_none() => Ok(a),
             Ok(n) => Err(a.error.unwrap_or(format!("The engine answered with {n}"))),
             Err(e) => Err(format!("The engine does not answer: {e}")),
@@ -508,6 +514,8 @@ impl Thinker {
         let plain = match plain {
             Some(Deed::Read(From::This | From::It)) | None if marked => Some(Deed::Read(From::Selection)),
             Some(Deed::Read(From::This | From::It)) => Some(Deed::Read(From::Page)),
+            // "Is this a good deal?", as long as it cannot be about an answer.
+            None if this && phrases::task(said, true).is_some() && (moved || self.talk.answer().is_none()) => Some(Deed::Read(From::Page)),
             p => p,
         };
         self.count += 1;
@@ -534,7 +542,7 @@ impl Thinker {
         }
         self.wake()?;
         let small = self.running()?.mind.small();
-        let how = Manner { thinking: think && !small, small, ..Default::default() };
+        let mut how = Manner { thinking: think && !small, small, ..Default::default() };
         self.talk.shorten(how.longest);
         self.talk.user(&now, said);
         let mut before: Vec<Call> = vec![];
@@ -557,7 +565,7 @@ impl Thinker {
         }
         for _ in 0..STEPS {
             let (body, out, guided) = (self.talk.request(how), self.out.clone(), self.talk.guided(how));
-            let a = self.stream(&self.running()?.engine, &body, &mut |a| {
+            let a = self.stream(&self.running()?.engine, &body, "", &mut |a| {
                 // What they say before they choose a tool is not worth much, such as that they cannot do it.
                 let t = if guided { a.chosen() } else { a.shown() };
                 if !t.trim().is_empty() {
@@ -569,6 +577,11 @@ impl Thinker {
                 return Ok(());
             }
             let calls: Vec<Call> = a.calls.iter().filter(|c| !c.name.is_empty()).cloned().collect();
+            if how.thinking && calls.is_empty() && a.text.trim().is_empty() {
+                // It has thought for as long as it may, or in circles.
+                how.thinking = false;
+                continue;
+            }
             let answered = calls.iter().find_map(|c| match deed(c) {
                 Ok(Deed::Say(t)) => Some(t),
                 _ => None,
@@ -776,7 +789,7 @@ impl Thinker {
         let mut notes = vec![];
         for (i, p) in some.iter().enumerate() {
             self.out.tell(News::Busy(format!("Reading part {} of {n}", i + 1)));
-            let a = self.stream(&self.running()?.engine, &rework(writing::PIECE, p, true), &mut |_| {})?;
+            let a = self.stream(&self.running()?.engine, &rework(writing::PIECE, p, true), p, &mut |_| {})?;
             if self.stopped() {
                 break;
             }
@@ -798,7 +811,7 @@ impl Thinker {
         }
         let (body, out) = (look(question, &s.about, &s.picture, if eyes { WORK } else { TALK }), self.out.clone());
         let engine = if eyes { &self.running()?.engine } else { &self.sight.as_ref().ok_or("nothing to see with")?.0 };
-        let a = self.stream(engine, &body, &mut |a| {
+        let a = self.stream(engine, &body, "", &mut |a| {
             if !a.text.trim().is_empty() {
                 out.tell(News::Says(a.text.clone()));
             }
@@ -875,6 +888,9 @@ impl Thinker {
                 (self.say(&about(said, &text, think), &text)?, text)
             }
         };
+        if done.trim().is_empty() && think && !self.stopped() {
+            return self.about(now, said, r, task, false);
+        }
         let done = if task == Task::Correct && done.trim() == text.trim() { "I found no mistakes in it.".into() } else { done };
         self.out.tell(News::Says(done.clone()));
         self.wrote(now, said, &text, done);
@@ -884,7 +900,7 @@ impl Thinker {
     /// Have the model write something, without what it likes to put around that.
     fn say(&mut self, body: &str, text: &str) -> Done<String> {
         let out = self.out.clone();
-        let a = self.stream(&self.running()?.engine, body, &mut |a| {
+        let a = self.stream(&self.running()?.engine, body, text, &mut |a| {
             if !a.text.trim().is_empty() {
                 out.tell(News::Says(a.text.clone()));
             }
@@ -901,7 +917,7 @@ impl Thinker {
             if n > 1 {
                 out.tell(News::Busy(format!("Part {} of {n}", i + 1)));
             }
-            let a = self.stream(&self.running()?.engine, &body(p), &mut |a| {
+            let a = self.stream(&self.running()?.engine, &body(p), p, &mut |a| {
                 if !a.text.trim().is_empty() {
                     out.tell(News::Says(format!("{before}{}", a.text)));
                 }

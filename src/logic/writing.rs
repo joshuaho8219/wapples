@@ -122,9 +122,118 @@ pub fn bare<'a>(result: &'a str, text: &str) -> &'a str {
     r
 }
 
+/// Small models that find no end say the same thing again and again. Where that begins, if a text ends like that: what
+/// is before it has been said once, and is worth keeping. The numbers of a list do not count, because those go on.
+pub fn rounds(text: &str) -> Option<usize> {
+    // Nobody has to look further back than this to see it.
+    const LOOK: usize = 6000;
+    let (mut all, mut at) = (vec![], 0);
+    for line in text.split_inclusive('\n') {
+        let rest = line.trim_start().trim_start_matches(|c: char| c.is_ascii_digit());
+        // One may have arrived without the rest of its line.
+        let skip = if rest.starts_with(['.', ')']) || rest.is_empty() { line.len() - rest.len() } else { 0 };
+        all.extend(line[skip..].char_indices().map(|(i, c)| (c, at + skip + i)));
+        at += line.len();
+    }
+    let all = &all[all.len().saturating_sub(LOOK)..];
+    let back: Vec<char> = all.iter().rev().map(|c| c.0).collect();
+    // For every length from the end: how much of its beginning is its end as well. What is left is one round.
+    let (mut same, mut found) = (vec![0usize; back.len()], None);
+    for i in 1..back.len() {
+        let mut k = same[i - 1];
+        while k > 0 && back[i] != back[k] {
+            k = same[k - 1];
+        }
+        k += (back[i] == back[k]) as usize;
+        same[i] = k;
+        let (long, round) = (i + 1, i + 1 - k);
+        if long >= 120 && (long >= 3 * round || long >= 2 * round && round >= 150) {
+            found = Some((long, round));
+        }
+    }
+    let (long, round) = found?;
+    let from = all.len() - long + round;
+    // Up to the end of a sentence or a line, or of a word if there is none.
+    let ends = |i: &usize| matches!(all[*i].0, '.' | '!' | '?' | '\n' | '\u{3002}');
+    let to = (from.saturating_sub(1)..(from + round).min(all.len())).find(ends).map(|i| i + 1);
+    let to = to.or_else(|| (from..all.len()).find(|i| all[*i].0.is_whitespace())).unwrap_or(from);
+    let cut = all.get(to).map_or(text.len(), |c| c.1);
+    let kept = text[..cut].trim_end();
+    // The number of what would have come next.
+    let last = kept.rsplit('\n').next().unwrap_or("").trim();
+    let number = last.len() > 1 && last.trim_end_matches(['.', ')']).chars().all(|c| c.is_ascii_digit());
+    Some(if number { kept[..kept.len() - last.len()].trim_end().len() } else { kept.len() })
+}
+
+/// Whether somebody wants to have something said again and again, or has a text that does so by itself.
+pub fn repeats(said: &str, text: &str) -> bool {
+    let asked = said
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.starts_with("repeat") || ["times", "fois", "veces"].contains(&w));
+    let parts = || (0..text.len()).step_by(80).filter(|i| text.is_char_boundary(*i)).map(|i| &text[..i]).chain([text]);
+    asked || parts().any(|t| rounds(t).is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_goes_round_is_kept_once() {
+        // As the models really did it.
+        let mut list =
+            "To find out why it is slow, please check the following:\n\n1. **Check the task list:** See what is busy.\n".to_string();
+        for i in (2..40).step_by(2) {
+            list += &format!("{i}. **Check the screen:** Look at the screen to see if there are any visual issues.\n");
+            list += &format!("{}. **Check the window:** Look at the window to see if it's taking up too much space.\n", i + 1);
+        }
+        let n = rounds(&list).unwrap();
+        assert!(
+            list[..n].ends_with("3. **Check the window:** Look at the window to see if it's taking up too much space."),
+            "{}",
+            &list[..n]
+        );
+        let plants = "Photosynthesis is how plants turn sunlight, water and carbon dioxide into glucose. It takes place in the \
+chloroplasts, where chlorophyll captures the light that drives all of this.";
+        let again = format!("{plants}\n</think>\n\n").repeat(3);
+        assert_eq!(again[..rounds(&again).unwrap()].replace("\n</think>", ""), plants);
+        // It is noticed while it is still going on, wherever that is.
+        for n in (list.len() * 2 / 3..list.len()).filter(|n| list.is_char_boundary(*n)) {
+            let kept = rounds(&list[..n]).unwrap();
+            assert!(kept > 150 && kept < 520 && list[..kept].ends_with('.'), "{n}: {}", &list[..kept]);
+        }
+        let very = format!("This is {}", "very ".repeat(60));
+        assert!(rounds(&very).unwrap() < 30);
+    }
+
+    #[test]
+    fn some_things_are_meant_to_go_round() {
+        let lines = "I will not talk in class.\n".repeat(9);
+        for (said, text, want) in [
+            ("write I will not talk in class 50 times", "", true),
+            ("Repeat after me", "", true),
+            ("translate this", &lines, true),
+            ("translate this", &format!("{lines}\nThat is what the board said, and nobody knew why it was there."), true),
+            ("translate this", "I will not talk in class.", false),
+            ("what time is it", "", false),
+        ] {
+            assert_eq!(repeats(said, text), want, "{said}");
+        }
+    }
+
+    #[test]
+    fn what_only_looks_alike_is_left_alone() {
+        let years: String = (0..36).map(|i| format!("{}: {} people.\n", 1705 + 5 * i, 237 + 37 * i)).collect();
+        let said: String = (0..36).map(|i| format!("In {} there were {} people. ", 1705 + 5 * i, 237 + 37 * i)).collect();
+        let seven: String = (1..21).map(|i| format!("7 \u{d7} {i} = {}\n", 7 * i)).collect();
+        let table = "| Day | Morning | Noon | Evening |\n|---|---|---|---|\n| Mon | | | |\n| Tue | | | |\n| Wed | | | |\n| Thu | | | |\n";
+        let song = "Row, row, row your boat,\nGently down the stream.\nMerrily, merrily, merrily, merrily,\nLife is but a dream.\n";
+        let steps = "1. Open the door.\n2. Close the door.\n3. Open the window.\n4. Close the window.\n5. Go home.\n";
+        for t in [years.as_str(), &said, &seven, table, song, steps, "", "Yes.", "Ja, ja, ja, ja, ja!"] {
+            assert_eq!(rounds(t), None, "{t}");
+        }
+    }
 
     #[test]
     fn every_way_has_a_name_and_a_rule() {

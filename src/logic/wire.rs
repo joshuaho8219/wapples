@@ -5,7 +5,6 @@
 
 use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Takes an answer apart as it arrives.
@@ -90,13 +89,13 @@ impl Reader {
 }
 
 /// Ask the server at this port, and pass its answer on as it arrives. Returns the status, or an error if
-/// `stop` was set in the meantime. Hanging up is how the server learns that nobody wants the rest.
-pub fn ask(port: u16, key: &str, path: &str, body: Option<&str>, stop: &AtomicBool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
+/// `stop` says so in the meantime. Hanging up is how the server learns that nobody wants the rest.
+pub fn ask(port: u16, key: &str, path: &str, body: Option<&str>, stop: &dyn Fn() -> bool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
     talk(port, key, path, body.map(|b| ("application/json", b.as_bytes())), stop, to)
 }
 
 /// The same with something else than JSON.
-pub fn send(port: u16, key: &str, path: &str, kind: &str, body: &[u8], stop: &AtomicBool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
+pub fn send(port: u16, key: &str, path: &str, kind: &str, body: &[u8], stop: &dyn Fn() -> bool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
     talk(port, key, path, Some((kind, body)), stop, to)
 }
 
@@ -115,7 +114,7 @@ pub fn form(fields: &[(&str, &str)], file: (&str, &str, &[u8])) -> (String, Vec<
     (format!("multipart/form-data; boundary={EDGE}"), out)
 }
 
-fn talk(port: u16, key: &str, path: &str, body: Option<(&str, &[u8])>, stop: &AtomicBool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
+fn talk(port: u16, key: &str, path: &str, body: Option<(&str, &[u8])>, stop: &dyn Fn() -> bool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
     let at = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut s = TcpStream::connect_timeout(&at, Duration::from_secs(3))?;
     s.set_nodelay(true)?;
@@ -132,7 +131,7 @@ Content-Length: {}\r\nConnection: close\r\n\r\n",
     s.set_nonblocking(true)?;
     let (mut r, mut buf, mut last) = (Reader::default(), [0u8; 8192], Instant::now());
     while !r.done {
-        if stop.load(Ordering::Relaxed) {
+        if stop() {
             return Err(Error::new(ErrorKind::Interrupted, "nobody wants to know any more"));
         }
         match s.read(&mut buf) {
@@ -207,11 +206,11 @@ mod tests {
             let _ = c.read(&mut got);
             asked
         });
-        let (stop, mut all) = (AtomicBool::new(false), vec![]);
-        assert_eq!(ask(port, "k1", "/v1/x", Some("{}"), &stop, &mut |b| all.extend_from_slice(b)).unwrap(), 200);
+        let (stop, mut all) = (std::cell::Cell::new(false), vec![]);
+        assert_eq!(ask(port, "k1", "/v1/x", Some("{}"), &|| false, &mut |b| all.extend_from_slice(b)).unwrap(), 200);
         assert_eq!(all, b"ok");
         let t = Instant::now();
-        let r = ask(port, "k1", "/v1/x", Some("{}"), &stop, &mut |_| stop.store(true, Ordering::Relaxed));
+        let r = ask(port, "k1", "/v1/x", Some("{}"), &|| stop.get(), &mut |_| stop.set(true));
         assert!(r.is_err() && t.elapsed() < Duration::from_secs(10), "{r:?}");
         let asked = server.join().unwrap();
         assert!(asked.starts_with("POST /v1/x HTTP/1.1\r\n") && asked.contains("Authorization: Bearer k1\r\n"), "{asked}");

@@ -1228,7 +1228,7 @@ pub fn named(words: &str, name: &str) -> Option<String> {
 pub fn points(said: &str) -> bool {
     const THIS: [&str; 13] =
         ["these", "dies", "diese", "diesen", "dieses", "das", "ceci", "cela", "\u{e7}a", "esto", "questo", "isto", "isso"];
-    const TIMES: [&str; 20] = [
+    const TIMES: [&str; 23] = [
         "morning",
         "noon",
         "afternoon",
@@ -1249,6 +1249,9 @@ pub fn points(said: &str) -> bool {
         "saturday",
         "sunday",
         "pc",
+        "computer",
+        "laptop",
+        "one",
     ];
     let low = said.to_lowercase();
     let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();

@@ -153,8 +153,7 @@ impl Engine {
                 };
             }
             let mut said = vec![];
-            let never = AtomicBool::new(false);
-            let r = wire::ask(self.port, &self.key, "/health", None, &never, &mut |b| said.extend_from_slice(b));
+            let r = wire::ask(self.port, &self.key, "/health", None, &|| false, &mut |b| said.extend_from_slice(b));
             self.ready = matches!(r, Ok(200));
             if !self.ready && self.begun.elapsed() > Duration::from_secs(180) {
                 return Err("the engine does not get ready".into());
@@ -174,11 +173,11 @@ impl Engine {
         Ok(())
     }
 
-    pub fn ask(&self, path: &str, body: Option<&str>, stop: &AtomicBool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
+    pub fn ask(&self, path: &str, body: Option<&str>, stop: &dyn Fn() -> bool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
         wire::ask(self.port, &self.key, path, body, stop, to)
     }
 
-    pub fn send(&self, path: &str, kind: &str, body: &[u8], stop: &AtomicBool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
+    pub fn send(&self, path: &str, kind: &str, body: &[u8], stop: &dyn Fn() -> bool, to: &mut dyn FnMut(&[u8])) -> Result<u16> {
         wire::send(self.port, &self.key, path, kind, body, stop, to)
     }
 

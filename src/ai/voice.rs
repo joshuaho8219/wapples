@@ -279,7 +279,7 @@ fn written(e: &mut Engine, sound: &[i16], stop: &AtomicBool) -> std::result::Res
     e.wait(stop)?;
     let (kind, body) = wire::form(&[("response_format", "json")], ("file", "speech.wav", &ears::wav(sound, RATE)));
     let mut got = vec![];
-    let n = e.send("/v1/audio/transcriptions", &kind, &body, stop, &mut |b| got.extend_from_slice(b));
+    let n = e.send("/v1/audio/transcriptions", &kind, &body, &|| stop.load(Acquire), &mut |b| got.extend_from_slice(b));
     if stop.load(Acquire) {
         return Ok(None);
     }
@@ -453,11 +453,10 @@ impl Mouth {
             self.engine = Some(Engine::start(Role::Speak, &VOICE, None).map_err(|e| e.to_string())?);
         }
         let Some(e) = &mut self.engine else { return Err("no engine".into()) };
-        let never = AtomicBool::new(false);
-        e.wait(&never)?;
+        e.wait(&AtomicBool::new(false))?;
         let body = serde_json::json!({"input": t, "response_format": "wav", "speed": self.pace}).to_string();
         let mut got = vec![];
-        match e.ask("/v1/audio/speech", Some(&body), &never, &mut |b| got.extend_from_slice(b)) {
+        match e.ask("/v1/audio/speech", Some(&body), &|| false, &mut |b| got.extend_from_slice(b)) {
             Ok(200) => Ok(got),
             Ok(n) => Err(format!("the engine answered with {n}")),
             Err(e) => Err(e.to_string()),
