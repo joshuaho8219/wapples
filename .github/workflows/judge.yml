@@ -1,0 +1,18 @@
+# For now: how well Kokoro speaks other languages.
+name: judge
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/judge.yml", ".github/try.ps1", ".github/say.json"]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/try.ps1
