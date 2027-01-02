@@ -33,4 +33,5 @@ if __name__ == "__main__":
         logging.getLogger(noisy).setLevel(logging.WARNING)
     if os.environ.get("PODS_DEBUG"):
         logging.getLogger("bumble.avdtp").setLevel(logging.DEBUG)
+        logging.getLogger("bumble.l2cap").setLevel(logging.DEBUG)
     asyncio.run(main())

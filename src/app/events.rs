@@ -289,7 +289,10 @@ impl App {
             }
             Ev::DisplayChange => self.cx.after(Tick::DisplaySettled, 0.4),
             Ev::SettingChange(what) => self.setting_changed(&what),
-            Ev::Power(_) => {
+            Ev::Power(why) => {
+                if let Some(p) = self.pods.as_ref().filter(|_| why == PBT_APMRESUMEAUTOMATIC) {
+                    p.order(pods_state::Order::Look);
+                }
                 // It may have slept until after an alarm.
                 if self.cx.timers.pending(Tick::Alarm) {
                     self.cx.after(Tick::Alarm, 1.0);

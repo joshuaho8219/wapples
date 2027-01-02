@@ -2,7 +2,8 @@
 //!
 //! Only what is plain is dealt with here. Everything else, and every other language, is for the model.
 
-use super::talk::{address, Bell, Deed, From, Play, Side};
+use super::pods::aap::Mode;
+use super::talk::{address, Bell, Deed, From, Play, Pod, Side};
 use super::tongues::{self, Tongue};
 use super::{calc, when};
 
@@ -148,6 +149,7 @@ pub fn plain(said: &str, now: u32) -> Option<Deed> {
         .or_else(|| alarm(w, now))
         .or_else(|| unplan(w))
         .or_else(|| appointment(w))
+        .or_else(|| pods(w))
         .or_else(|| sound(w))
         .or_else(|| keep(w))
         .or_else(|| look(w))
@@ -571,6 +573,58 @@ fn percent(s: &str) -> Option<u32> {
         _ => {}
     }
     number(s).filter(|n| *n <= 100.0).map(|n| n as u32)
+}
+
+/// AirPods, and what they let through.
+fn pods(w: Words) -> Option<Deed> {
+    const NAMES: [&str; 5] = ["airpods", "airpod", "air pods", "airpods pro", "airpods max"];
+    let mine = |r: Words| NAMES.contains(&r.bare().low);
+    if w.after(&["connect", "connect to", "reconnect", "reconnect to", "pair", "switch to"]).is_some_and(mine) {
+        return Some(Deed::Pods(Pod::Connect));
+    }
+    if w.after(&["disconnect", "disconnect from"]).is_some_and(mine) {
+        return Some(Deed::Pods(Pod::Disconnect));
+    }
+    if NAMES.iter().any(|n| w.low.contains(n)) {
+        let asks = ["battery", "charge", "charged", "full", "percent", "empty"].iter().any(|b| w.low.split(' ').any(|v| v == *b));
+        let begins = ["how", "what", "what's", "is", "are", "check", "show", "tell", "battery", "airpods", "my"];
+        if asks && begins.iter().any(|b| w.after(&[b]).is_some()) {
+            return Some(Deed::Pods(Pod::Battery));
+        }
+    }
+    // "Turn on noise cancellation", "transparency mode", "set my AirPods to adaptive".
+    let to = w.after(&["set", "switch", "put"]).and_then(|r| {
+        let (a, b) = r.around("to").or_else(|| r.around("on")).or_else(|| r.around("in"))?;
+        mine(a).then_some(b)
+    });
+    let (mut r, mut on) = (to.unwrap_or(w), true);
+    for (words, v) in [(["turn on", "switch on", "enable", "activate"], true), (["turn off", "switch off", "disable", "deactivate"], false)]
+    {
+        if let Some(x) = r.after(&words) {
+            (r, on) = (x, v);
+        }
+    }
+    r = r.after(&["switch to", "change to", "use", "go to"]).unwrap_or(r);
+    for (end, v) in [("on", true), ("off", false)] {
+        if let Some(x) = r.before(&[end]).map(|x| x.after(&["turn", "switch"]).unwrap_or(x)).filter(|x| !x.empty()) {
+            (r, on) = (x, v);
+        }
+    }
+    let r = r.before(&["on my airpods", "of my airpods", "on the airpods"]).unwrap_or(r).bare();
+    let r = r.before(&["mode"]).unwrap_or(r);
+    // A word by itself could be about anything.
+    if r.low == w.low {
+        return None;
+    }
+    let mode = match r.low {
+        "noise cancellation" | "noise cancelling" | "noise canceling" | "noise-cancelling" | "active noise cancellation" | "anc" => {
+            Mode::Cancel
+        }
+        "transparency" | "transparent" => Mode::Transparent,
+        "adaptive" | "adaptive audio" => Mode::Adaptive,
+        _ => return None,
+    };
+    Some(Deed::Pods(Pod::Mode(if on { mode } else { Mode::Off })))
 }
 
 /// Sound, light, and whatever is playing.
@@ -1453,6 +1507,16 @@ mod tests {
             ("dark mode off", Deed::Dark(false)),
             ("switch back to light mode", Deed::Dark(false)),
             ("turn off the wi-fi", Deed::Wifi(false)),
+            ("connect my airpods", Deed::Pods(Pod::Connect)),
+            ("disconnect the airpods", Deed::Pods(Pod::Disconnect)),
+            ("turn on noise cancellation", Deed::Pods(Pod::Mode(Mode::Cancel))),
+            ("turn noise cancelling off", Deed::Pods(Pod::Mode(Mode::Off))),
+            ("transparency mode", Deed::Pods(Pod::Mode(Mode::Transparent))),
+            ("set my airpods to adaptive", Deed::Pods(Pod::Mode(Mode::Adaptive))),
+            ("switch to transparency on my airpods", Deed::Pods(Pod::Mode(Mode::Transparent))),
+            ("how full are my airpods", Deed::Pods(Pod::Battery)),
+            ("airpods battery", Deed::Pods(Pod::Battery)),
+            ("what's the battery of my airpods", Deed::Pods(Pod::Battery)),
             ("switch bluetooth on", Deed::Bluetooth(true)),
             ("skip this song", Deed::Media(Play::Next)),
             ("pause the music", Deed::Media(Play::Pause)),

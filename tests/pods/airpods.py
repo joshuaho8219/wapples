@@ -5,6 +5,7 @@ LibrePods and from super-airpods."""
 import asyncio
 import json
 import logging
+import math
 import pathlib
 import struct
 
@@ -18,6 +19,22 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from dongle import Controller
 
 log = logging.getLogger("airpods")
+
+
+def lenient(take):
+    """Windows also says for how long sound may wait to be sent, which Bumble takes for a reason to refuse."""
+    kinds = l2cap.L2CAP_Configure_Request.ParameterType
+    known = (kinds.MTU, kinds.RETRANSMISSION_AND_FLOW_CONTROL, kinds.FCS)
+
+    def configure(self, request):
+        options = l2cap.L2CAP_Control_Frame.decode_configuration_options(request.options)
+        request.options = l2cap.L2CAP_Control_Frame.encode_configuration_options([o for o in options if o[0] in known])
+        return take(self, request)
+
+    return configure
+
+
+l2cap.ClassicChannel.on_configure_request = lenient(l2cap.ClassicChannel.on_configure_request)
 
 MODELS = {
     "AirPods 2": (0x200F, "A2032"),
@@ -207,6 +224,21 @@ class Pods:
             self.streams["microphone"] = body[2] == 9
             self.say(0x0E, bytes(6) + bytes([0x20 if self.streams["microphone"] else 0]))
 
+    def posture(self, side, up):
+        """How the head is held, in degrees."""
+        frame = bytearray(HEAD + bytes([0x17, 0, 0, 0, 0x10, 0]) + bytes(70))
+        raw = lambda v: max(-32000, min(32000, int(v / 180 * 32000)))
+        struct.pack_into("<hh", frame, 45, raw(up + side), raw(up - side))
+        if self.send and self.streams.get("head"):
+            self.send(bytes(frame))
+
+    async def swing(self, nod):
+        """Somebody nods, or shakes their head."""
+        for i in range(50):
+            v = 12 * math.sin(i / 25 * 2 * math.pi * 1.8)
+            self.posture(0 if nod else v, v if nod else 0)
+            await asyncio.sleep(0.04)
+
     async def speak(self):
         """Send the microphone for as long as somebody wants it."""
         voice, ticks, at = tone(), 1000, 0
@@ -257,11 +289,8 @@ class Pods:
         elif what == "mode":
             self.settings[0x0D] = [order["mode"]]
             self.setting(0x0D)
-        elif what == "head":
-            frame = bytearray(HEAD + bytes([0x17, 0, 0, 0, 0x10, 0]) + bytes(70))
-            struct.pack_into("<hhh", frame, 43, 0, order["pitch"] + order["yaw"], order["pitch"] - order["yaw"])
-            if self.send:
-                self.send(bytes(frame))
+        elif what in ("nod", "shake"):
+            asyncio.ensure_future(self.swing(what == "nod"))
         elif what == "deaf":
             self.deaf = order["on"]
         elif what == "forget":

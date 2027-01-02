@@ -45,6 +45,8 @@ pub struct Own {
     /// Keep the connection awake, so that sounds start at once.
     pub awake: bool,
     pub heart: bool,
+    /// Nodding and shaking the head are answers.
+    pub nod: bool,
 }
 
 impl Default for Own {
@@ -64,6 +66,7 @@ impl Default for Own {
             full: false,
             awake: false,
             heart: false,
+            nod: true,
         }
     }
 }
@@ -464,6 +467,8 @@ pub enum Order {
     Again,
     /// Have another program let go of them.
     TakeOver,
+    /// Somebody has asked them something, which they can answer with their head, or does not wait for it any more.
+    Nod(bool),
     /// Look at everything again.
     Look,
 }

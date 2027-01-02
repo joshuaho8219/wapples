@@ -6,12 +6,15 @@ use crate::event::{Btn, Ev, Tick};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::panes;
+use crate::logic::pods::aap::Mode;
+use crate::logic::pods::state::{Link, Order};
 use crate::logic::{calc, fuzzy};
 use crate::sys::services::FileHit;
 use crate::sys::work::Job;
 use crate::ui::behind::Behind;
 use crate::ui::field::Field;
 use crate::ui::menu::on_accent;
+use crate::ui::pods;
 use crate::ui::window::{Kind, Pointer, Window};
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -248,15 +251,11 @@ impl Search {
                     });
                 }
             }
-            for (name, sym, cmd) in actions(&cx.cfg) {
-                if let Some(s) = fuzzy::score(&q, name).filter(|s| *s > 450) {
-                    v.push(Hit {
-                        title: name.into(),
-                        detail: "Action".into(),
-                        look: Look::Symbol(sym, hex(0x5b6ee1)),
-                        act: Act::Do(cmd),
-                        score: s - 70,
-                    });
+            let pods = airpods(cx);
+            let all = actions(&cx.cfg).into_iter().map(|a| (a.0.to_string(), "Action".to_string(), a.1, a.2));
+            for (name, detail, sym, cmd) in all.chain(pods) {
+                if let Some(s) = fuzzy::score(&q, &name).filter(|s| *s > 450) {
+                    v.push(Hit { title: name, detail, look: Look::Symbol(sym, hex(0x5b6ee1)), act: Act::Do(cmd), score: s - 70 });
                 }
             }
             for (i, f) in self.files.iter().enumerate() {
@@ -517,6 +516,24 @@ impl Search {
 
 fn key_down_ctrl() -> bool {
     crate::sys::win::key_down(VK_CONTROL)
+}
+
+/// What there is to do with the user's AirPods.
+fn airpods(cx: &Ctx) -> Vec<(String, String, Sym, Cmd)> {
+    let Some(p) = cx.status.pods.first() else { return vec![] };
+    let (here, charge) = (p.link == Link::Connected, p.charge());
+    let about = if charge.is_empty() { pods::link(p).to_string() } else { charge };
+    let (verb, order) = if here { ("Disconnect", Order::Disconnect(p.address)) } else { ("Connect", Order::Connect(p.address)) };
+    let mut v = vec![(format!("{verb} {}", p.name), about, pods::symbol(p), Cmd::Pods(order))];
+    if p.ready() {
+        let modes = p.modes(cx.cfg.airpods.of(p.address).allow_off).into_iter();
+        // Off would not say what is off.
+        v.extend(modes.filter(|m| *m != Mode::Off).map(|m| {
+            let detail = if p.mode() == Some(m) { "On".into() } else { p.name.clone() };
+            (m.name().to_string(), detail, pods::sign(m), Cmd::Pods(Order::Mode(p.address, m)))
+        }));
+    }
+    v
 }
 
 fn actions(cfg: &crate::settings::Settings) -> Vec<(&'static str, Sym, Cmd)> {

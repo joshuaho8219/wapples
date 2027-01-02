@@ -9,8 +9,9 @@ use crate::logic::agenda::Event;
 use crate::logic::ours::{self, Ours};
 use crate::logic::panes::{self, Pane};
 use crate::logic::parts::amount;
+use crate::logic::pods::aap::Mode;
 use crate::logic::symbols::Sym;
-use crate::logic::talk::{address, Bell, Deed, From, Play, Side};
+use crate::logic::talk::{address, Bell, Deed, From, Play, Pod, Side};
 use crate::logic::{article, calc, files, fuzzy, text, when};
 use crate::settings::{settings_path, Settings};
 use crate::sys::pc::sound;
@@ -114,6 +115,7 @@ impl Hands {
             Deed::Quit(name) => quit_app(name),
             Deed::Wifi(on) => radio(services::RadioWhich::Wifi, *on),
             Deed::Bluetooth(on) => radio(services::RadioWhich::Bluetooth, *on),
+            Deed::Pods(p) => pods(*p),
             Deed::Cancel(b) => cancel(*b),
             Deed::Event(title, date, start, long, place) => add_event(title, date, *start, *long, place),
             Deed::Events(date, days) => match when::date(date, apps::calendar::today()) {
@@ -476,6 +478,59 @@ fn radio(which: services::RadioWhich, on: bool) -> Came {
         Some(s) if s == on => did(sym, format!("{name} {}", if on { "on" } else { "off" })),
         Some(_) => cannot(format!("Windows did not let {name} be switched")),
         None => cannot(format!("this PC has no {name}")),
+    }
+}
+
+/// Something to do with AirPods, as their part of this program does it.
+fn pods(what: Pod) -> Came {
+    use crate::logic::pods::state::{Link, Order};
+    use crate::sys::pods::share;
+    let all = share::read().unwrap_or_default();
+    let Some(p) = all.first() else { return cannot("no AirPods are paired with this PC") };
+    let (a, name, here) = (p.address, p.name.clone(), p.link == Link::Connected);
+    // It takes them a few seconds.
+    let wait = |on: bool| {
+        for _ in 0..90 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let Some(p) = share::read().and_then(|all| all.pair(a).cloned()) else { continue };
+            if (p.link == Link::Connected) == on {
+                return Ok(());
+            }
+            if !p.trouble.is_empty() {
+                return Err(p.trouble);
+            }
+        }
+        Err("they did not answer".to_string())
+    };
+    match what {
+        Pod::Connect if here && p.output => did(Sym::Pods, format!("{name} are connected")),
+        Pod::Connect | Pod::Disconnect => {
+            let on = what == Pod::Connect;
+            share::ask(&if on { Order::Connect(a) } else { Order::Disconnect(a) });
+            match wait(on) {
+                Ok(()) => did(Sym::Pods, format!("{} {name}", if on { "Connected" } else { "Disconnected" })),
+                Err(e) => cannot(e),
+            }
+        }
+        Pod::Battery => {
+            let charge = p.charge();
+            if charge.is_empty() {
+                return cannot(format!("it is not known how full {name} are. They have to be connected, or their case open near this PC"));
+            }
+            Came { told: format!("{name}: {charge}"), shown: Some((Sym::Pods, format!("{name}  ·  {charge}"))), ..Default::default() }
+        }
+        Pod::Mode(_) if !here => cannot(format!("{name} are not connected")),
+        Pod::Mode(_) if !p.ready() => cannot("this needs full control over them, which is set up in System Settings, under AirPods"),
+        Pod::Mode(m) => {
+            let modes = p.modes(crate::settings::Settings::load(&crate::settings::settings_path()).airpods.of(a).allow_off);
+            // Without that, as much as possible gets through.
+            let m = if m == Mode::Off && !modes.contains(&m) { Mode::Transparent } else { m };
+            if !modes.contains(&m) {
+                return cannot(format!("{name} do not have that"));
+            }
+            share::ask(&Order::Mode(a, m));
+            did(crate::ui::pods::sign(m), m.name())
+        }
     }
 }
 

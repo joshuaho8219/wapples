@@ -218,7 +218,7 @@ fn head(p: &Pair) -> G {
                 let tw = ui.width(&words, Style::new(15.0).semi().tabular());
                 let left = q.cx() - (tw + 32.0) / 2.0;
                 ui.text(&words, rect(left, q.y + 17.0, tw + 4.0, 20.0), Style::new(15.0).semi().tabular(), th.ink);
-                look::battery(&ui.c, &gpu, left + tw + 6.0, q.y + 27.0, ("", *l), th.ink, true);
+                look::cell(&ui.c, rect(left + tw + 7.0, q.y + 22.0, 20.0, 10.0), *l, th.ink);
             }
         }
     };
@@ -440,6 +440,10 @@ pub fn controls(m: &Model) -> Vec<G> {
             let cur = (p.on(set::CROWN) == Some(true)) as usize;
             let pick = popup(names, cur, |m, i| m.tell_pair(set::CROWN, [yes(i == 1), 0]));
             out.push(group("Digital Crown", vec![row("Turn up the volume by turning", "", pick).when(ready)]));
+        }
+        if c & can::H2 != 0 && c & can::BUDS != 0 {
+            let text = "When Qwen asks you something, nod for yes and shake your head for no.";
+            out.push(group("", vec![row("Head Gestures", text, mine(o.nod, |o| &mut o.nod)).when(ready)]));
         }
         let what = if c & can::CROWN != 0 { "Press the Digital Crown" } else { "Press the stem" };
         let all = [("Once", "Play, pause, or answer a call"), ("Twice", "Next title"), ("Three times", "Previous title")];

@@ -4,6 +4,7 @@
 //! letters at a time, and may ask for something to be done on the way. What it can ask for is listed here
 //! in full, and none of it does any harm: it opens things, and changes what is easily changed back.
 
+use super::pods::aap::Mode;
 use super::writing::{rounds, PIECE};
 use serde_json::{json, Value};
 
@@ -421,6 +422,26 @@ pub enum Bell {
     Alarm,
 }
 
+/// Something to do with AirPods.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pod {
+    Connect,
+    Disconnect,
+    Mode(Mode),
+    /// How full they are.
+    Battery,
+}
+
+const PODS: [(&str, Pod); 7] = [
+    ("connect", Pod::Connect),
+    ("disconnect", Pod::Disconnect),
+    ("noise_cancellation", Pod::Mode(Mode::Cancel)),
+    ("transparency", Pod::Mode(Mode::Transparent)),
+    ("adaptive", Pod::Mode(Mode::Adaptive)),
+    ("off", Pod::Mode(Mode::Off)),
+    ("battery", Pod::Battery),
+];
+
 /// Where there is something to read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum From {
@@ -449,6 +470,7 @@ pub enum Deed {
     Quit(String),
     Wifi(bool),
     Bluetooth(bool),
+    Pods(Pod),
     /// Put an end to timers, or to alarms.
     Cancel(Bell),
     /// What it is called, the day in words, minutes into it, how many it takes, and where.
@@ -497,7 +519,8 @@ impl Deed {
 
     /// Whether there is nothing more to say once it is done, as opposed to something that the model has to look at.
     pub fn complete(&self) -> bool {
-        !matches!(self, Deed::Read(_) | Deed::Look(_) | Deed::Status | Deed::Events(..) | Deed::Say(_))
+        let asks = matches!(self, Deed::Read(_) | Deed::Look(_) | Deed::Status | Deed::Events(..) | Deed::Say(_));
+        !asks && *self != Deed::Pods(Pod::Battery)
     }
 
     /// How the model would have asked for it, for a conversation in which it did not have to.
@@ -514,6 +537,7 @@ impl Deed {
             Deed::Web(q) => ("open_website", json!({"query": q})),
             Deed::Wifi(on) => ("set_wireless", json!({"what": "wifi", "on": on})),
             Deed::Bluetooth(on) => ("set_wireless", json!({"what": "bluetooth", "on": on})),
+            Deed::Pods(p) => ("airpods", json!({"action": PODS.iter().find(|q| q.1 == *p).map_or("", |q| q.0)})),
             Deed::Cancel(b) => ("cancel", json!({"what": if *b == Bell::Timer { "timer" } else { "alarm" }})),
             Deed::Events(d, n) => ("list_events", json!({"date": d, "days": n})),
             Deed::Unplan(t, d) => ("delete_event", json!({"title": t, "date": d})),
@@ -611,6 +635,12 @@ pub fn tools() -> Value {
             "Switch Wi-Fi or Bluetooth on or off.",
             json!({"what": either(&["wifi", "bluetooth"]), "on": yes()}),
             &["what", "on"]
+        ),
+        one(
+            "airpods",
+            "Connect or disconnect the user's AirPods, choose what they let through, or tell how full their batteries are.",
+            json!({"action": either(&PODS.map(|p| p.0))}),
+            &["action"]
         ),
         one(
             "media",
@@ -726,6 +756,11 @@ pub fn deed(c: &Call) -> Result<Deed, String> {
             "bluetooth" => Deed::Bluetooth(on("on")?),
             _ => return Err("what has to be wifi or bluetooth".into()),
         },
+        "airpods" => {
+            let what = text("action").to_lowercase();
+            let all = PODS.map(|p| p.0).join(", ");
+            Deed::Pods(PODS.iter().find(|p| p.0 == what).ok_or(format!("action has to be one of: {all}"))?.1)
+        }
         "cancel" => match text("what").trim_end_matches('s') {
             "timer" => Deed::Cancel(Bell::Timer),
             "alarm" => Deed::Cancel(Bell::Alarm),
@@ -1365,7 +1400,8 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
         for t in all.as_array().unwrap() {
             let name = t.pointer("/function/name").unwrap().as_str().unwrap();
             let what = if name == "cancel" { "timer" } else { "wifi" };
-            let args = json!({"name": "x", "page": "x", "query": "x", "words": "x", "percent": 1, "on": true, "muted": true, "action": "play", "minutes": 1,
+            let action = if name == "airpods" { "transparency" } else { "play" };
+            let args = json!({"name": "x", "page": "x", "query": "x", "words": "x", "percent": 1, "on": true, "muted": true, "action": action, "minutes": 1,
                 "time": "18:00", "text": "x", "to": "left", "what": what, "expression": "1", "city": "x", "title": "x", "date": "today"});
             assert!(deed(&call(name, &args.to_string())).is_ok(), "{name}");
         }

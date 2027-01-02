@@ -64,24 +64,34 @@ pub fn batteries(p: &Pair) -> Vec<(&'static str, Level)> {
 
 const SMALL: Style = Style::new(11.5).medium().tabular();
 
-/// One battery in a line: what it is of, how full it is, and a picture of that, or only the picture. Returns how
-/// wide that is.
-pub fn battery(c: &Canvas, gpu: &Gpu, x: f32, cy: f32, (name, l): (&str, Level), ink: Color, bare: bool) -> f32 {
+/// One battery in a line: what it is of, how full it is, and a picture of that. Returns how wide that is, which can
+/// be found out without drawing anything.
+fn battery(c: Option<&Canvas>, gpu: &Gpu, x: f32, cy: f32, (name, l): (&str, Level), ink: Color, pictured: bool) -> f32 {
     let mut at = x;
+    let mut word = |s: &str, ink: Color| {
+        let w = canvas::text_width(gpu, s, SMALL).ceil();
+        if let Some(c) = c {
+            c.text(s, rect(at, cy - 9.0, w + 2.0, 18.0), SMALL, ink);
+        }
+        at += w + 3.0;
+    };
     if !name.is_empty() {
-        let w = canvas::text_width(gpu, name, SMALL).ceil();
-        c.text(name, rect(at, cy - 9.0, w + 2.0, 18.0), SMALL, ink.alpha(0.6));
-        at += w + 3.0;
+        word(name, ink.alpha(0.6));
     }
-    if !bare {
-        let text = format!("{}%", l.percent);
-        let w = canvas::text_width(gpu, &text, SMALL).ceil();
-        c.text(&text, rect(at, cy - 9.0, w + 2.0, 18.0), SMALL, ink);
-        at += w + 3.0;
+    word(&format!("{}%", l.percent), ink);
+    if !pictured && !l.charging {
+        return at - 3.0 - x;
     }
-    let b = rect(at, cy - 4.5, 17.0, 9.0);
-    c.stroke_round(b, 3.0, 1.0, ink.alpha(0.5));
-    c.fill_round(rect(b.right() + 0.8, cy - 1.8, 1.5, 3.6), 0.7, ink.alpha(0.5));
+    if let Some(c) = c {
+        cell(c, rect(at, cy - 4.5, 17.0, 9.0), l, ink);
+    }
+    at + 20.0 - x
+}
+
+/// A battery this full.
+pub fn cell(c: &Canvas, b: Rect, l: Level, ink: Color) {
+    c.stroke_round(b, b.h / 3.0, 1.0, ink.alpha(0.5));
+    c.fill_round(rect(b.right() + 0.8, b.cy() - 1.8, 1.5, 3.6), 0.7, ink.alpha(0.5));
     let inner = b.inset(1.7, 1.7);
     let col = match l {
         Level { charging: true, .. } => hex(0x34c77b),
@@ -90,19 +100,17 @@ pub fn battery(c: &Canvas, gpu: &Gpu, x: f32, cy: f32, (name, l): (&str, Level),
     };
     c.fill_round(Rect { w: (inner.w * l.percent as f32 / 100.0).max(1.6), ..inner }, 1.7, col);
     if l.charging {
-        c.symbol(Sym::Bolt, Rect::from_center(b.cx(), cy, 8.5, 8.5), if ink.luma() > 0.5 { Color::WHITE } else { hex(0x111217) });
+        c.symbol(Sym::Bolt, Rect::from_center(b.cx(), b.cy(), 8.5, 8.5), if ink.luma() > 0.5 { Color::WHITE } else { hex(0x111217) });
     }
-    at + 20.0 - x
 }
 
-/// All of them beside each other.
+/// All of them beside each other, with pictures if there is room for those.
 pub fn battery_row(c: &Canvas, gpu: &Gpu, r: Rect, p: &Pair, ink: Color) {
+    let all = batteries(p);
+    let wide: f32 = all.iter().map(|b| battery(None, gpu, 0.0, 0.0, *b, ink, true) + 10.0).sum();
     let mut x = r.x;
-    for b in batteries(p) {
-        x += battery(c, gpu, x, r.cy(), b, ink, false) + 10.0;
-        if x > r.right() {
-            return;
-        }
+    for b in all {
+        x += battery(Some(c), gpu, x, r.cy(), b, ink, wide <= r.w + 10.0) + 10.0;
     }
 }
 
@@ -626,14 +634,13 @@ impl Card {
         let side = if near { 116.0 } else { 90.0 };
         self.art.draw(&gpu, &c, p.model().look, view, Rect::from_center(r.x + side / 2.0, r.cy(), size, size), 1.0);
         let (x, w) = (r.x + side, r.w - side - 14.0);
-        let low = matches!(self.about, About::Low(_));
         let words = match self.about {
             About::Low(_) => format!("Battery Low: {}% Remaining", p.lowest().unwrap_or(0)),
             _ => link(p).to_string(),
         };
         let y = if near { r.y + 14.0 } else { r.cy() - 30.0 };
         c.text(&p.name, rect(x, y, w, 20.0), Style::new(13.5).semi(), ink);
-        c.text(&words, rect(x, y + 19.0, w, 17.0), Style::new(11.5), if low { hex(0xf2545b) } else { ink.alpha(0.66) });
+        c.text(&words, rect(x, y + 19.0, w, 17.0), Style::new(11.5), ink.alpha(0.66));
         battery_row(&c, &gpu, rect(x, y + 38.0, w, 20.0), p, ink);
         if let Some(b) = button {
             let busy = p.link == Link::Connecting;

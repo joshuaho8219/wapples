@@ -275,7 +275,7 @@ pub static ALL: &[Pane] = &[
     },
     sub("pods", "pods-audio", "Audio & Routing", Sym::Volume2, 0xf0457a),
     Pane {
-        find: &[("Press and hold AirPods", "stem gestures swipe volume crown mute end call qwen")],
+        find: &[("Press and hold AirPods", "stem head gestures nod swipe volume crown mute end call qwen")],
         ..sub("pods", "pods-controls", "Controls & Gestures", Sym::Press, 0x3b82f6)
     },
     Pane {

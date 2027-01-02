@@ -352,6 +352,9 @@ impl Home {
             Some(Turn::Answer(_, done, _)) => *done = true,
             _ => {}
         }
+        if self.asks() {
+            nods(false);
+        }
         for t in &mut self.turns {
             if let Turn::Wants(.., said @ None) = t {
                 *said = Some(false);
@@ -407,6 +410,8 @@ impl Home {
                     self.say(&q);
                 }
                 self.turns.push(Turn::Wants(q, why, None));
+                // Whoever wears AirPods can nod.
+                nods(true);
                 self.waited = false;
             }
             News::Done => {
@@ -434,6 +439,7 @@ impl Home {
 
     /// The user says yes or no to what it asks about.
     fn allow(&mut self, yes: bool) {
+        nods(false);
         for t in &mut self.turns {
             if let Turn::Wants(.., said @ None) = t {
                 *said = Some(yes);
@@ -492,6 +498,11 @@ impl Home {
         self.gone = None;
         self.brain.tell(Order::New);
     }
+}
+
+/// Have AirPods tell whether whoever wears them nods, or not any more.
+fn nods(on: bool) {
+    std::thread::spawn(move || crate::sys::pods::share::ask(&crate::logic::pods::state::Order::Nod(on)));
 }
 
 /// Write something where the keyboard is, as if it had been typed.
@@ -649,6 +660,14 @@ impl Qwen {
     fn request(&mut self, what: &str) {
         if let Some(t) = what.strip_prefix("ask:").and_then(unhex) {
             with(|h| h.ask(&t, 0, false));
+        } else if let Some(said) = what.strip_prefix("nod:") {
+            with(|h| {
+                if h.asks() {
+                    h.deafen();
+                    h.hush();
+                    h.allow(said == "yes");
+                }
+            });
         } else if what == "listen" {
             with(Home::listen);
         } else if what == "choose" {

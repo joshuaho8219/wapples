@@ -63,6 +63,6 @@ Say "---- logs"; Log
 Start-Process .\wapples.exe "--quit" -Wait; Start-Sleep 6
 Get-Process wapples -ErrorAction Ignore | ForEach-Object { Say "still there: $($_.Id)" }
 if ($Stage -eq "helper") { Get-Content "C:\ProgramData\WPods\logs\service.log" | Select-String -NotMatch "\[hci\]" | Select-Object -Last 70 | ForEach-Object { Say "  svc $_" } }
-Get-Content sim.txt | Select-String -NotMatch "never heard of|event 13|event 3e|HCI_READ|event 0e" | Select-Object -Last 130 | ForEach-Object { Say "  sim $_" }
+Get-Content sim.txt | Select-String -NotMatch "never heard of|event 13|event 3e|HCI_READ|event 0e" | Select-Object -Last 260 | ForEach-Object { Say "  sim $_" }
 Get-Content sim.err | Select-Object -Last 20 | ForEach-Object { Say "  ! $_" }
 Say "end"

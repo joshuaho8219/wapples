@@ -25,6 +25,7 @@ use crate::logic::pods::care::{after, Act, Care};
 use crate::logic::pods::helper::{self, from_helper, from_pair, FromHelper, FromPair, Helper};
 use crate::logic::pods::hush::Hush;
 use crate::logic::pods::listen::{self, Listen};
+use crate::logic::pods::nod::Nod;
 use crate::logic::pods::state::*;
 use crate::logic::pods::warn::Warn;
 use crate::logic::pods::wear::{self, Wear};
@@ -249,6 +250,8 @@ struct Work {
     setup: Option<Arc<AtomicBool>>,
     microphone: Option<Microphone>,
     microphones: u32,
+    /// Whoever wears this pair has been asked something, and may nod until then.
+    nodding: Option<(u64, Nod, f64)>,
 }
 
 /// How long it may take until a pair is connected, and when to ask for it once more.
@@ -281,6 +284,7 @@ impl Work {
             setup: None,
             microphone: None,
             microphones: 0,
+            nodding: None,
             tx,
         }
     }
@@ -661,6 +665,13 @@ impl Work {
                     air::volume(to);
                 }
             }
+            Said::Head(h) => {
+                let yes = self.nodding.as_mut().filter(|n| n.0 == address).and_then(|n| n.1.held(h, t));
+                if let Some(yes) = yes {
+                    self.nod(false);
+                    self.tell(Reply::Do(vec![Cmd::Assistant(if yes { "nod:yes" } else { "nod:no" }.into())]));
+                }
+            }
             Said::Pressed(Press::Hold, left) => {
                 if own.hold[if left { 0 } else { 1 }] == Hold::Qwen {
                     self.tell(Reply::Do(vec![Cmd::Assistant("listen".into())]));
@@ -769,7 +780,12 @@ impl Work {
                     let _ = tx.send(News::Order(Order::Look));
                 });
             }
-            Order::Look => return self.look_around(),
+            Order::Look => {
+                // After a rest, Windows may have stopped listening without a word.
+                self.ear = None;
+                return self.look_around();
+            }
+            Order::Nod(on) => return self.nod(on),
             Order::Set(a, which, to) => (a, vec![(which, to)]),
             Order::Mode(a, m) => (a, vec![(set::MODE, [m.value(), 0])]),
             Order::Equalizer(a, e) => {
@@ -814,6 +830,19 @@ impl Work {
             say.iter().for_each(|s| p.told(s.0, s.1, t));
             let v: Vec<Vec<u8>> = say.iter().map(|s| aap::set(s.0, s.1)).collect();
             self.say(a, &v);
+        }
+    }
+
+    /// Watch for an answer with the head, or stop that.
+    fn nod(&mut self, on: bool) {
+        const PATIENCE: f64 = 60.0;
+        if let Some((a, ..)) = self.nodding.take() {
+            self.say(a, &[aap::head(false)]);
+        }
+        let able = |p: &&Pair| p.ready() && p.able(can::H2 | can::BUDS) && p.worn() > 0 && self.cfg.of(p.address).nod;
+        if let Some(a) = self.pods.connected().filter(able).map(|p| p.address).filter(|_| on) {
+            self.nodding = Some((a, Nod::default(), now() + PATIENCE));
+            self.say(a, &[aap::head(true)]);
         }
     }
 
@@ -1123,7 +1152,7 @@ impl Work {
 
     /// When there is something to do next.
     fn next(&self) -> Option<f64> {
-        let mut all = vec![self.look, self.ear_again, self.helper_again, self.around.next()];
+        let mut all = vec![self.look, self.ear_again, self.helper_again, self.around.next(), self.nodding.as_ref().map(|n| n.2)];
         for (a, m) in &self.mates {
             let w = m.wish.as_ref();
             all.extend([m.settle, m.again, m.wear.next(), m.listen.next(), m.calls, w.map(|w| w.until), w.and_then(|w| w.again)]);
@@ -1145,6 +1174,9 @@ impl Work {
         }
         if is(self.helper_again) {
             self.helper_state();
+        }
+        if is(self.nodding.as_ref().map(|n| n.2)) {
+            self.nod(false);
         }
         for a in self.around.tick(t) {
             if let Some(p) = self.pods.pairs.iter_mut().find(|p| p.address == a && p.link == Link::Near) {
