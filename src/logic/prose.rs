@@ -283,23 +283,26 @@ pub fn in_words(text: &str) -> String {
 /// A sentence in parts that take a few seconds each to say. Nobody hears anything of a long one until all of it is
 /// made, but the second part can be made while the first one is heard.
 pub fn breaths(s: &str) -> Vec<&str> {
-    // A Chinese or Japanese sign takes as long as a few letters.
-    let long = |s: &str| {
-        s.chars().map(|c| if matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xac00..=0xd7af) { 4 } else { 1 }).sum::<usize>()
-    };
-    let (mut out, mut from) = (vec![], 0);
-    for (i, c) in s.char_indices() {
-        let end = i + c.len_utf8();
-        let pause = matches!(c, '，' | '、' | '；' | '：') || matches!(c, ',' | ';' | ':' | ')' | '—') && s[end..].starts_with(' ');
-        // Neither part is to be a word or two, which would sound torn off.
-        if pause && long(&s[from..end]) >= 60 && long(&s[end..]) >= 40 {
-            out.push(s[from..end].trim());
-            from = end;
-        }
+    let (mut out, mut rest) = (vec![], s);
+    while let Some(n) = breath(rest) {
+        out.push(rest[..n].trim());
+        rest = &rest[n..];
     }
-    out.push(s[from..].trim());
+    out.push(rest.trim());
     out.retain(|s| !s.is_empty());
     out
+}
+
+/// Where somebody would breathe for the first time who reads this.
+fn breath(s: &str) -> Option<usize> {
+    // A Chinese or Japanese sign takes as long as a few letters.
+    let wide = |c: char| matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xac00..=0xd7af);
+    let long = |s: &str| s.chars().map(|c| if wide(c) { 4 } else { 1 }).sum::<usize>();
+    s.char_indices().map(|(i, c)| (i + c.len_utf8(), c)).find_map(|(end, c)| {
+        let pause = matches!(c, '，' | '、' | '；' | '：') || matches!(c, ',' | ';' | ':' | ')' | '—') && s[end..].starts_with(' ');
+        // Neither part is to be a word or two, which would sound torn off.
+        (pause && long(&s[..end]) >= 60 && long(&s[end..]) >= 40).then_some(end)
+    })
 }
 
 /// Cuts an answer into pieces to read aloud while it is still being written.
@@ -313,7 +316,8 @@ impl Reader {
     pub fn next(&mut self, text: &str, all: bool) -> Option<String> {
         loop {
             let rest = text.get(self.done..)?;
-            let end = if all { ending(rest).or(Some(rest.len()).filter(|n| *n > 0)) } else { ending(rest) }?;
+            // Of a long sentence, the first part can be said while the rest is still being written.
+            let end = ending(rest).or_else(|| if all { Some(rest.len()).filter(|n| *n > 0) } else { started(rest) })?;
             self.done += end;
             // The start of a list may leave nothing to say.
             let s = spoken(&rest[..end]);
@@ -322,6 +326,13 @@ impl Reader {
             }
         }
     }
+}
+
+/// Where the first part of a sentence ends that is not complete yet.
+fn started(s: &str) -> Option<usize> {
+    // Nothing of that kind is a sentence.
+    let other = s.trim_start().starts_with(['`', '|', '#']) || s.contains("```");
+    breath(s).filter(|_| !other)
 }
 
 /// Where the first sentence ends, if that is certain by now.
@@ -468,6 +479,20 @@ mod tests {
         for step in [1, 3, 10, 1000] {
             assert_eq!(read(step), want, "{step} at a time");
         }
+    }
+
+    #[test]
+    fn a_long_sentence_begins_before_it_ends() {
+        let first = "The old lighthouse of Norbury opens its doors again this Saturday,";
+        let whole = format!("{first} this time as a museum, after eleven years of repairs that took far too long. Children pay nothing.");
+        let mut r = Reader::default();
+        // It may still end right after the comma.
+        assert_eq!(r.next(&whole[..first.len() + 20], false), None);
+        assert_eq!(r.next(&whole[..first.len() + 60], false).as_deref(), Some(first));
+        assert_eq!(r.next(&whole[..first.len() + 60], false), None);
+        assert_eq!(r.next(&whole, true).as_deref(), Some("this time as a museum, after eleven years of repairs that took far too long."));
+        assert_eq!(r.next(&whole, true).as_deref(), Some("Children pay nothing."));
+        assert_eq!(r.next(&whole, true), None);
     }
 
     #[test]

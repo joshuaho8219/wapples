@@ -235,6 +235,47 @@ mod tests {
         }
     }
 
+    /// Whatever somebody writes, a voice has to get over it.
+    #[test]
+    fn nothing_brings_it_down() {
+        let signs: Vec<char> = "aZé ß 0123456789 .,:;!?-–—~%/=×÷+−$€¥￥°℃()「」『』《》“”«»„¿¡…·\n\t\u{0}\u{200d}\u{fe0f}😀👍 在九点图书馆的一二三十百千万亿零〇年月日 \
+            図書館はひらがなカタカナーッンャュョァヴ々ゝ時分人本匹 ９０：Ａ％ हिन्दी। Привет مرحبا 한국어 ไทย αΩ km kg GB °C ^(en)(fr) ʒɑ̃"
+            .chars()
+            .collect();
+        let model = "0 0 0 0\n".repeat(5) + &"一:-1,九:-2\n".repeat(4);
+        let hanzi =
+            Hanzi::new("{}", r#"{"图书": [["tú"], ["shū"]], "九点": [["jiǔ"]]}"#, "九点 5 t\n图书 3 n\n图书馆 9 n\n".into(), &model)
+                .unwrap();
+        let dir = std::env::var("WAPPLES_SOUNDS").ok();
+        let words = dir.and_then(|d| super::super::words::Dictionary::open(std::path::Path::new(&d)));
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as usize % n
+        };
+        for i in 0..10_000 {
+            let long = next(if i % 50 == 0 { 400 } else { 24 });
+            let t: String = (0..long).map(|_| signs[next(signs.len())]).collect();
+            hanzi.sounds(&t, &|w| w.to_uppercase());
+            let all = pieces(&t);
+            together(&all, &[]);
+            from_espeak(&t);
+            kana::written_out(&t);
+            let word = |s: &str, kind: &str| super::super::words::Word { text: s.into(), spoken: s.into(), kind: kind.into() };
+            kana::sounds(&[word(&t, "名詞,一般"), word("四", "名詞,数"), word(&t, "名詞,接尾"), word(&t, "助動詞,*")], &|w| w.into());
+            if let Some(w) = words.as_ref().filter(|_| i < 2000) {
+                japanese(&t, w, &|w| w.into());
+            }
+            let prose = super::super::prose::in_words(&t);
+            super::super::prose::breaths(&prose);
+            let parts = super::super::tongues::parts(&t, [None, Some(&["ja"][..]), Some(&["fr"][..])][i % 3]);
+            // None of it is lost.
+            assert_eq!(parts.into_iter().map(|p| p.0).collect::<String>(), t);
+        }
+    }
+
     /// Against what the original makes of whole sentences: `WAPPLES_SOUNDS` is a folder with `zh.txt` and `ja.txt`, each
     /// line a sentence and its sounds with a tab in between, and with the dictionaries.
     #[test]
