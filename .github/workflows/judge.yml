@@ -1,0 +1,21 @@
+# For now: what browsers have at the left end of their title rows.
+name: judge
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/judge.yml", ".github/try.ps1"]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    name: try-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./.github/try.ps1
