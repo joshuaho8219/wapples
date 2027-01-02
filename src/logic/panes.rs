@@ -104,10 +104,10 @@ pub static ALL: &[Pane] = &[
         find: &[
             ("Qwen", "assistant ai siri copilot model chat ask"),
             ("Hey Qwen", "listen microphone voice wake word call by name"),
-            ("Spoken answers", "voice speak read aloud speed always"),
+            ("Spoken answers", "voice speak read aloud speed always language accent male female sample automatic switch"),
             ("Dictation", "speech to text typing"),
         ],
-        ..p("qwen", "Qwen", Sym::Spark, 0x6a5cf0, 1)
+        ..p("qwen", "Qwen", Sym::Qwen, 0x6a5cf0, 1)
     },
     Pane {
         more: "multitasking",

@@ -33,6 +33,82 @@ pub fn speaks(tongue: Tongue) -> Option<(&'static str, From)> {
     tongue.iter().find_map(|t| ALL.iter().find(|a| t.starts_with(a.0))).map(|a| (a.1, a.2))
 }
 
+/// Everybody who can speak with the natural voice: the language, what the engine calls them, their name, and who they
+/// sound like. Those that sound best come first.
+pub const VOICES: [(&str, &str, &str, &str); 54] = [
+    ("en", "af_heart", "Heart", "female"),
+    ("en", "af_bella", "Bella", "female"),
+    ("en", "af_nicole", "Nicole", "female"),
+    ("en", "af_aoede", "Aoede", "female"),
+    ("en", "af_kore", "Kore", "female"),
+    ("en", "af_sarah", "Sarah", "female"),
+    ("en", "af_nova", "Nova", "female"),
+    ("en", "af_alloy", "Alloy", "female"),
+    ("en", "af_sky", "Sky", "female"),
+    ("en", "af_jessica", "Jessica", "female"),
+    ("en", "af_river", "River", "female"),
+    ("en", "am_michael", "Michael", "male"),
+    ("en", "am_fenrir", "Fenrir", "male"),
+    ("en", "am_puck", "Puck", "male"),
+    ("en", "am_echo", "Echo", "male"),
+    ("en", "am_eric", "Eric", "male"),
+    ("en", "am_liam", "Liam", "male"),
+    ("en", "am_onyx", "Onyx", "male"),
+    ("en", "am_adam", "Adam", "male"),
+    ("en", "am_santa", "Santa", "male"),
+    ("en", "bf_emma", "Emma", "female, British"),
+    ("en", "bf_isabella", "Isabella", "female, British"),
+    ("en", "bf_alice", "Alice", "female, British"),
+    ("en", "bf_lily", "Lily", "female, British"),
+    ("en", "bm_george", "George", "male, British"),
+    ("en", "bm_fable", "Fable", "male, British"),
+    ("en", "bm_lewis", "Lewis", "male, British"),
+    ("en", "bm_daniel", "Daniel", "male, British"),
+    ("es", "ef_dora", "Dora", "female"),
+    ("es", "em_alex", "Alex", "male"),
+    ("es", "em_santa", "Santa", "male"),
+    ("fr", "ff_siwis", "Siwis", "female"),
+    ("hi", "hf_alpha", "Alpha", "female"),
+    ("hi", "hf_beta", "Beta", "female"),
+    ("hi", "hm_omega", "Omega", "male"),
+    ("hi", "hm_psi", "Psi", "male"),
+    ("it", "if_sara", "Sara", "female"),
+    ("it", "im_nicola", "Nicola", "male"),
+    ("ja", "jf_alpha", "Alpha", "female"),
+    ("ja", "jf_gongitsune", "Gongitsune", "female"),
+    ("ja", "jf_tebukuro", "Tebukuro", "female"),
+    ("ja", "jf_nezumi", "Nezumi", "female"),
+    ("ja", "jm_kumo", "Kumo", "male"),
+    ("pt", "pf_dora", "Dora", "female"),
+    ("pt", "pm_alex", "Alex", "male"),
+    ("pt", "pm_santa", "Santa", "male"),
+    ("zh", "zf_xiaoxiao", "Xiaoxiao", "female"),
+    ("zh", "zf_xiaobei", "Xiaobei", "female"),
+    ("zh", "zf_xiaoyi", "Xiaoyi", "female"),
+    ("zh", "zf_xiaoni", "Xiaoni", "female"),
+    ("zh", "zm_yunyang", "Yunyang", "male"),
+    ("zh", "zm_yunjian", "Yunjian", "male"),
+    ("zh", "zm_yunxia", "Yunxia", "male"),
+    ("zh", "zm_yunxi", "Yunxi", "male"),
+];
+
+/// A certain voice, if it speaks this language.
+pub fn voice(lang: &str, id: &str) -> Option<(&'static str, From)> {
+    let v = VOICES.iter().find(|v| v.0 == lang && v.1 == id)?;
+    Some((v.1, ALL.iter().find(|a| a.0 == lang)?.2))
+}
+
+/// What espeak-ng calls a language, where it does not go by the usual letters.
+pub fn plain_name(lang: &str) -> &str {
+    match lang {
+        "zh" => "cmn",
+        "pt" => "pt-br",
+        "fr" => "fr-fr",
+        "en" => "en-us",
+        l => l,
+    }
+}
+
 // ---- Pauses ---------------------------------------------------------------------------------------
 
 /// A part of a sentence: words that are spoken in one go, or what is between them.
@@ -197,6 +273,13 @@ mod tests {
         assert_eq!(speaks(&["zh-cn", "zh"]).map(|s| s.1), Some(From::Pinyin));
         assert_eq!(speaks(&["en"]).map(|s| s.1), Some(From::Engine));
         assert_eq!(speaks(&["de"]), None);
+        // The usual one is the first of them, and a woman.
+        assert!(ALL.iter().all(|a| VOICES.iter().find(|v| v.1 == a.1).is_some_and(|v| v.3 == "female")));
+        for (lang, id, from) in ALL {
+            assert_eq!(VOICES.iter().find(|v| v.0 == lang).map(|v| v.1), Some(id));
+            assert_eq!(voice(lang, id), Some((id, from)));
+        }
+        assert_eq!(voice("fr", "af_heart"), None);
     }
 
     #[test]

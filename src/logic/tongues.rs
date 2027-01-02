@@ -173,20 +173,18 @@ pub fn script(text: &str) -> Option<Tongue> {
 }
 
 /// Whether a language is written in letters like ours.
-fn ours(t: Tongue) -> bool {
+pub fn ours(t: Tongue) -> bool {
     !t.iter().any(|t| LETTERS.iter().any(|l| l.contains(t)))
 }
 
-/// The parts of a text that are to be read in different languages, each with its own as far as that can be told: an
-/// English sentence may have a Chinese word in it. `hint` is the language that the text should be in.
-pub fn parts(text: &str, hint: Option<Tongue>) -> Vec<(String, Option<Tongue>)> {
-    // Chinese signs are at home in Japanese too, so those two stay together.
-    let kind = |c: char| letter(c).map(|l| if l == 2 { 0 } else { l });
+/// The parts of a text in different letters, by their place in `LETTERS`. Chinese signs are at home in Japanese too, so
+/// those two stay together. Nothing if there are no letters in it.
+fn runs(text: &str) -> Vec<(usize, String)> {
     let mut runs: Vec<(usize, String)> = vec![];
     // What is no letter belongs to what is before it, unless it opens something.
     let mut open = String::new();
     for c in text.chars() {
-        match kind(c) {
+        match letter(c).map(|l| if l == 2 { 0 } else { l }) {
             Some(k) if runs.last().is_none_or(|r| r.0 != k) => runs.push((k, std::mem::take(&mut open) + &c.to_string())),
             Some(_) => {
                 let last = &mut runs.last_mut().expect("there is one").1;
@@ -205,13 +203,32 @@ pub fn parts(text: &str, hint: Option<Tongue>) -> Vec<(String, Option<Tongue>)> 
             },
         }
     }
-    match runs.last_mut() {
-        Some(r) => r.1.push_str(&open),
-        None => return vec![(text.to_string(), hint)],
+    if let Some(r) = runs.last_mut() {
+        r.1.push_str(&open);
     }
     // A Greek letter or two are a sign, and no Greek.
     for r in runs.iter_mut().filter(|r| matches!(r.0, 3 | 8) && r.1.chars().filter(|c| letter(*c).is_some()).count() < 3) {
         r.0 = OURS;
+    }
+    runs
+}
+
+/// The language of a part that is in these letters, which do not always say which one of several it is.
+fn told(kind: usize, t: &str, hint: Option<Tongue>, named: Option<Tongue>) -> Option<Tongue> {
+    if kind == OURS {
+        return of(t).or(hint.filter(|h| ours(h)));
+    }
+    let by = script(t).unwrap_or(LETTERS[kind]);
+    let fits = |l: &Tongue| l.iter().any(|l| by.contains(l)) || by == LETTERS[2] && l.contains(&"ja");
+    hint.filter(fits).or(named.filter(fits)).or(Some(by))
+}
+
+/// The parts of a text that are to be read in different languages, each with its own as far as that can be told: an
+/// English sentence may have a Chinese word in it. `hint` is the language that the text should be in.
+pub fn parts(text: &str, hint: Option<Tongue>) -> Vec<(String, Option<Tongue>)> {
+    let runs = runs(text);
+    if runs.is_empty() {
+        return vec![(text.to_string(), hint)];
     }
     let many = |own: bool| {
         runs.iter().filter(|r| (r.0 == OURS) == own).map(|r| r.1.chars().filter(|c| letter(*c).is_some()).count()).sum::<usize>()
@@ -232,16 +249,27 @@ pub fn parts(text: &str, hint: Option<Tongue>) -> Vec<(String, Option<Tongue>)> 
         }
     }
     let named = named(text);
-    let tongue = |kind: usize, t: &str| {
-        if kind == OURS {
-            return of(t).or(hint.filter(|h| ours(h)));
+    out.into_iter().map(|(k, t)| (t.clone(), told(k, &t, hint, named))).collect()
+}
+
+/// The same for a voice that reads everything in its own way. Only letters that it does not have are left to another.
+pub fn all_in(text: &str, tongue: Tongue) -> Vec<(String, Option<Tongue>)> {
+    let own = LETTERS.iter().position(|l| tongue.iter().any(|t| l.contains(t))).map(|i| if i == 2 { 0 } else { i });
+    // No Chinese voice can read what is written in kana.
+    let odd = |t: &str| tongue.contains(&"zh") && t.chars().any(|c| letter(c) == Some(0));
+    let mut out: Vec<(String, Option<Tongue>)> = vec![];
+    for (k, t) in runs(text) {
+        let able = k == OURS || own == Some(k) && !odd(&t);
+        let to = if able { Some(tongue) } else { told(k, &t, None, named(text)) };
+        match out.last_mut().filter(|l| l.1 == to) {
+            Some(l) => l.0.push_str(&t),
+            None => out.push((t, to)),
         }
-        let by = script(t).unwrap_or(LETTERS[kind]);
-        // Signs alone do not tell Chinese from Japanese, nor Cyrillic letters which language that is.
-        let fits = |l: &Tongue| l.iter().any(|l| by.contains(l)) || by == LETTERS[2] && l.contains(&"ja");
-        hint.filter(fits).or(named.filter(fits)).or(Some(by))
-    };
-    out.into_iter().map(|(k, t)| (t.clone(), tongue(k, &t))).collect()
+    }
+    if out.is_empty() {
+        out.push((text.to_string(), Some(tongue)));
+    }
+    out
 }
 
 /// The language that a text is in, as long as there is enough of it to be sure.
@@ -261,6 +289,71 @@ pub fn of(text: &str) -> Option<Tongue> {
     (points[best] >= 1.5 && points[best] >= next * 1.4).then_some(WORDS[best].0)
 }
 
+/// Languages to choose from: how each is kept in the settings, its name, and something to say in it.
+pub const SPOKEN: [(&str, &str, &str); 42] = [
+    ("ar", "Arabic", "مرحبًا، هذا هو صوتي."),
+    ("bg", "Bulgarian", "Здравейте, това е моят глас."),
+    ("ca", "Catalan", "Hola, aquesta és la meva veu."),
+    ("zh", "Chinese", "你好，这就是我的声音。"),
+    ("hr", "Croatian", "Pozdrav, ovo je moj glas."),
+    ("cs", "Czech", "Dobrý den, toto je můj hlas."),
+    ("da", "Danish", "Hej, det er min stemme."),
+    ("nl", "Dutch", "Hallo, zo klinkt mijn stem."),
+    ("en", "English", "Hello, this is what I sound like."),
+    ("et", "Estonian", "Tere, see on minu hääl."),
+    ("fi", "Finnish", "Hei, tältä ääneni kuulostaa."),
+    ("fr", "French", "Bonjour, voici ma voix."),
+    ("de", "German", "Hallo, so klingt meine Stimme."),
+    ("el", "Greek", "Γεια σας, αυτή είναι η φωνή μου."),
+    ("he", "Hebrew", "שלום, זה הקול שלי."),
+    ("hi", "Hindi", "नमस्ते, यह मेरी आवाज़ है।"),
+    ("hu", "Hungarian", "Üdvözlöm, ez az én hangom."),
+    ("is", "Icelandic", "Halló, þetta er röddin mín."),
+    ("id", "Indonesian", "Halo, inilah suara saya."),
+    ("ga", "Irish", "Dia duit, seo é mo ghuth."),
+    ("it", "Italian", "Ciao, questa è la mia voce."),
+    ("ja", "Japanese", "こんにちは、これが私の声です。"),
+    ("ko", "Korean", "안녕하세요, 이것이 제 목소리입니다."),
+    ("lv", "Latvian", "Sveiki, šī ir mana balss."),
+    ("lt", "Lithuanian", "Sveiki, tai mano balsas."),
+    ("ms", "Malay", "Helo, inilah suara saya."),
+    ("nb", "Norwegian", "Hei, dette er stemmen min."),
+    ("fa", "Persian", "سلام، این صدای من است."),
+    ("pl", "Polish", "Cześć, tak brzmi mój głos."),
+    ("pt", "Portuguese", "Olá, esta é a minha voz."),
+    ("ro", "Romanian", "Bună, aceasta este vocea mea."),
+    ("ru", "Russian", "Здравствуйте, это мой голос."),
+    ("sr", "Serbian", "Здраво, ово је мој глас."),
+    ("sk", "Slovak", "Dobrý deň, toto je môj hlas."),
+    ("sl", "Slovenian", "Pozdravljeni, to je moj glas."),
+    ("es", "Spanish", "Hola, así suena mi voz."),
+    ("sv", "Swedish", "Hej, så här låter min röst."),
+    ("th", "Thai", "สวัสดีค่ะ นี่คือเสียงของฉัน"),
+    ("tr", "Turkish", "Merhaba, sesim böyle."),
+    ("uk", "Ukrainian", "Вітаю, це мій голос."),
+    ("ur", "Urdu", "ہیلو، یہ میری آواز ہے۔"),
+    ("vi", "Vietnamese", "Xin chào, đây là giọng nói của tôi."),
+];
+
+/// A language by how it is kept in the settings.
+pub fn by_code(code: &str) -> Option<Tongue> {
+    NAMES.iter().map(|n| n.1).find(|t| t[0] == code)
+}
+
+/// How a language is kept there: "zh" for "zh-hk" too.
+pub fn code(t: Tongue) -> &'static str {
+    t[0].split('-').next().unwrap_or(t[0])
+}
+
+/// How well one of Windows' voices suits a language, the less the better, given the name that Windows has for the voice's
+/// own, and for the one used here. Nothing if it does not speak it.
+pub fn rank(t: Tongue, voice: &str, woman: bool, home: &str) -> Option<(usize, bool, bool)> {
+    let low = voice.to_lowercase();
+    // Of the names for a language, those that come first fit best.
+    let place = t.iter().position(|l| low.strip_prefix(l).is_some_and(|rest| rest.is_empty() || rest.starts_with('-')))?;
+    Some((place, !woman, voice != home))
+}
+
 /// The language that goes by this name in English, such as "Brazilian Portuguese".
 pub fn named(name: &str) -> Option<Tongue> {
     let low = name.to_lowercase();
@@ -271,6 +364,21 @@ pub fn named(name: &str) -> Option<Tongue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_woman_from_here_reads_it_first() {
+        let all = [("de-DE", false), ("de-AT", true), ("de-DE", true), ("en-US", true), ("den-XX", true)];
+        let best = |t: Tongue, home: &str| {
+            let ranked = all.iter().enumerate().filter_map(|(i, v)| Some((rank(t, v.0, v.1, home)?, i)));
+            ranked.min().map(|r| r.1)
+        };
+        assert_eq!(best(&["de"], "de-DE"), Some(2));
+        assert_eq!(best(&["de"], "de-AT"), Some(1));
+        assert_eq!(best(&["de"], "en-US"), Some(1), "any woman");
+        assert_eq!((best(ENGLISH, "de-DE"), best(&["fr"], "de-DE")), (Some(3), None));
+        // Of several names, the first one fits best, whoever it is.
+        assert!(rank(&["zh-hk", "zh"], "zh-HK", false, "") < rank(&["zh-hk", "zh"], "zh-CN", true, "zh-CN"));
+    }
 
     #[test]
     fn letters_say_which_language() {
@@ -311,6 +419,39 @@ mod tests {
         assert_eq!(all("東京", Some(&["ja"])), ["ja: 東京"]);
         assert_eq!(all("Done:", Some(&["ja"])), ["?: Done:"]);
         assert_eq!(all("Guten Tag!", Some(&["de"])), ["de: Guten Tag!"]);
+    }
+
+    #[test]
+    fn one_language_for_everything() {
+        let all =
+            |t: &str, l: Tongue| all_in(t, l).into_iter().map(|(t, l)| format!("{}: {t}", l.map_or("?", |l| l[0]))).collect::<Vec<_>>();
+        let (fr, ja, zh): (Tongue, Tongue, Tongue) = (&["fr"], &["ja"], &["zh"]);
+        for (t, l, want) in [
+            ("The library is open.", fr, &["fr: The library is open."][..]),
+            ("In Chinese, this is “早上好”, I think.", fr, &["fr: In Chinese, this is ", "zh: “早上好”, ", "fr: I think."]),
+            ("PDFを送ってください。", ja, &["ja: PDFを送ってください。"]),
+            ("图书馆九点开门。", ja, &["ja: 图书馆九点开门。"]),
+            ("图书馆 Library おはよう", zh, &["zh: 图书馆 Library ", "ja: おはよう"]),
+            ("42", fr, &["fr: 42"]),
+        ] {
+            assert_eq!(all(t, l), want);
+        }
+    }
+
+    #[test]
+    fn every_language_to_choose_has_something_to_say() {
+        for (code, name, text) in SPOKEN {
+            let t = by_code(code).unwrap_or_else(|| panic!("{code}"));
+            assert_eq!(super::code(t), code);
+            assert_eq!(named(name).map(super::code), Some(code), "{name}");
+            // In its own letters.
+            let own = parts(text, Some(t));
+            assert_eq!(own.len(), 1, "{text}");
+            assert_eq!(own[0].1.map(super::code), Some(code), "{text}");
+        }
+        assert!(SPOKEN.windows(2).all(|w| w[0].1 < w[1].1));
+        assert_eq!((by_code("zh").map(super::code), by_code("nonsense")), (Some("zh"), None));
+        assert_eq!(named("Cantonese").map(super::code), Some("zh"));
     }
 
     #[test]

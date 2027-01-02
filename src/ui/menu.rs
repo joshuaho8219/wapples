@@ -296,6 +296,17 @@ impl Menu {
                     self.choose(cx, li, i);
                 }
             }
+            // To the next one that begins with this letter.
+            VIRTUAL_KEY(c @ (0x30..=0x39 | 0x41..=0x5a)) => {
+                let (l, c) = (&mut self.levels[li], char::from(c as u8).to_ascii_lowercase());
+                let (n, from) = (l.items.len(), l.hover.or_else(|| chosen(&l.items)).map_or(0, |i| i + 1));
+                let begins = |i: &usize| l.items[*i].selectable() && l.items[*i].label.to_lowercase().starts_with(c);
+                if let Some(i) = (0..n).map(|d| (from + d) % n).find(begins) {
+                    l.hover = Some(i);
+                    l.reveal(i);
+                    l.dirty = true;
+                }
+            }
             _ => {}
         }
     }
@@ -380,6 +391,10 @@ impl Level {
         let mut open = Spring::new(if cx.calm { 1.0 } else { 0.0 }, 0.26, 0.86);
         open.to(1.0);
         let mut l = Level { win, back, items, panel, tops, total, scroll: 0.0, hover: None, child: None, open, from, dirty: true };
+        // A long list begins where the choice is now.
+        if let Some(i) = l.items.iter().position(|i| i.checked).filter(|_| total > panel.h) {
+            l.scroll = (l.tops[i] - panel.h * 0.4).clamp(0.0, total - panel.h);
+        }
         l.draw(cx);
         l.win.show();
         l.win.raise();
@@ -422,7 +437,7 @@ impl Level {
         let ink = cx.ink(self.back.luma);
         let mut c = s.canvas(&cx.gpu);
         c.set_opacity(clamp01((t - 0.45) * 2.2));
-        c.push_clip(self.panel.inset(0.0, 2.0));
+        c.push_clip(shape.inset(0.0, 2.0));
         let any_check = self.items.iter().any(|i| i.checked);
         let lead = if any_check { 26.0 } else { 12.0 };
         for (i, it) in self.items.iter().enumerate() {

@@ -117,7 +117,8 @@ pub fn quit() {
 /// Some settings have changed. That counts for what is going on without a panel too.
 pub fn reloaded(new: &Assistant) {
     with(|h| {
-        if (&new.voice, new.pace) != (&h.how.voice, h.how.pace) {
+        let speaks = |a: &Assistant| (a.voice.clone(), a.only().map(String::from), a.voices.clone(), a.pace);
+        if speaks(new) != speaks(&h.how) {
             h.voice = None;
         }
         let mind = engine::mind(&new.mind).part.id;
@@ -156,9 +157,9 @@ pub fn hear(_: &mut Ctx) -> bool {
             // Whoever has stopped it knows that.
             h.trouble = over.err().filter(|e| *e != crate::ai::fetch::Why::Stopped).map(|e| e.words()).unwrap_or_default();
             if all {
-                if std::mem::take(&mut h.new_voice) && h.how.voice.is_empty() {
+                if std::mem::take(&mut h.new_voice) {
                     // Whoever gets it wants to hear it.
-                    super::change(|s| s.assistant.voice = "natural".into());
+                    h.voice = None;
                 }
                 h.brain.tell(Order::Warm);
                 (h.awake, h.choosing) = (true, false);
@@ -267,7 +268,7 @@ impl Home {
 
     fn voice(&mut self) -> &Voice {
         let (core, how) = (self.core, &self.how);
-        self.voice.get_or_insert_with(|| Voice::start(core, &how.voice, how.pace))
+        self.voice.get_or_insert_with(|| Voice::start(core, how))
     }
 
     /// Say something of our own, which is always in English.

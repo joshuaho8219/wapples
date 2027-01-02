@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -325,17 +326,41 @@ pub struct Assistant {
     /// Listen for "Hey Qwen".
     pub wake: bool,
     pub speak: Speak,
-    /// The voice, by what Windows calls it, or "natural" for the one that runs here. Nothing for the usual one.
+    /// What was chosen before there was a voice for each language: one of Windows', by what Windows calls it.
     pub voice: String,
+    /// Read each answer with the voice for the language that it is in. Otherwise, a single voice reads everything.
+    pub follow: bool,
+    /// The language that this one is for, such as "es".
+    pub tongue: String,
+    /// The voice for each language, where one was chosen: "natural:" and one of those that run here, "plain" or "plain man"
+    /// for that of espeak-ng, or what Windows calls one of its own. "" stands for languages that only have the plain one.
+    pub voices: BTreeMap<String, String>,
     /// How fast it speaks.
     pub pace: f32,
     /// Show it in the menu bar.
     pub icon: bool,
 }
 
+impl Assistant {
+    /// The language of the voice that reads everything, if it is not to change with what there is to read.
+    pub fn only(&self) -> Option<&str> {
+        (!self.follow).then_some(if self.tongue.is_empty() { "en" } else { &self.tongue })
+    }
+}
+
 impl Default for Assistant {
     fn default() -> Self {
-        Assistant { mind: String::new(), wake: false, speak: Speak::default(), voice: String::new(), pace: 1.0, icon: true }
+        Assistant {
+            mind: String::new(),
+            wake: false,
+            speak: Speak::default(),
+            voice: String::new(),
+            follow: true,
+            tongue: String::new(),
+            voices: BTreeMap::new(),
+            pace: 1.0,
+            icon: true,
+        }
     }
 }
 

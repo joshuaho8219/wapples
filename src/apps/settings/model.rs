@@ -122,7 +122,7 @@ pub struct Model {
     tx: Sender<Then>,
     rx: Receiver<Then>,
     deeds: Sender<Deed>,
-    core: isize,
+    pub core: isize,
     pub lock_picture: Option<Pixels>,
     pub lock_bitmap: Option<ID2D1Bitmap1>,
     /// Small copies of the built-in wallpapers, by day or by night.

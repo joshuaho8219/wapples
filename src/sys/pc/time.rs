@@ -94,6 +94,11 @@ fn locale(what: u32) -> String {
     from_wide(&b)
 }
 
+/// The language of Windows' dates and numbers, "fr" for example.
+pub fn language() -> String {
+    locale(LOCALE_SISO639LANGNAME)
+}
+
 /// Whether the clock goes up to 24 rather than twice to 12.
 pub fn day_clock() -> bool {
     locale(LOCALE_STIMEFORMAT).contains('H')

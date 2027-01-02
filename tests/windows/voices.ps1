@@ -17,7 +17,7 @@ public static class Near {
 }
 '@
 $all = [IO.File]::ReadAllLines("$PSScriptRoot/voices.txt") | Where-Object { $_ }
-[IO.File]::WriteAllLines("$tmp/lines.txt", [string[]]($all | ForEach-Object { ($_ -split "\|")[1] }), $u8)
+[IO.File]::WriteAllLines("$tmp/lines.txt", [string[]]($all | ForEach-Object { $l, $x = $_ -split "\|"; if ($l -match "^one-(.+)") { "[$($Matches[1])] $($x[0])" } else { $x[0] } }), $u8)
 $t = [Diagnostics.Stopwatch]::StartNew(); & $Speaker "$tmp/lines.txt" $tmp | Tee-Object -Variable said | ForEach-Object { "$_" }; "all of it took $([int]$t.Elapsed.TotalSeconds) s"
 Get-ChildItem $ai -Directory | ForEach-Object { "$($_.Name) $([int]((Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB" }
 Check "everything for it arrives, and is what it should be" ((Test-Path "$ai/tongues-1/complete.txt") -and (Test-Path "$ai/tongues-1/espeak/espeak-ng.exe") -and -not (Test-Path "$ai/tongues-1/unpacking"))
@@ -37,6 +37,10 @@ $names = [ordered]@{ en = "English"; fr = "French"; es = "Spanish"; it = "Italia
 foreach ($l in $names.Keys) { $m = ($marks[$l] | Measure-Object -Average).Average; Check "it speaks $($names[$l]), understood at $([int]$m) %" ($m -ge 90) }
 # There is no voice here for any other language. German is understood even in the plain one, and the rest is to be heard at least
 $m = ($marks["plain"] | Measure-Object -Average).Average; Check "German in a plain voice where Windows has none, understood at $([int]$m) %" ($m -ge 90)
+# With one language chosen, its voice reads everything, in the sounds of whatever language that is in
+foreach ($l in "zh", "en", "fr", "ja") { $m = ($marks["one-$l"] | Measure-Object -Average).Average; Check "the voice for $($names[$l]) reads other languages too, understood at $([int]$m) %" ($m -ge 70) }
+$who = @(Get-Content $Log | Select-String "speaks with (the natural voice (\w+)|espeak-ng|.+)" | ForEach-Object { if ($_.Matches[0].Groups[2].Success) { $_.Matches[0].Groups[2].Value } else { $_.Matches[0].Value } }); "who spoke: $($who -join ', ')"
+Check "and nobody else does" (($who | Select-Object -Last 4) -join " " -eq "zf_xiaoxiao af_heart ff_siwis jf_alpha")
 Check "nothing stays silent" (@(0..($all.Count - 1) | Where-Object { -not (Test-Path "$tmp/$_.wav") -or (Get-Item "$tmp/$_.wav").Length -lt 40000 }).Count -eq 0)
 Get-Content $Log -ErrorAction SilentlyContinue | Select-String "natural voice", "espeak-ng", "speaks with" | ForEach-Object { "$_" }
 Finish
