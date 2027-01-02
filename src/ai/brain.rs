@@ -54,6 +54,8 @@ pub enum News {
     Tongue(Tongue),
     /// Something was done, and the files that were found.
     Did(Sym, String, Vec<FileHit>),
+    /// It has read something or looked at it. What it says about that is still to come.
+    Saw(Sym, String),
     /// Something has come to the front that the panel is in the way of.
     Leads,
     /// It would like to do something that the user has to agree to.
@@ -750,7 +752,8 @@ impl Thinker {
         let worked = worked.or((!c.files.is_empty()).then(String::new));
         if let Some((sym, t)) = c.shown.take() {
             self.did |= d.complete();
-            self.out.tell(News::Did(sym, t, std::mem::take(&mut c.files)));
+            let only = c.read.is_some() || c.seen.is_some();
+            self.out.tell(if only { News::Saw(sym, t) } else { News::Did(sym, t, std::mem::take(&mut c.files)) });
         }
         if c.leads {
             self.out.tell(News::Leads);

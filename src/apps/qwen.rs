@@ -343,6 +343,21 @@ impl Home {
         }
     }
 
+    /// Something was done in between.
+    fn did(&mut self, sym: Sym, t: String) {
+        self.read_out(true);
+        self.reader = Default::default();
+        // What was said before that is a part of it.
+        if let Some(Turn::Answer(s, done, _)) = self.turns.last_mut() {
+            if s.trim().is_empty() {
+                self.turns.pop();
+            } else {
+                *done = true;
+            }
+        }
+        self.turns.push(Turn::Did(sym, t));
+    }
+
     fn take(&mut self, n: News) {
         match n {
             News::Awake(ready) => {
@@ -360,24 +375,16 @@ impl Home {
             }
             News::Tongue(t) => self.tongue = Some(t),
             News::Did(sym, t, files) => {
-                self.read_out(true);
-                self.reader = Default::default();
+                self.did(sym, t.clone());
                 if self.aloud {
                     self.say(&t);
                 }
-                // What was said before that is a part of it.
-                if let Some(Turn::Answer(s, done, _)) = self.turns.last_mut() {
-                    if s.trim().is_empty() {
-                        self.turns.pop();
-                    } else {
-                        *done = true;
-                    }
-                }
-                self.turns.push(Turn::Did(sym, t));
                 if !files.is_empty() {
                     self.turns.push(Turn::Files(files));
                 }
             }
+            // Nobody needs to hear that.
+            News::Saw(sym, t) => self.did(sym, t),
             News::Leads => self.leads = true,
             News::Wants(q, why) => {
                 if self.aloud {

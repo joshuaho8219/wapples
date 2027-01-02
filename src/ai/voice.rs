@@ -457,7 +457,7 @@ impl Mouth {
             }
         } else if self.synth.is_none() {
             // Windows loads its voices when the first of them has to say something.
-            let _ = self.ordinary("a", None, true);
+            let _ = self.ordinary("a", None);
         }
     }
 
@@ -492,7 +492,21 @@ impl Mouth {
                 Err(e) => crate::log!("the natural voice {voice}: {e}"),
             }
         }
-        self.ordinary(t, tongue, tongues::script(t).is_none())
+        let why = match self.ordinary(t, tongue) {
+            Ok(s) => return Ok(s),
+            Err(e) => e,
+        };
+        // Windows has no voice for it either. A plain one is better than none, or than one that stumbles over it.
+        let Some(l) = tongue else { return Err(why) };
+        plain(l[0], t, self.pace).or_else(|e| {
+            crate::log!("espeak-ng does not speak {}: {e}", l[0]);
+            // Letters that it knows, any voice can read.
+            if tongues::script(t).is_none() {
+                self.ordinary(t, None)
+            } else {
+                Err(why)
+            }
+        })
     }
 
     /// With the voice that runs here. English is all that it can read by itself. Of everything else, it wants to know
@@ -502,7 +516,7 @@ impl Mouth {
         let dir = store::place(&TONGUES);
         let foreign = |w: &str| espeak("en-us", &[w.to_string()]).ok().and_then(|s| s.into_iter().next()).unwrap_or_default();
         let input = match from {
-            From::Engine => t.to_string(),
+            From::Engine => prose::in_words(t),
             From::Espeak(l) => sounds::with_pauses(t, |w| espeak(l, w))?,
             From::Pinyin => {
                 if self.hanzi.is_none() {
@@ -541,9 +555,8 @@ impl Mouth {
         }
     }
 
-    /// With one of the voices that come with Windows, for this language if there is one. Where there is none, `any` may
-    /// have to do: they can all read letters that they know.
-    fn ordinary(&mut self, t: &str, tongue: Option<Tongue>, any: bool) -> std::result::Result<Vec<u8>, String> {
+    /// With one of the voices that come with Windows, for this language if it is known.
+    fn ordinary(&mut self, t: &str, tongue: Option<Tongue>) -> std::result::Result<Vec<u8>, String> {
         let all = installed();
         let speaks = |v: &VoiceInformation, l: &str| v.Language().is_ok_and(|n| n.to_string().to_lowercase().starts_with(l));
         let chosen = all.iter().find(|v| v.Id().is_ok_and(|i| i.to_string() == self.chosen)).cloned();
@@ -553,8 +566,7 @@ impl Mouth {
                 .clone()
                 .filter(|v| l.iter().any(|l| speaks(v, l)))
                 // Those that come first fit best.
-                .or_else(|| l.iter().find_map(|l| all.iter().find(|v| speaks(v, l)).cloned()))
-                .or(mine.filter(|_| any)),
+                .or_else(|| l.iter().find_map(|l| all.iter().find(|v| speaks(v, l)).cloned())),
             None => mine,
         };
         let v = v.ok_or("Windows has no voice for this language")?;
@@ -586,26 +598,38 @@ impl Mouth {
     }
 }
 
-/// How each of some lines sounds in a language, from the program espeak-ng.
-fn espeak(lang: &str, lines: &[String]) -> std::result::Result<Vec<String>, String> {
+/// Have the program espeak-ng work on some text. Returns what it writes.
+fn espeak_ng(lang: &str, more: &[&str], text: &str) -> std::result::Result<Vec<u8>, String> {
     use std::io::Write;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     let home = store::place(&TONGUES).join("espeak");
     let mut c = Command::new(home.join("espeak-ng.exe"));
-    c.current_dir(&home).arg("--path").arg(&home).args(["-q", "--ipa", "--tie=^", "-b", "1", "-l", "9999", "-v", lang, "--stdin"]);
+    c.current_dir(&home).arg("--path").arg(&home).args(["-b", "1", "-v", lang, "--stdin"]).args(more);
     // It needs Microsoft's runtime too, which is where the engine is.
     let path = std::env::var_os("PATH").unwrap_or_default();
     let paths = std::iter::once(store::place(&ENGINE)).chain(std::env::split_paths(&path));
     c.env("PATH", std::env::join_paths(paths).unwrap_or(path.clone()));
     c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0);
-    let mut run = c.spawn().map_err(|e| format!("espeak-ng did not start: {e}"))?;
-    let text: String = lines.iter().map(|l| l.replace(['\r', '\n'], " ") + "\n").collect();
-    if let Some(mut i) = run.stdin.take() {
-        let _ = i.write_all(text.as_bytes());
-    }
+    let mut run = c.spawn().map_err(|e| format!("it did not start: {e}"))?;
+    let input = run.stdin.take();
+    let text = text.to_string();
+    // It may begin to write before it has read everything.
+    let feed = std::thread::spawn(move || input.map(|mut i| i.write_all(text.as_bytes())));
     let out = run.wait_with_output().map_err(|e| e.to_string())?;
-    let said: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(sounds::from_espeak).filter(|l| !l.is_empty()).collect();
+    let _ = feed.join();
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(out.status.to_string())
+    }
+}
+
+/// How each of some lines sounds in a language.
+fn espeak(lang: &str, lines: &[String]) -> std::result::Result<Vec<String>, String> {
+    let text: String = lines.iter().map(|l| l.replace(['\r', '\n'], " ") + "\n").collect();
+    let out = espeak_ng(lang, &["-q", "--ipa", "--tie=^", "-l", "9999"], &text)?;
+    let said: Vec<String> = String::from_utf8_lossy(&out).lines().map(sounds::from_espeak).filter(|l| !l.is_empty()).collect();
     if said.len() == lines.len() {
         return Ok(said);
     }
@@ -614,6 +638,24 @@ fn espeak(lang: &str, lines: &[String]) -> std::result::Result<Vec<String>, Stri
         return lines.iter().map(|l| Ok(espeak(lang, std::slice::from_ref(l))?.join(" "))).collect();
     }
     Ok(vec![said.join(" ")])
+}
+
+/// A text as sound, in the plain voice that espeak-ng has for more than a hundred languages.
+fn plain(lang: &str, t: &str, pace: f32) -> std::result::Result<Vec<u8>, String> {
+    if !store::has(&TONGUES) {
+        return Err("it is not here".into());
+    }
+    // So many words a minute.
+    let speed = ((150.0 * pace) as u32).clamp(80, 400).to_string();
+    let sound = espeak_ng(lang, &["-s", &speed, "--stdout"], t)?;
+    if crate::log::verbose() {
+        crate::log!("speaks with espeak-ng, {lang}");
+    }
+    if ears::heard(&sound).is_some_and(|s| !s.0.is_empty()) {
+        Ok(sound)
+    } else {
+        Err("it said nothing".into())
+    }
 }
 
 /// A short, soft sound: somebody is listening now.

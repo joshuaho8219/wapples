@@ -379,7 +379,12 @@ fn written_out(text: &str) -> String {
         let money = [('¥', "元"), ('￥', "元"), ('$', "美元"), ('€', "欧元")].iter().find(|m| m.0 == all[i] && digit(i + 1));
         i += money.is_some() as usize;
         if !digit(i) {
-            out.push(all[i]);
+            // The signs of a sum, in front of a number.
+            let sum = [('=', "等于"), ('×', "乘以"), ('÷', "除以"), ('+', "加"), ('−', "减")].iter().find(|s| s.0 == all[i]);
+            match sum.filter(|_| !out.is_empty() && (digit(i + 1) || all.get(i + 1) == Some(&' ') && digit(i + 2))) {
+                Some((_, name)) => out += name,
+                None => out.push(all[i]),
+            }
             i += 1;
             continue;
         }
@@ -497,6 +502,7 @@ mod tests {
             ("电话010-1234", "电话零一零,一二三四"),
             ("25℃，10km", "二十五摄氏度，十公里"),
             ("$5", "五美元"),
+            ("5 × 3 = 15", "五 乘以 三 等于 十五"),
             ("没有", "没有"),
         ] {
             assert_eq!(written_out(t), want, "{t}");

@@ -209,6 +209,10 @@ pub fn parts(text: &str, hint: Option<Tongue>) -> Vec<(String, Option<Tongue>)> 
         Some(r) => r.1.push_str(&open),
         None => return vec![(text.to_string(), hint)],
     }
+    // A Greek letter or two are a sign, and no Greek.
+    for r in runs.iter_mut().filter(|r| matches!(r.0, 3 | 8) && r.1.chars().filter(|c| letter(*c).is_some()).count() < 3) {
+        r.0 = OURS;
+    }
     let many = |own: bool| {
         runs.iter().filter(|r| (r.0 == OURS) == own).map(|r| r.1.chars().filter(|c| letter(*c).is_some()).count()).sum::<usize>()
     };
@@ -298,6 +302,7 @@ mod tests {
             ("我用 Windows 工作。", &["zh: 我用 Windows 工作。"]),
             ("PDFを送ってください。", &["ja: PDFを送ってください。"]),
             ("The Russian word is привет, and it is short.", &["?: The Russian word is ", "ru: привет, ", "en: and it is short."]),
+            ("The angle α is small.", &["?: The angle α is small."]),
             ("42", &["?: 42"]),
         ] {
             assert_eq!(all(t, None), want);

@@ -198,6 +198,88 @@ fn picture(c: char) -> bool {
     matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2190..=0x21FF | 0x2B00..=0x2BFF | 0xFE0E..=0xFE0F | 0x200D | 0x20E3)
 }
 
+/// Signs of sums, and measures after a number, in English words: the natural voice leaves them out.
+pub fn in_words(text: &str) -> String {
+    const UNITS: [(&str, &str); 16] = [
+        ("°C", "degrees Celsius"),
+        ("°F", "degrees Fahrenheit"),
+        ("°", "degrees"),
+        ("km/h", "kilometers per hour"),
+        ("mph", "miles per hour"),
+        ("km", "kilometers"),
+        ("cm", "centimeters"),
+        ("mm", "millimeters"),
+        ("kg", "kilograms"),
+        ("TB", "terabytes"),
+        ("GB", "gigabytes"),
+        ("MB", "megabytes"),
+        ("KB", "kilobytes"),
+        ("ml", "milliliters"),
+        ("m", "meters"),
+        ("g", "grams"),
+    ];
+    const GREEK: [(char, &str); 18] = [
+        ('α', "alpha"),
+        ('β', "beta"),
+        ('γ', "gamma"),
+        ('δ', "delta"),
+        ('Δ', "delta"),
+        ('ε', "epsilon"),
+        ('η', "eta"),
+        ('θ', "theta"),
+        ('λ', "lambda"),
+        ('μ', "mu"),
+        ('π', "pi"),
+        ('ρ', "rho"),
+        ('σ', "sigma"),
+        ('Σ', "sigma"),
+        ('τ', "tau"),
+        ('φ', "phi"),
+        ('ω', "omega"),
+        ('Ω', "omega"),
+    ];
+    let words: Vec<&str> = text.split(' ').collect();
+    let number = |w: &str| {
+        let w = w.trim_start_matches('(');
+        w.ends_with(|c: char| c.is_ascii_digit()) && w.starts_with(|c: char| c.is_ascii_digit() || "-−$€£".contains(c))
+    };
+    // One of them: "kilometer", and "degree Celsius".
+    let single = |name: &str| {
+        let (first, rest) = name.split_once(' ').unwrap_or((name, ""));
+        format!("{} {rest}", first.trim_end_matches('s')).trim_end().to_string()
+    };
+    let mut out: Vec<String> = vec![];
+    for (i, w) in words.iter().enumerate() {
+        let (before, after) =
+            (i > 0, words.get(i + 1).is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit() || "-−$€£(".contains(c))));
+        let sign = match *w {
+            "=" if before => "equals",
+            "≈" if before => "is about",
+            "×" | "*" if before && after => "times",
+            "÷" | "/" if before && after => "divided by",
+            "−" | "-" if before && after => "minus",
+            _ => "",
+        };
+        if !sign.is_empty() {
+            out.push(sign.into());
+            continue;
+        }
+        // The measure can stand by itself after the number, or right at it. Marks may follow.
+        let end = w.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
+        let unit = UNITS.iter().find_map(|(u, name)| {
+            let n = end.strip_suffix(u)?;
+            let fits = if n.is_empty() { before && number(words[i - 1]) } else { number(n) };
+            let one = n == "1" || n.is_empty() && before && words[i - 1] == "1";
+            let name = if one { single(name) } else { name.to_string() };
+            fits.then(|| if n.is_empty() { name } else { format!("{n} {}", name) })
+        });
+        // A letter that stands for something, as in "the angle α".
+        let greek = || GREEK.iter().find(|g| end.chars().eq([g.0])).map(|g| g.1.to_string());
+        out.push(unit.or_else(greek).map_or(w.to_string(), |u| u + &w[end.len()..]));
+    }
+    out.join(" ")
+}
+
 /// Cuts an answer into pieces to read aloud while it is still being written.
 #[derive(Debug, Default)]
 pub struct Reader {
@@ -261,6 +343,23 @@ const SHORT: [&str; 31] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sums_and_measures_in_words() {
+        for (t, want) in [
+            ("17% of 300 = 51", "17% of 300 equals 51"),
+            ("12 × 4 = 48", "12 times 4 equals 48"),
+            ("10 - 3 ≈ 7", "10 minus 3 is about 7"),
+            ("It is 25°C, or 77 °F.", "It is 25 degrees Celsius, or 77 degrees Fahrenheit."),
+            ("It is 3.5 km away (5 kg).", "It is 3.5 kilometers away (5 kilograms)."),
+            ("1 km", "1 kilometer"),
+            ("The angle α, and π.", "The angle alpha, and pi."),
+            ("The well-known I/O - see page m", "The well-known I/O - see page m"),
+            ("", ""),
+        ] {
+            assert_eq!(in_words(t), want);
+        }
+    }
 
     #[test]
     fn marks_are_taken_out() {

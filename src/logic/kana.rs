@@ -322,7 +322,12 @@ pub fn written_out(text: &str) -> String {
         let money = [('¥', "円"), ('$', "ドル"), ('€', "ユーロ")].iter().find(|m| m.0 == all[i] && digit(i + 1));
         i += money.is_some() as usize;
         if !digit(i) {
-            out.push(all[i]);
+            // The signs of a sum, in front of a number.
+            let sum = [('=', "イコール"), ('×', "かける"), ('÷', "わる"), ('+', "たす"), ('−', "ひく")].iter().find(|s| s.0 == all[i]);
+            match sum.filter(|_| !out.is_empty() && (digit(i + 1) || all.get(i + 1) == Some(&' ') && digit(i + 2))) {
+                Some((_, name)) => out += name,
+                None => out.push(all[i]),
+            }
             i += 1;
             continue;
         }
@@ -480,6 +485,7 @@ mod tests {
             ("¥500", "五百円"),
             ("10 km", "十 km"),
             ("10km", "十キロメートル"),
+            ("5 × 3 = 15", "五 かける 三 イコール 十五"),
             ("ＯＫです", "OKです"),
             ("一番", "一番"),
         ] {
