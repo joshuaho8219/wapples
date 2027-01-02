@@ -403,9 +403,11 @@ impl Voice {
     /// Say a sentence, after whatever is being said.
     pub fn say(&self, t: &str, tongue: Option<Tongue>) {
         let t = prose::spoken(t);
-        if !t.trim().is_empty() {
+        // Of a part, it is harder to tell which language it is in.
+        let tongue = tongues::of(&t).or(tongue);
+        for part in prose::breaths(&t) {
             self.left.fetch_add(1, AcqRel);
-            let _ = self.to.send((t, tongue));
+            let _ = self.to.send((part.to_string(), tongue));
         }
     }
 

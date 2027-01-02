@@ -280,6 +280,28 @@ pub fn in_words(text: &str) -> String {
     out.join(" ")
 }
 
+/// A sentence in parts that take a few seconds each to say. Nobody hears anything of a long one until all of it is
+/// made, but the second part can be made while the first one is heard.
+pub fn breaths(s: &str) -> Vec<&str> {
+    // A Chinese or Japanese sign takes as long as a few letters.
+    let long = |s: &str| {
+        s.chars().map(|c| if matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xac00..=0xd7af) { 4 } else { 1 }).sum::<usize>()
+    };
+    let (mut out, mut from) = (vec![], 0);
+    for (i, c) in s.char_indices() {
+        let end = i + c.len_utf8();
+        let pause = matches!(c, '，' | '、' | '；' | '：') || matches!(c, ',' | ';' | ':' | ')' | '—') && s[end..].starts_with(' ');
+        // Neither part is to be a word or two, which would sound torn off.
+        if pause && long(&s[from..end]) >= 60 && long(&s[end..]) >= 40 {
+            out.push(s[from..end].trim());
+            from = end;
+        }
+    }
+    out.push(s[from..].trim());
+    out.retain(|s| !s.is_empty());
+    out
+}
+
 /// Cuts an answer into pieces to read aloud while it is still being written.
 #[derive(Debug, Default)]
 pub struct Reader {
@@ -343,6 +365,23 @@ const SHORT: [&str; 31] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_sentences_in_parts() {
+        let one = |t: &str| breaths(t).len();
+        assert_eq!(one("The library opens at nine, and children pay nothing."), 1);
+        assert_eq!(one(""), 0);
+        let long = "The old lighthouse of Norbury opens its doors again this Saturday, this time as a museum, after eleven years \
+            of repairs, and children get in free of charge.";
+        let want = [
+            "The old lighthouse of Norbury opens its doors again this Saturday,",
+            "this time as a museum, after eleven years of repairs, and children get in free of charge.",
+        ];
+        assert_eq!(breaths(long), want);
+        // A number is no place to breathe, and the end is not torn off.
+        assert_eq!(one("The town has raised 1,900,000 pounds for the work on the old lighthouse above the cliffs, so far."), 1);
+        assert_eq!(breaths("这座灯塔经过十一年的修缮，这个星期六重新开放，这一次是作为博物馆，孩子们可以免费参观。").len(), 2);
+    }
 
     #[test]
     fn sums_and_measures_in_words() {
