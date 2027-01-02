@@ -77,10 +77,13 @@ Check "and the full one behind More Options" $ok; Key 0x1B; Start-Sleep -Millise
 Check "search looks in folders below" ("$(Last-Log 'finder at')" -match "banana"); Key 0x1B; Start-Sleep 1
 
 # ---- As a window
-$w0 = [U]::Frame($f); Chord 0x5B, 0x26; Start-Sleep 1.5; Shot "14-zoomed"; $s = [U]::At(300, 44); "zoomed: $([U]::Frame($f)) work area $([U]::Work()), above it '$([U]::Text($s))' $([U]::Bounds('', $s))"
-Check "Win+Up fills the screen" ([U]::IsZoomed($f)); Check "its buttons are on a bar, up to the menu bar" ([U]::Text($s) -eq "Title Bar Buttons" -and [U]::Bounds("", $s) -eq "0,$Bar,$W,$Top"); $c = (Pixel 21 44).Split(","); "the red one: $c"; Check "and lit, since it is the window in use" ([int]$c[0] -gt 200 -and [int]$c[1] -lt 140 -and [int]$c[2] -lt 140)
-Chord 0x5B, 0x28; Start-Sleep 1.5; Check "Win+Down puts it back" ([U]::Frame($f) -eq $w0 -and [U]::Bounds("", [U]::At(300, 44)) -ne "0,$Bar,$W,$Top")
-Chord 0x5B, 0x26; Start-Sleep 1.5; Click 63 44; Move-To 960 900; Start-Sleep 1.5; Shot "14b-restored"; Check "and so does the green button up there" (-not [U]::IsZoomed($f) -and [U]::Frame($f) -eq $w0)
+# It needs no bar on top, and takes all the room below the menu bar
+$w0 = [U]::Frame($f); $all = "0,$Bar,$W,$($H - 81)"; Chord 0x5B, 0x26; Start-Sleep 1.5; Shot "14-zoomed"; "zoomed: $([U]::Frame($f)) work area $([U]::Work())"
+Check "Win+Up fills the screen" ([U]::IsZoomed($f)); Check "up to the menu bar, with its own buttons where they were" ([U]::Inside($f) -eq $all -and [U]::At(21, ($Bar + 25)) -eq $f)
+$c = (Pixel 21 ($Bar + 25)).Split(","); "the red one: $c"; Check "and lit, since it is the window in use" ([int]$c[0] -gt 200 -and [int]$c[1] -lt 140 -and [int]$c[2] -lt 140)
+Click 42 ($Bar + 25); Move-To 960 900; Start-Sleep 1.5; $ok = [U]::IsIconic($f); [U]::ShowWindow($f, 9) | Out-Null; Start-Sleep 1.5; "minimized $ok, and back: $([U]::Inside($f))"; Check "minimized and back, it still does" ($ok -and [U]::IsZoomed($f) -and [U]::Inside($f) -eq $all)
+Chord 0x5B, 0x28; Start-Sleep 1.5; Check "Win+Down puts it back" ([U]::Frame($f) -eq $w0)
+Chord 0x5B, 0x26; Start-Sleep 1.5; Click 63 ($Bar + 25); Move-To 960 900; Start-Sleep 1.5; Shot "14b-restored"; Check "and so does the green button up there" (-not [U]::IsZoomed($f) -and [U]::Frame($f) -eq $w0)
 Chord 0x5B, 0x25; Start-Sleep 1.5; Key 0x1B; Start-Sleep 1; Shot "15-snapped"; "snapped: $([U]::Frame($f)) arranged $([U]::IsWindowArranged($f))"
 Check "Win+Left snaps" ([U]::IsWindowArranged($f)); Check "all the way up to the menu bar, with its buttons inside" ([U]::Frame($f) -eq "0,$Bar,$($W / 2),$($H - 81)" -and [U]::At(21, ($Bar + 25)) -eq $f)
 $f0 = Rect $f; $was = [int[]]$w0.Split(","); Drag ($f0[0] + 420) ($f0[1] + 12) 900 420 30; Start-Sleep 1; $f1 = Rect $f; "pulled away: $($f1 -join ',')"; Check "and pulled away from there, it has its own size again" ($f1[2] - $f1[0] -eq $was[2] - $was[0] -and $f1[3] - $f1[1] -eq $was[3] - $was[1])

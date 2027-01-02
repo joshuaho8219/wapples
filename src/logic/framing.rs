@@ -226,7 +226,9 @@ impl Strip<'_> {
         let (sigma, peak) = (9.5 * k, if self.active { 0.30 } else { 0.17 });
         let fall: Vec<f32> = (0..(m + 2).max(1)).map(|d| peak * (-((d * d) as f32) / (2.0 * sigma * sigma)).exp()).collect();
         let reach = m as f32;
-        let edge = if dark { Color::WHITE.alpha(0.16) } else { Color::BLACK.alpha(0.17) };
+        // A window that fills the screen has no edges to show.
+        let line = if m == 0 { 0.0 } else { 1.0 };
+        let edge = if dark { Color::WHITE.alpha(0.16 * line) } else { Color::BLACK.alpha(0.17 * line) };
         let fill = [self.color.b, self.color.g, self.color.r];
         let r = self.radius;
         // Distance outside a shape with rounded top corners and no bottom.
@@ -525,7 +527,14 @@ mod tests {
 
     fn sample(cover: Option<&Cover>, native: f32, over: i32) -> Pixels {
         let l = lights(&look(Order::Usual), 1.0);
-        let s = Strip {
+        let s = strip(&l, cover, native, over);
+        let p = s.draw();
+        assert_eq!((p.w as i32, p.h as i32), s.size());
+        p
+    }
+
+    fn strip<'a>(l: &'a Pixels, cover: Option<&'a Cover>, native: f32, over: i32) -> Strip<'a> {
+        Strip {
             w: 400,
             above: 28,
             over,
@@ -534,16 +543,23 @@ mod tests {
             margin: 20,
             color: hex(0xf0f2f5),
             cover,
-            lights: &l,
+            lights: l,
             seam: false,
             title: None,
             ink: Color::BLACK,
             scale: 1.0,
             active: true,
-        };
-        let p = s.draw();
-        assert_eq!((p.w as i32, p.h as i32), s.size());
-        p
+        }
+    }
+
+    #[test]
+    fn a_strip_on_a_window_that_fills_the_screen_has_no_edges() {
+        let l = lights(&look(Order::Usual), 1.0);
+        let p = Strip { radius: 0.0, margin: 0, ..strip(&l, None, 0.0, 0) }.draw();
+        let plain = [0xf5, 0xf2, 0xf0, 255];
+        assert!([(0, 0), (0, 14), (399, 27), (200, 0), (399, 0)].iter().all(|(x, y)| p.at(*x, *y) == plain));
+        // Anywhere else, there is a fine line all around it.
+        assert!(sample(None, 8.0, 0).at(20, 20 + 24) != plain);
     }
 
     #[test]

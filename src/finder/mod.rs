@@ -492,10 +492,7 @@ impl Host {
     fn reload(&mut self) {
         self.cx.cfg = Settings::load(&settings_path());
         self.cx.gpu.set_font(self.cx.cfg.font);
-        self.wins.iter_mut().for_each(|w| {
-            w.see_cap(&self.cx);
-            w.reconsider(&self.cx);
-        });
+        self.wins.iter_mut().for_each(|w| w.reset(&self.cx));
         if self.cx.read_theme() {
             self.wins.iter_mut().for_each(|w| w.dirty = true);
         }

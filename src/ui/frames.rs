@@ -266,8 +266,8 @@ struct Way {
 /// for those whose own buttons cannot be found.
 fn examine(h: HWND, form: &Form, k: f32, way: Way) -> Result<Option<Kind>, Busy> {
     if is_ours(h) {
-        // It has buttons of its own, but maximised below a bar it fills the same space as everyone else.
-        return Ok((way.bars && form.zoomed && !form.cramped).then_some(Kind::Above(None)));
+        // It has buttons of its own, and takes the room for a bar itself.
+        return Ok(None);
     }
     let f = frame_rect(h);
     let kind = inspect(h, f, form, k, way)?;
@@ -441,6 +441,8 @@ struct Frame {
     unsure: bool,
     /// How often it has been looked at again because something may have turned up under the buttons.
     looks: usize,
+    /// Something has, so they stay on a bar for as long as the window keeps its form.
+    filled: bool,
     /// What the strip was last drawn from, to avoid drawing it again for nothing.
     drawn: Option<Drawn>,
     stamp: u32,
@@ -503,6 +505,7 @@ impl Frame {
             side: None,
             unsure: false,
             looks: 0,
+            filled: false,
             drawn: None,
             stamp: 0,
             shown: false,
@@ -559,6 +562,14 @@ impl Frame {
         match self.kind {
             Kind::Within { own, left: None } => (self.at.r - own.0, self.at.t),
             _ => (self.at.l - s.margin, self.at.t - s.above - s.margin),
+        }
+    }
+
+    /// Whether the round buttons can go there, if there is no need or no way to look again.
+    fn known(&self) -> Option<Option<i32>> {
+        match self.kind {
+            Kind::Within { left, .. } => Some(left),
+            _ => self.filled.then_some(None),
         }
     }
 
@@ -772,7 +783,8 @@ impl Frame {
     /// Have the buttons somewhere else, or clear the window's own row further for them.
     fn reseat(&mut self, to: Option<i32>) {
         if let Kind::Within { own, .. } = self.kind {
-            self.kind = if to.is_none() && self.band > 0 { Kind::Above(Some(own)) } else { Kind::Within { own, left: to } };
+            self.filled = to.is_none();
+            self.kind = if self.filled && self.band > 0 { Kind::Above(Some(own)) } else { Kind::Within { own, left: to } };
             self.forget();
         }
     }
@@ -1529,15 +1541,13 @@ impl Deck {
             return;
         }
         let tried = self.tries.get(&h).copied().unwrap_or(0);
-        let (known, bars) = (is_ours(w), self.want.bars);
+        let bars = self.want.bars;
         // What the round buttons are on cannot be looked at any more.
-        let left = self.covered(h, &form).and_then(|kind| if let Kind::Within { left, .. } = kind { Some(left) } else { None });
+        let left = self.covered(h, &form).and_then(|_| self.find(h)).and_then(|i| self.frames[i].known());
         let kind = match examine(w, &form, k, Way { bars, left }) {
             // A window still being set up looks just like one without buttons. Give it time. One that does
             // not even answer may need a good deal more, on a slow computer.
-            r @ (Ok(Some(Kind::Above(None))) | Err(Busy))
-                if !known && self.covered(h, &form).is_none() && tried < if r.is_ok() { 4 } else { 24 } =>
-            {
+            r @ (Ok(Some(Kind::Above(None))) | Err(Busy)) if self.covered(h, &form).is_none() && tried < if r.is_ok() { 4 } else { 24 } => {
                 self.tries.insert(h, tried + 1);
                 self.after(if tried < 6 { 0.5 } else { 3.0 }, h, Later::Examine);
                 return;
@@ -1565,7 +1575,7 @@ impl Deck {
             crate::log!("frame: {} {kind:?} at {:?}, {form:?}", class_name(w), frame_rect(w));
         }
         self.plain.remove(&h);
-        if matches!(kind, Kind::Above(None)) && !known {
+        if matches!(kind, Kind::Above(None)) {
             self.look_later(h, tried);
         } else {
             self.tries.remove(&h);
@@ -1576,6 +1586,7 @@ impl Deck {
                 if kind != f.kind {
                     f.forget();
                 }
+                f.filled &= f.form == form;
                 (f.form, f.kind, f.k, f.at) = (form, kind, k, frame_rect(w));
                 f.label = None;
                 f.stamp += 1;
@@ -2043,7 +2054,10 @@ impl Deck {
             },
             // Windows' own snapping, which then offers to fill the other half.
             Some((Zone::Half(left), _)) => send_chord(&[VK_LWIN, if left { VK_LEFT } else { VK_RIGHT }]),
-            Some((Zone::Quarter(..), r)) => unsafe {
+            Some((Zone::Quarter(_, top), r)) => unsafe {
+                // Nothing but a bar needs the room that is kept for one.
+                let idle = self.find(d.target).map(|i| &self.frames[i]).filter(|f| top && !matches!(f.kind, Kind::Above(_)));
+                let r = irect(r.l, r.t - idle.map_or(0, |f| f.band), r.r, r.b);
                 let (o, f) = (window_rect(h), frame_rect(h));
                 let (l, t) = (r.l - (f.l - o.l), r.t - (f.t - o.t));
                 let (w, b) = (r.w() + (f.l - o.l) + (o.r - f.r), r.h() + (f.t - o.t) + (o.b - f.b));

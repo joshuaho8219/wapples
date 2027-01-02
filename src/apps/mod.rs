@@ -453,10 +453,8 @@ impl Host {
         self.cx.read_theme();
         qwen::reloaded(&self.cx.cfg.assistant);
         for w in &mut self.wins {
-            w.see_cap(&self.cx);
             w.app.reloaded(&mut self.cx);
-            w.reconsider(&self.cx);
-            w.dirty = true;
+            w.reset(&self.cx);
         }
     }
 

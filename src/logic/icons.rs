@@ -266,12 +266,12 @@ pub fn app(icon: Icon, size: u32, look: Look) -> Pixels {
         }
         Icon::Calendar => calendar(&mut a, look),
         Icon::Qwen => {
-            ground(&mut a, look, 0x8f7bff, 0x3b46e0, 0x3a3486, 0x151a4e);
-            // The symbol of those who make the model.
-            a.grid(15.5, 15.5, 2.875, |a| {
+            ground(&mut a, look, 0xffffff, 0xedeefb, 0x3a3678, 0x16153a);
+            // The logo of those who make the model, in its own colours where there is a light ground for them.
+            let (mid, edge) = if look == Look::Light { (0x665cee, 0x332e91) } else { (0xffffff, 0xd9d7ff) };
+            a.grid(13.5, 13.5, 3.04, |a| {
                 let logo = a.path(Sym::Qwen.paths().1);
-                a.shadow(&logo, 0.5, 0.7, BLACK.alpha(0.24));
-                a.fill(&logo, down(1.0, hex(0xffffff), 23.0, hex(0xe2e1ff)));
+                a.fill(&logo, Paint::Radial((12.0, 12.0), 12.0, vec![(0.0, hex(mid)), (1.0, hex(edge))]));
             });
         }
         Icon::Mail => {

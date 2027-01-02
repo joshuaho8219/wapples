@@ -17,7 +17,7 @@ public static class Near {
 }
 '@
 $all = [IO.File]::ReadAllLines("$PSScriptRoot/voices.txt") | Where-Object { $_ }
-[IO.File]::WriteAllLines("$tmp/lines.txt", [string[]]($all | ForEach-Object { $l, $x = $_ -split "\|"; if ($l -match "^one-(.+)") { "[$($Matches[1])] $($x[0])" } else { $x[0] } }), $u8)
+[IO.File]::WriteAllLines("$tmp/lines.txt", [string[]]($all | ForEach-Object { $x = $_ -split "\|"; if ($x[0] -match "^one-(.+)") { "[$($Matches[1])] $($x[1])" } else { $x[1] } }), $u8)
 $t = [Diagnostics.Stopwatch]::StartNew(); & $Speaker "$tmp/lines.txt" $tmp | Tee-Object -Variable said | ForEach-Object { "$_" }; "all of it took $([int]$t.Elapsed.TotalSeconds) s"
 Get-ChildItem $ai -Directory | ForEach-Object { "$($_.Name) $([int]((Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)) MB" }
 Check "everything for it arrives, and is what it should be" ((Test-Path "$ai/tongues-1/complete.txt") -and (Test-Path "$ai/tongues-1/espeak/espeak-ng.exe") -and -not (Test-Path "$ai/tongues-1/unpacking"))

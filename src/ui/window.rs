@@ -1,7 +1,7 @@
 //! Window creation and message translation shared by every surface.
 
 use crate::event::{push, push_held, Btn, Ev};
-use crate::geom::IRect;
+use crate::geom::{irect, IRect};
 use crate::gfx::surface::Dib;
 use crate::gfx::{Gpu, Surface};
 use crate::logic::pixels::Pixels;
@@ -553,13 +553,36 @@ fn try_edges(gpu: &Gpu) -> Option<bool> {
     }
 }
 
-/// Windows that are snapped into place begin as far below the menu bar as a bar on top of them is high. Ours need none.
-/// By how much one of them can grow for that.
+/// What there is for a window of ours on a display. Windows keeps others far enough below the menu bar for a bar on top
+/// of them, which ours do without.
+fn room(m: &Monitor) -> IRect {
+    let kept = HEADROOM.get() > 0.0 && crate::sys::core::running();
+    let band = if kept { (HEADROOM.get() * m.scale).round() as i32 } else { 0 };
+    irect(m.work.l, (m.work.t - band).max(m.rect.t), m.work.r, m.work.b)
+}
+
+fn monitor_of(h: HWND) -> Option<Monitor> {
+    monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) })
+}
+
+/// By how much one that has been snapped into place can grow for that.
 fn grows(h: HWND) -> Option<i32> {
-    let m = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }).filter(|_| HEADROOM.get() > 0.0)?;
-    let band = (HEADROOM.get() * m.scale).round() as i32;
-    let snapped = !unsafe { IsZoomed(h).as_bool() } && window_rect(h).t == m.work.t && is_arranged(h);
-    (snapped && crate::sys::core::running()).then_some(band)
+    if unsafe { IsZoomed(h).as_bool() } || !is_arranged(h) {
+        return None;
+    }
+    let m = monitor_of(h).filter(|m| window_rect(h).t == m.work.t)?;
+    Some(m.work.t - room(&m).t).filter(|by| *by > 0)
+}
+
+/// That room has come or gone, which one that fills the screen has to go along with.
+pub fn refit(h: HWND) {
+    let Some(m) = monitor_of(h).filter(|_| unsafe { IsZoomed(h).as_bool() && !IsIconic(h).as_bool() }) else { return };
+    let to = if hangs_over(h) { room(&m).inflate(border(h)) } else { room(&m) };
+    if window_rect(h) != to {
+        unsafe {
+            let _ = SetWindowPos(h, None, to.l, to.t, to.w(), to.h(), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+    }
 }
 
 /// Maximised windows hang over the edges of the screen by the width of their borders. Windows 10 loses track of
@@ -572,17 +595,17 @@ fn hangs_over(h: HWND) -> bool {
 /// Once that is over, it can have any size.
 fn pull_in(h: HWND) {
     thread_local!(static BUSY: Cell<bool> = const { Cell::new(false) });
-    let Some(m) = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }) else { return };
-    if window_rect(h) == m.work || BUSY.replace(true) {
+    let Some(to) = monitor_of(h).map(|m| room(&m)) else { return };
+    if window_rect(h) == to || BUSY.replace(true) {
         return;
     }
     let was = window_rect(h);
     for less in [0, 1] {
         unsafe {
             let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING;
-            let _ = SetWindowPos(h, None, m.work.l, m.work.t, m.work.w(), m.work.h() - less, flags);
+            let _ = SetWindowPos(h, None, to.l, to.t, to.w(), to.h() - less, flags);
         }
-        if window_rect(h).l == m.work.l {
+        if window_rect(h).l == to.l {
             break;
         }
     }
@@ -657,10 +680,14 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             if most.1 > 0 {
                 m.ptMaxTrackSize.y = (most.1 as f32 * k) as i32 + border(h);
             }
-            if !hangs_over(h) {
-                if let Some(d) = monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) {
-                    m.ptMaxPosition = POINT { x: d.work.l - d.rect.l, y: d.work.t - d.rect.t };
-                    m.ptMaxSize = POINT { x: d.work.w(), y: d.work.h() };
+            if let Some(d) = monitor_of(h) {
+                let to = room(&d);
+                if hangs_over(h) {
+                    m.ptMaxPosition.y -= d.work.t - to.t;
+                    m.ptMaxSize.y += d.work.t - to.t;
+                } else {
+                    m.ptMaxPosition = POINT { x: to.l - d.rect.l, y: to.t - d.rect.t };
+                    m.ptMaxSize = POINT { x: to.w(), y: to.h() };
                 }
             }
             Some(LRESULT(0))
@@ -670,8 +697,8 @@ unsafe fn frame_message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRE
             let p = &mut *(lp.0 as *mut WINDOWPOS);
             if p.flags.0 & (SWP_NOSIZE.0 | SWP_NOMOVE.0) == 0 {
                 let to = RECT { left: p.x, top: p.y, right: p.x + p.cx, bottom: p.y + p.cy };
-                if let Some(m) = monitor_info(MonitorFromRect(&to, MONITOR_DEFAULTTONEAREST)) {
-                    (p.x, p.y, p.cx, p.cy) = (m.work.l, m.work.t, m.work.w(), m.work.h());
+                if let Some(r) = monitor_info(MonitorFromRect(&to, MONITOR_DEFAULTTONEAREST)).map(|m| room(&m)) {
+                    (p.x, p.y, p.cx, p.cy) = (r.l, r.t, r.w(), r.h());
                 }
             }
             Some(LRESULT(0))
