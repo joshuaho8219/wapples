@@ -23,7 +23,7 @@ async def main():
     await pair.start()
     adapter.controller.around = [(pair.device.public_address, 0x240418, name)]
     print("ready", flush=True)
-    await asyncio.gather(adapter.serve(), pair.broadcast(), pair.orders())
+    await asyncio.gather(adapter.serve(), pair.broadcast(), pair.orders(), pods.speak())
 
 
 if __name__ == "__main__":

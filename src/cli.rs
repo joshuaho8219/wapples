@@ -24,6 +24,9 @@ Wapples - a liquid-glass desktop for Windows
                        calculator, activity, clock, screenshot, recorder,
                        camera or stickies. A file
                        to open can follow.
+  wapples --airpods    say how your AirPods are doing. Followed by connect,
+                       disconnect, pair, off, transparency, adaptive or
+                       cancellation, do that
 ";
 
 pub fn main() -> i32 {
@@ -87,6 +90,17 @@ pub fn main() -> i32 {
             }
             crate::apps::settings::facts(args.get(1).map_or("", |s| s), |s| say(&s));
             return 0;
+        }
+        "--airpods" => {
+            unsafe {
+                use windows::Win32::System::Com::*;
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            let (words, ok) = crate::sys::pods::share::command(&args[1..]);
+            if !words.is_empty() {
+                say(&words);
+            }
+            return !ok as i32;
         }
         "--app" => {
             unsafe {

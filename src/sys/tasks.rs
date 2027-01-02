@@ -300,6 +300,21 @@ fn whole() -> Load {
     }
 }
 
+/// The processes that run a program of this name, for the user who is signed in here.
+pub fn pids_of(name: &str) -> Vec<u32> {
+    let mut mine = 0;
+    unsafe {
+        let _ = ProcessIdToSessionId(GetCurrentProcessId(), &mut mine);
+    }
+    let mut w = Watch::default();
+    let all = w.all();
+    let called = |i: &Info| {
+        let n = if i.name.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(i.name, i.name_bytes as usize / 2) } };
+        i.session == mine && String::from_utf16_lossy(n).eq_ignore_ascii_case(name)
+    };
+    all.iter().filter(|i| called(i)).map(|i| i.pid as u32).collect()
+}
+
 /// Ask a program to close its windows. Returns false if it has none that could.
 pub fn quit(pid: u32) -> bool {
     struct To(u32, bool);

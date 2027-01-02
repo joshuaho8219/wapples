@@ -58,6 +58,8 @@ pub mod ipc {
     pub const ARRANGE: u32 = 13;
     /// Parts of the assistant have come or gone.
     pub const PARTS: u32 = 14;
+    /// Something to do with AirPods, as JSON.
+    pub const PODS: u32 = 15;
     /// One of the shortcuts of Windows' own that lead to an app of ours, and which one.
     pub const PRESSED: u32 = 100;
 }
@@ -98,6 +100,8 @@ pub struct App {
     hooks: EventHooks,
     quit: bool,
     relaunch: bool,
+    /// Windows is signing out or shutting down.
+    ending: bool,
     /// The guardian process is running. One lasts as long as we do.
     guarded: bool,
     /// Explorer's taskbar window as last seen, or 0 while there is none, and when it went.
@@ -113,6 +117,8 @@ pub struct App {
     locked: bool,
     /// Waits for "Hey Qwen".
     ear: Option<std::process::Child>,
+    /// Looks after AirPods.
+    pods: Option<pods::Engine>,
     /// When a panel was last dismissed by a press, so the same press does not reopen it.
     closed_by_click: f64,
     /// When a built-in wallpaper was last asked for. It takes a moment to appear.
@@ -162,6 +168,7 @@ impl App {
             hooks: EventHooks::new(core),
             quit: false,
             relaunch: false,
+            ending: false,
             guarded: false,
             shell_tray: taskbar::explorer_tray().map_or(0, id),
             shell_gone: 0.0,
@@ -171,6 +178,7 @@ impl App {
             own_announce: -10.0,
             locked: false,
             ear: None,
+            pods: None,
             closed_by_click: -1.0,
             wall_set: -10.0,
             settings_file: settings_path(),
@@ -185,6 +193,7 @@ impl App {
         app.claim_win_e();
         app.start_tray();
         app.sync_ear();
+        app.sync_pods();
         app.refresh_windows();
         if app.cx.cfg.dock.pins.is_none() {
             app.cx.work.send(Job::ImportPins);
@@ -316,6 +325,24 @@ impl App {
         }
     }
 
+    /// Look after AirPods, if that is wanted.
+    pub(super) fn sync_pods(&mut self) {
+        let cx = &self.cx;
+        let cfg = &cx.cfg.airpods;
+        let rest = self.locked || cx.status.battery.saver;
+        match &self.pods {
+            Some(p) if cfg.on => p.want(cfg, rest),
+            None if cfg.on => self.pods = pods::Engine::start(cfg, rest, cx.work.tx.clone(), id(cx.core)),
+            _ => {
+                if let Some(p) = self.pods.take() {
+                    // This can take a few seconds.
+                    std::thread::spawn(move || p.stop(true));
+                }
+                self.cx.status.pods = Default::default();
+            }
+        }
+    }
+
     fn start_tray(&mut self) {
         // The bar shows tray icons, and the dock what programs put on their taskbar buttons.
         let want = self.cx.cfg.hide_taskbar && (self.cx.cfg.bar.enabled || self.cx.cfg.dock.enabled);
@@ -360,10 +387,17 @@ impl App {
         self.cx.tray = None;
         self.hand_back();
         self.save();
-        if let Some(t) = self.leaving.take() {
-            // Files dropped on the desktop may still be on their way there.
+        if self.leaving.is_some() || self.pods.is_some() {
+            // Files dropped on the desktop may still be on their way there, and Windows can need a few seconds to
+            // use AirPods for calls again.
             core::retire(self.cx.core);
-            let _ = t.join();
+            if let Some(p) = self.pods.take() {
+                // Whoever comes next would only take it again.
+                p.stop(!self.relaunch && !(self.ending && autostart::enabled()));
+            }
+            if let Some(t) = self.leaving.take() {
+                let _ = t.join();
+            }
         }
         crate::log!("stopped");
     }
@@ -725,6 +759,10 @@ impl App {
         }
         self.start_tray();
         self.sync_ear();
+        if new.airpods != old.airpods {
+            self.sync_pods();
+            self.status_changed();
+        }
         if new.bar != old.bar || new.font != old.font {
             self.setup_bars();
         }

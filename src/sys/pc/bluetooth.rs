@@ -1,9 +1,11 @@
-//! Bluetooth devices that this PC knows.
+//! Bluetooth devices: those that this PC knows, and those around that it could be paired with.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use windows::core::*;
 use windows::Devices::Bluetooth::*;
 use windows::Devices::Enumeration::*;
-use windows::Foundation::IPropertyValue;
+use windows::Foundation::{IPropertyValue, TypedEventHandler};
 use windows_collections::IIterable;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,21 +50,28 @@ fn kind(words: &[String], name: &str) -> Kind {
     }
 }
 
+fn wanted() -> IIterable<HSTRING> {
+    vec![HSTRING::from(CONNECTED), HSTRING::from(CATEGORY)].into()
+}
+
+fn describe(d: &DeviceInformation) -> Result<Device> {
+    let (name, p) = (d.Name()?.to_string(), d.Properties()?);
+    let connected = p.Lookup(&HSTRING::from(CONNECTED)).and_then(|v| v.cast::<IPropertyValue>()?.GetBoolean()).unwrap_or(false);
+    let words = p.Lookup(&HSTRING::from(CATEGORY)).ok().and_then(words).unwrap_or_default();
+    Ok(Device { id: d.Id()?.to_string(), kind: kind(&words, &name), name, connected })
+}
+
 pub fn paired() -> Vec<Device> {
     let run = || -> Result<Vec<Device>> {
         let mut out: Vec<Device> = vec![];
-        let wanted = || IIterable::<HSTRING>::from(vec![HSTRING::from(CONNECTED), HSTRING::from(CATEGORY)]);
         for aqs in [BluetoothDevice::GetDeviceSelectorFromPairingState(true)?, BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?]
         {
             for d in DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&aqs, &wanted())?.join()? {
-                let name = d.Name()?.to_string();
-                let p = d.Properties()?;
-                let on = p.Lookup(&HSTRING::from(CONNECTED)).and_then(|v| v.cast::<IPropertyValue>()?.GetBoolean()).unwrap_or(false);
-                let words = p.Lookup(&HSTRING::from(CATEGORY)).ok().and_then(words).unwrap_or_default();
+                let d = describe(&d)?;
                 // Many a device speaks both kinds of Bluetooth, and is there twice.
-                match out.iter_mut().find(|o| o.name == name) {
-                    Some(o) => o.connected |= on,
-                    None => out.push(Device { id: d.Id()?.to_string(), kind: kind(&words, &name), name, connected: on }),
+                match out.iter_mut().find(|o| o.name == d.name) {
+                    Some(o) => o.connected |= d.connected,
+                    None => out.push(d),
                 }
             }
         }
@@ -76,6 +85,138 @@ fn words(v: IInspectable) -> Option<Vec<String>> {
     let mut a = Array::<HSTRING>::new();
     v.cast::<IPropertyValue>().ok()?.GetStringArray(&mut a).ok()?;
     Some(a.iter().map(|s| s.to_string()).collect())
+}
+
+// ---- Pairing -------------------------------------------------------------------------------------
+
+/// Looks for devices that wait to be paired, as long as it exists.
+pub struct Search {
+    watchers: Vec<DeviceWatcher>,
+    found: Arc<Mutex<Vec<Device>>>,
+    over: Arc<AtomicBool>,
+}
+
+impl Search {
+    /// `tell` whenever there is one more, or one less.
+    pub fn start(tell: impl Fn() + Send + Sync + 'static) -> Option<Search> {
+        let (found, tell, over) = (Arc::new(Mutex::new(vec![])), Arc::new(tell), Arc::new(AtomicBool::new(false)));
+        let run = |aqs: HSTRING| -> Result<DeviceWatcher> {
+            let w = DeviceInformation::CreateWatcherAqsFilterAndAdditionalProperties(&aqs, &wanted())?;
+            let (to, say) = (found.clone(), tell.clone());
+            w.Added(&TypedEventHandler::new(move |_, d: Ref<DeviceInformation>| {
+                let Some(d) = d.as_ref() else { return Ok(()) };
+                let can = d.Pairing().and_then(|p| Ok(p.CanPair()? && !p.IsPaired()?)).unwrap_or(false);
+                let d = describe(d)?;
+                // Many only broadcast something, and have no name.
+                if can && !d.name.is_empty() && !d.name.starts_with("Bluetooth ") {
+                    let mut all = to.lock().unwrap();
+                    all.retain(|o: &Device| o.name != d.name);
+                    all.push(d);
+                    drop(all);
+                    say();
+                }
+                Ok(())
+            }))?;
+            let (to, say) = (found.clone(), tell.clone());
+            w.Removed(&TypedEventHandler::new(move |_, d: Ref<DeviceInformationUpdate>| {
+                let Some(d) = d.as_ref() else { return Ok(()) };
+                let id = d.Id()?.to_string();
+                to.lock().unwrap().retain(|o| o.id != id);
+                say();
+                Ok(())
+            }))?;
+            // Without this, nothing is said at all.
+            w.Updated(&TypedEventHandler::new(|_, _| Ok(())))?;
+            // It looks around for half a minute, and then only when it is told to.
+            w.EnumerationCompleted(&TypedEventHandler::new(|w: Ref<DeviceWatcher>, _| {
+                if let Some(w) = w.as_ref() {
+                    w.Stop()?;
+                }
+                Ok(())
+            }))?;
+            let over = over.clone();
+            w.Stopped(&TypedEventHandler::new(move |w: Ref<DeviceWatcher>, _| {
+                if let Some(w) = w.as_ref().filter(|_| !over.load(Relaxed)) {
+                    w.Start()?;
+                }
+                Ok(())
+            }))?;
+            w.Start()?;
+            Ok(w)
+        };
+        let all = [BluetoothDevice::GetDeviceSelectorFromPairingState(false), BluetoothLEDevice::GetDeviceSelectorFromPairingState(false)];
+        let watchers: Vec<DeviceWatcher> = all.into_iter().flatten().filter_map(|a| run(a).ok()).collect();
+        (!watchers.is_empty()).then_some(Search { watchers, found, over })
+    }
+
+    pub fn found(&self) -> Vec<Device> {
+        self.found.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        // They would begin again by themselves otherwise.
+        self.over.store(true, Relaxed);
+        for w in &self.watchers {
+            let _ = w.Stop();
+        }
+    }
+}
+
+/// What a device wants to know before it lets itself be paired.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Question {
+    /// Whether it shows the same number.
+    Same(String),
+    /// Nothing, but this has to be typed on it.
+    Type(String),
+    /// The number that it shows, or that is printed on it.
+    Number,
+}
+
+/// Pair with a device. `ask` has to answer its question, if it has any: with nothing for no.
+pub fn pair(id: &str, ask: impl Fn(Question) -> Option<String> + Send + Sync + 'static) -> std::result::Result<(), String> {
+    let run = || -> Result<DevicePairingResultStatus> {
+        let d = DeviceInformation::CreateFromIdAsync(&HSTRING::from(id))?.join()?;
+        let c = d.Pairing()?.Custom()?;
+        let token = c.PairingRequested(&TypedEventHandler::new(move |_, e: Ref<DevicePairingRequestedEventArgs>| {
+            let Some(e) = e.as_ref() else { return Ok(()) };
+            let pin = || e.Pin().map(|p| p.to_string()).unwrap_or_default();
+            match e.PairingKind()? {
+                DevicePairingKinds::ConfirmOnly => e.Accept()?,
+                DevicePairingKinds::DisplayPin => {
+                    ask(Question::Type(pin()));
+                    e.Accept()?;
+                }
+                DevicePairingKinds::ConfirmPinMatch if ask(Question::Same(pin())).is_some() => e.Accept()?,
+                DevicePairingKinds::ProvidePin => {
+                    if let Some(p) = ask(Question::Number) {
+                        e.AcceptWithPin(&HSTRING::from(p))?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }))?;
+        let kinds = DevicePairingKinds::ConfirmOnly
+            | DevicePairingKinds::DisplayPin
+            | DevicePairingKinds::ConfirmPinMatch
+            | DevicePairingKinds::ProvidePin;
+        let r = c.PairAsync(kinds)?.join()?.Status();
+        let _ = c.RemovePairingRequested(token);
+        r
+    };
+    use DevicePairingResultStatus as S;
+    Err(match run().map_err(|e| e.message())? {
+        S::Paired | S::AlreadyPaired => return Ok(()),
+        S::NotReadyToPair | S::NotPaired | S::ConnectionRejected => "It is not ready. Put it in pairing mode, and try again.",
+        S::AuthenticationTimeout | S::AuthenticationFailure | S::InvalidCeremonyData => "The numbers did not match, or it took too long.",
+        S::AuthenticationNotAllowed | S::AccessDenied => "This PC does not allow it.",
+        S::PairingCanceled | S::RejectedByHandler => "",
+        _ => "It did not work. Put it in pairing mode close to this PC, and try again.",
+    }
+    .into())
 }
 
 /// Forget a device. It has to be paired again to be used.

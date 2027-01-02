@@ -9,6 +9,7 @@ use crate::ctx::Cmd;
 use crate::geom::IRect;
 use crate::logic::icons::{finished, Drawn};
 use crate::logic::pixels::Pixels;
+use crate::logic::pods::state::{Card, Pods};
 use crate::logic::tile;
 use crate::settings::{IconStyle, Pin};
 use std::sync::mpsc::*;
@@ -93,6 +94,9 @@ pub enum Reply {
     LiveFrame,
     /// Whether the best way of getting such pictures works again.
     LiveBack(bool),
+    /// How the AirPods are doing.
+    Pods(Box<Pods>),
+    Card(Card),
 }
 
 pub enum PreviewContent {

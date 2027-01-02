@@ -54,6 +54,12 @@ pub fn tell(what: &'static str) {
 
 /// Run a program of Windows' with an administrator's rights, which Windows asks for itself.
 pub fn elevated(exe: &str, args: &str) -> bool {
+    elevated_for(exe, args, 30_000) == Some(0)
+}
+
+/// The same with something that may take this many milliseconds. Returns what it ended with, or nothing if it was
+/// not allowed to run.
+pub fn elevated_for(exe: &str, args: &str, ms: u32) -> Option<u32> {
     use windows::Win32::System::Threading::*;
     use windows::Win32::UI::Shell::*;
     unsafe {
@@ -68,12 +74,12 @@ pub fn elevated(exe: &str, args: &str) -> bool {
             ..Default::default()
         };
         if ShellExecuteExW(&mut i).is_err() || i.hProcess.is_invalid() {
-            return false;
+            return None;
         }
-        WaitForSingleObject(i.hProcess, 30_000);
+        WaitForSingleObject(i.hProcess, ms);
         let mut code = 1;
         let _ = GetExitCodeProcess(i.hProcess, &mut code);
         let _ = CloseHandle(i.hProcess);
-        code == 0
+        Some(code)
     }
 }

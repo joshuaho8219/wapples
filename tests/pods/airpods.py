@@ -5,6 +5,7 @@ LibrePods and from super-airpods."""
 import asyncio
 import json
 import logging
+import pathlib
 import struct
 
 from bumble import a2dp, avdtp, avrcp, core, hci, hfp, l2cap, rfcomm, sdp
@@ -60,6 +61,15 @@ HAS = {
 HEAD = bytes([4, 0, 4, 0])
 
 
+def tone():
+    """What their microphone hears: a tone of 1000 Hz, in the pieces that they send it in."""
+    b, out = (pathlib.Path(__file__).parent / "tone.eld").read_bytes(), []
+    while b:
+        out.append(b[1 : 1 + b[0]])
+        b = b[1 + b[0] :]
+    return out
+
+
 def encrypt(key, block):
     e = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
     return e.update(block) + e.finalize()
@@ -81,6 +91,9 @@ class Pods:
         self.assist = bytes([0x84, 0, 2, 1, 2, 2]) + struct.pack("<32f", *([50.0] * 32))
         self.equalizer = [1, 50, 50, 50]
         self.flags = self.listening = False
+        self.up = self.sounding = False
+        # Whether it ignores that somebody wants its microphone.
+        self.deaf = False
         self.heard = []
         self.streams = {}
         self.send = None
@@ -116,7 +129,9 @@ class Pods:
             case = flags << 4 | (tens("case") if seen else 15)
             part = lambda p: 0xFF if level[p] is None else level[p] | charging[p] << 7
             plain = [part("left"), part("right"), part("case") if seen else 0xFF]
-        body = struct.pack("<BBBHBBBBBB", 0x07, 0x19, 0x01, self.product, status, pods, case, lid, 0, 4)
+        # Whether anybody is connected, and what for.
+        link = 0 if not self.up else 5 if self.sounding else 4
+        body = struct.pack("<BBBHBBBBBB", 0x07, 0x19, 0x01, self.product, status, pods, case, lid, 0, link)
         sealed = encrypt(self.key, bytes([1] + plain).ljust(16, b"\x5a"))
         return body + sealed
 
@@ -188,9 +203,23 @@ class Pods:
         elif opcode == 0x17 and len(body) > 20:
             # Somebody wants to know how the head is held, or stop knowing.
             self.streams["head"] = any(body[-4:])
-        elif opcode == 0x58:
+        elif opcode == 0x58 and not self.deaf:
             self.streams["microphone"] = body[2] == 9
             self.say(0x0E, bytes(6) + bytes([0x20 if self.streams["microphone"] else 0]))
+
+    async def speak(self):
+        """Send the microphone for as long as somebody wants it."""
+        voice, ticks, at = tone(), 1000, 0
+        while True:
+            await asyncio.sleep(0.03)
+            if not (self.send and self.streams.get("microphone")):
+                continue
+            body = b""
+            for _ in range(4):
+                piece = voice[at % len(voice)]
+                body += struct.pack("<IB", ticks, len(piece)) + piece
+                at, ticks = at + 1, ticks + 180
+            self.say(0x58, bytes([1, 0]) + bytes(14) + body)
 
     def change(self, which, value):
         if which in (0x01, 0x0A, 0x20, 0x34, 0x39):
@@ -233,6 +262,8 @@ class Pods:
             struct.pack_into("<hhh", frame, 43, 0, order["pitch"] + order["yaw"], order["pitch"] - order["yaw"])
             if self.send:
                 self.send(bytes(frame))
+        elif what == "deaf":
+            self.deaf = order["on"]
         elif what == "forget":
             self.heard.clear()
         now = {f"{k:02x}": bytes(v).hex() for k, v in sorted(self.settings.items())}
@@ -324,16 +355,15 @@ class Simulation:
         self.lines = rfcomm.Server(self.device)
         self.lines.listen(self.called, 8)
         self.device.on("connection", self.connected)
-        self.up = False
         self.played = 0
 
     def connected(self, connection):
         log.info("connected by %s", connection.peer_address)
-        self.up = True
+        self.pods.up = True
 
         def gone(reason):
             log.info("disconnected (%s)", reason)
-            self.up, self.pods.send = False, None
+            self.pods.up, self.pods.send = False, None
 
         connection.on("disconnection", gone)
 
@@ -385,7 +415,7 @@ class Simulation:
 
         while True:
             p = self.pods
-            if p.lid or self.up or any(v != "case" for v in p.place.values()):
+            if p.lid or p.up or any(v != "case" for v in p.place.values()):
                 address = hci.Address(p.address(), hci.Address.RANDOM_DEVICE_ADDRESS)
                 body = b"\x4c\x00" + p.beacon()
                 data = bytes([2, 1, 0x1A, len(body) + 1, 0xFF]) + body
@@ -407,7 +437,7 @@ class Simulation:
                         for c in list(self.device.connections.values()):
                             await c.disconnect()
                     out = self.pods.do(order)
-                    out.update(up=self.up, played=self.played)
+                    out.update(up=self.pods.up, played=self.played)
                 except Exception as e:  # noqa: BLE001
                     out = {"error": repr(e)}
                 writer.write(json.dumps(out).encode() + b"\n")

@@ -282,6 +282,18 @@ impl Drop for Sum {
     }
 }
 
+/// The sum of a file that is already open.
+pub fn sum_of(mut f: &File) -> Option<String> {
+    let mut sum = Sum::new().ok()?;
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        match f.read(&mut buf).ok()? {
+            0 => return Some(sum.end()),
+            n => sum.add(&buf[..n]),
+        }
+    }
+}
+
 /// A word that nobody can guess.
 pub fn secret() -> String {
     let mut b = [0u8; 24];

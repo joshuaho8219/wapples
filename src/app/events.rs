@@ -82,6 +82,9 @@ impl App {
                     }
                 }
                 Reply::AudioDeviceChanged => {
+                    if let Some(p) = &self.pods {
+                        p.sound();
+                    }
                     if let Some(a) = &mut cx.status.audio {
                         a.rebind();
                     }
@@ -110,6 +113,11 @@ impl App {
                     }
                 }
                 Reply::Do(v) => cx.cmds.extend(v),
+                Reply::Pods(p) => {
+                    cx.status.pods = *p;
+                    self.status_changed();
+                }
+                Reply::Card(_) => {}
                 Reply::Focus => cx.after(Tick::WindowsChanged, 0.0),
                 // Whoever it is for finds it with the next frame.
                 Reply::LiveFrame => {
@@ -264,7 +272,11 @@ impl App {
                 }
                 let b = status::battery();
                 if b != self.cx.status.battery {
+                    let saver = b.saver != self.cx.status.battery.saver;
                     self.cx.status.battery = b;
+                    if saver {
+                        self.sync_pods();
+                    }
                     self.status_changed();
                 }
                 // The clock may have slept through several minutes.
@@ -273,6 +285,7 @@ impl App {
             Ev::SessionLock(on) => {
                 self.locked = on;
                 self.sync_ear();
+                self.sync_pods();
                 if on {
                     self.rest_eyes();
                 } else {
@@ -330,6 +343,11 @@ impl App {
                 self.choose_apps();
                 self.sync_ear();
             }
+            Ev::Request(ipc::PODS, what) => {
+                if let (Some(p), Ok(o)) = (&self.pods, serde_json::from_str(&what)) {
+                    p.order(o);
+                }
+            }
             Ev::Request(ipc::RESET, _) => self.cx.cmd(Cmd::ResetSettings),
             Ev::Request(ipc::LAUNCH, aumid) => {
                 let cx = &mut self.cx;
@@ -358,7 +376,8 @@ impl App {
                     cx.cmd(Cmd::Pin(k));
                 }
             }
-            Ev::Close | Ev::EndSession => self.quit = true,
+            Ev::Close => self.quit = true,
+            Ev::EndSession => (self.quit, self.ending) = (true, true),
             _ => {}
         }
     }

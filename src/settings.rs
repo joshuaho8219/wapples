@@ -1,6 +1,7 @@
 //! User settings, stored as readable JSON in `%APPDATA%\Wapples\settings.json`.
 //! Unknown or missing fields fall back to defaults, so old and hand-edited files keep working.
 
+use crate::logic::pods::state::Own;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -365,6 +366,41 @@ impl Default for Assistant {
     }
 }
 
+/// AirPods.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Airpods {
+    /// Look after them at all.
+    pub on: bool,
+    /// An icon in the menu bar while a pair is connected.
+    pub icon: bool,
+    /// A card when a pair connects, when its case is opened near by, and when it runs low.
+    pub card: bool,
+    /// What the user has decided about each pair, by its address in digits.
+    pub own: BTreeMap<String, Own>,
+}
+
+impl Default for Airpods {
+    fn default() -> Self {
+        Airpods { on: true, icon: true, card: true, own: BTreeMap::new() }
+    }
+}
+
+impl Airpods {
+    pub fn key(address: u64) -> String {
+        format!("{address:012X}")
+    }
+
+    pub fn of(&self, address: u64) -> Own {
+        self.own.get(&Self::key(address)).cloned().unwrap_or_default()
+    }
+
+    /// To change what has been decided about a pair.
+    pub fn about(&mut self, address: u64) -> &mut Own {
+        self.own.entry(Self::key(address)).or_default()
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct Wallpaper {
@@ -441,6 +477,7 @@ pub struct Settings {
     pub corners: [CornerAction; 4],
     pub shortcuts: Shortcuts,
     pub assistant: Assistant,
+    pub airpods: Airpods,
     pub wallpaper: Wallpaper,
     pub restore: Restore,
 }
@@ -468,6 +505,7 @@ impl Default for Settings {
             corners: [CornerAction::None; 4],
             shortcuts: Shortcuts::default(),
             assistant: Assistant::default(),
+            airpods: Airpods::default(),
             wallpaper: Wallpaper::default(),
             restore: Restore::default(),
         }
@@ -485,6 +523,7 @@ impl Settings {
         fix(&mut self.dock.icon_size, 28.0, 96.0, 50.0);
         fix(&mut self.desktop.size, 40.0, 112.0, 64.0);
         fix(&mut self.dock.magnification, 1.0, 2.2, 1.45);
+        self.airpods.own.values_mut().for_each(Own::sanitize);
     }
 
     pub fn parse(json: &str) -> Result<Settings, String> {

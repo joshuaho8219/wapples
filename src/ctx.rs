@@ -7,6 +7,7 @@ use crate::gfx::live::{self, Hub};
 use crate::gfx::surface::Dib;
 use crate::gfx::*;
 use crate::logic::pixels::Pixels;
+use crate::logic::pods::state::Pods;
 use crate::logic::taskbutton::Buttons;
 use crate::settings::*;
 use crate::sys::apps::Apps;
@@ -135,6 +136,7 @@ pub struct Status {
     pub radios: Radios,
     pub media: Option<Media>,
     pub trash_items: i64,
+    pub pods: Pods,
 }
 
 /// Wallpaper samples used as the resting backdrop for glass.

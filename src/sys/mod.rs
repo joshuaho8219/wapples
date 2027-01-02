@@ -25,6 +25,7 @@ pub mod ocr;
 pub mod pc;
 pub mod pdf;
 pub mod picture;
+pub mod pods;
 pub mod power;
 pub mod preview;
 pub mod record;
@@ -51,4 +52,5 @@ pub fn put_back() {
     win_e::release();
     desktop::show_icons();
     terminal::set(false);
+    pods::put_back();
 }
