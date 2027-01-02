@@ -135,6 +135,31 @@ pub fn reload() {
     });
 }
 
+/// Hand a change of the settings to the process with the dock, or make it here if there is none. That one keeps them
+/// all, and would undo what it has not heard of the next time it writes them down.
+pub fn send(patch: &str) {
+    if !core::ask_main(crate::app::ipc::PATCH, patch) {
+        let p = settings_path();
+        let mut s = Settings::load(&p);
+        if s.follow(patch) {
+            if let Err(e) = s.save(&p) {
+                crate::log!("saving settings: {e}");
+            }
+            reload();
+        }
+    }
+}
+
+/// Change a setting.
+pub fn change(f: impl FnOnce(&mut Settings)) {
+    let old = Settings::load(&settings_path());
+    let mut new = old.clone();
+    f(&mut new);
+    if let Some(p) = old.patch(&new) {
+        std::thread::spawn(move || send(&p));
+    }
+}
+
 fn make(o: &'static Ours, cx: &mut Ctx, what: &str) -> Option<Box<dyn App>> {
     Some(match o.id {
         "calculator" => Box::new(calculator::Calculator::new(cx)),

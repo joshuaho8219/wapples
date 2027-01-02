@@ -310,24 +310,56 @@ pub fn unpack(p: &Piece, from: &Path, dir: &Path) -> std::result::Result<(), Why
         }
         return Ok(());
     }
-    // Windows comes with a program that opens all kinds of archives.
+    // Windows comes with programs that open all kinds of archives.
     let out = dir.join("unpacking");
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).map_err(disk)?;
     use std::os::windows::process::CommandExt;
-    let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join(r"System32\tar.exe");
-    let run = std::process::Command::new(tar).arg("-xf").arg(from).arg("-C").arg(&out).creation_flags(0x0800_0000).output();
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32");
+    let setup = p.url.ends_with(".msi");
+    let mut c = std::process::Command::new(system.join(if setup { "msiexec.exe" } else { "tar.exe" }));
+    if setup {
+        // This only takes the files out of it. Nothing is installed.
+        c.raw_arg(format!("/a \"{}\" /qn TARGETDIR=\"{}\"", from.display(), out.display()));
+    } else {
+        c.arg("-xf").arg(from).arg("-C").arg(&out);
+    }
+    c.creation_flags(0x0800_0000);
+    let mut run = c.output();
+    // While something else is being installed, it wants to be asked again later.
+    for _ in 0..30 {
+        if !run.as_ref().is_ok_and(|o| setup && o.status.code() == Some(1618)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        run = c.output();
+    }
     match run {
         Ok(o) if o.status.success() => {}
-        Ok(o) => return Err(Why::Closed(String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("").trim().to_string())),
+        Ok(o) => {
+            let words = String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("").trim().to_string();
+            return Err(Why::Closed(if words.is_empty() { format!("It could not be unpacked ({})", o.status) } else { words }));
+        }
         Err(e) => return Err(Why::Closed(e.to_string())),
     }
     let mut todo = vec![out.clone()];
     while let Some(d) = todo.pop() {
+        if let Keep::Folder(file, name) = p.keep {
+            if d.join(file).is_file() {
+                let to = dir.join(name);
+                let _ = std::fs::remove_dir_all(&to);
+                std::fs::rename(&d, to).map_err(disk)?;
+                let _ = std::fs::remove_dir_all(&out);
+                return Ok(());
+            }
+        }
         for f in std::fs::read_dir(d).map_err(disk)?.flatten() {
             let path = f.path();
             if path.is_dir() {
                 todo.push(path);
+                continue;
+            }
+            if matches!(p.keep, Keep::Folder(..)) {
                 continue;
             }
             let name = path.strip_prefix(&out).unwrap_or(&path).to_string_lossy().into_owned();
@@ -340,6 +372,9 @@ pub fn unpack(p: &Piece, from: &Path, dir: &Path) -> std::result::Result<(), Why
         }
     }
     let _ = std::fs::remove_dir_all(&out);
+    if matches!(p.keep, Keep::Folder(..)) {
+        return Err(Why::Broken);
+    }
     Ok(())
 }
 

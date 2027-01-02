@@ -21,6 +21,8 @@ pub enum Keep {
     All,
     /// Only these from an archive, by the end of their names, and what to call them.
     Some(&'static [(&'static str, &'static str)]),
+    /// From an archive, the folder that this file is in with everything below it, and what to call that.
+    Folder(&'static str, &'static str),
 }
 
 #[derive(Debug)]
@@ -173,7 +175,7 @@ pub static EARS: Part = Part {
     ],
 };
 
-/// A voice that sounds like a person, in English: Kokoro.
+/// A voice that sounds like a person: Kokoro. English is all that it can speak without more.
 pub static VOICE: Part = Part {
     id: "kokoro-82m",
     name: "Natural voice",
@@ -189,6 +191,38 @@ pub static VOICE: Part = Part {
             size: 208_456_512,
             sum: "071d20f53b7c5d64b08a24bff5dfb77c2ea0df843a7c6c2356998a735ec6929d",
             keep: Keep::File("sound.gguf"),
+        },
+    ],
+};
+
+/// How other languages than English sound, which the natural voice has to be told: a program for those that are spoken
+/// by rules, and how Chinese and Japanese signs are read.
+pub static TONGUES: Part = Part {
+    id: "tongues-1",
+    name: "More languages for the natural voice",
+    pieces: &[
+        Piece {
+            url: "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi",
+            size: 12_765_862,
+            sum: "7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9",
+            keep: Keep::Folder("espeak-ng.exe", "espeak"),
+        },
+        Piece {
+            url: "https://files.pythonhosted.org/packages/56/b3/22faa9366922669d356cb01edf1daae4d7bc8cdbe9738c4e3c8d6eb6bc03/pypinyin-0.56.0-py2.py3-none-any.whl",
+            size: 855_311,
+            sum: "6b7d286e06e362ad8a099112e0b53ab0159fb9e6239940f50b27b2873eba24fa",
+            keep: Keep::Some(&[("pypinyin/pinyin_dict.json", "signs.json"), ("pypinyin/phrases_dict.json", "phrases.json")]),
+        },
+        Piece {
+            url: "https://files.pythonhosted.org/packages/e7/4e/c459f94d62a0bef89f866857bc51b9105aff236b83928618315b41a26b7b/ipadic-1.0.0.tar.gz",
+            size: 13_413_189,
+            sum: "f5923d31eca6131acaaf18ed28d8998665b1347b640d3a6476f64650e9a71c07",
+            keep: Keep::Some(&[
+                ("dicdir/sys.dic", "sys.dic"),
+                ("dicdir/unk.dic", "unk.dic"),
+                ("dicdir/matrix.bin", "matrix.bin"),
+                ("dicdir/char.bin", "char.bin"),
+            ]),
         },
     ],
 };
@@ -228,7 +262,7 @@ pub fn mind(id: &str) -> Option<&'static Mind> {
 /// Every part that there is, by its folder.
 pub fn by_id(id: &str) -> Option<&'static Part> {
     let minds = MINDS.iter().flat_map(|m| [&m.part, &m.eyes]);
-    [&ENGINE, &EARS, &VOICE, &WAKE].into_iter().chain(minds).find(|p| p.id == id)
+    [&ENGINE, &EARS, &VOICE, &TONGUES, &WAKE].into_iter().chain(minds).find(|p| p.id == id)
 }
 
 /// The model that suits a computer with this much memory of its own and on its graphics card, in gigabytes.
@@ -280,7 +314,8 @@ mod tests {
 
     #[test]
     fn every_part_can_be_fetched_and_checked() {
-        let all: Vec<&Part> = [&ENGINE, &EARS, &VOICE, &WAKE].into_iter().chain(MINDS.iter().flat_map(|m| [&m.part, &m.eyes])).collect();
+        let all: Vec<&Part> =
+            [&ENGINE, &EARS, &VOICE, &TONGUES, &WAKE].into_iter().chain(MINDS.iter().flat_map(|m| [&m.part, &m.eyes])).collect();
         for p in &all {
             assert!(std::ptr::eq(by_id(p.id).unwrap(), *p), "{}", p.id);
             assert!(!p.pieces.is_empty() && p.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'));

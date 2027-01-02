@@ -6,7 +6,10 @@
 use super::engine::{Engine, Role};
 use super::store;
 use crate::logic::ears::{self, Ear, Turn, RATE};
-use crate::logic::parts::{EARS, ENGINE, VOICE};
+use crate::logic::parts::{EARS, ENGINE, TONGUES, VOICE};
+use crate::logic::sounds::{self, From};
+use crate::logic::tongues::{self, Tongue, ENGLISH};
+use crate::logic::words::Dictionary;
 use crate::logic::{prose, wire};
 use crate::sys::core::wake;
 use crate::sys::record::{trouble, Mic};
@@ -325,8 +328,11 @@ pub fn voices() -> Vec<(String, String, String)> {
     installed().iter().filter_map(text).collect()
 }
 
+/// Something to say, and the language that it is in if that is known.
+type Words = (String, Option<Tongue>);
+
 pub struct Voice {
-    to: Sender<String>,
+    to: Sender<Words>,
     /// Be quiet. Whatever was to be said before that is not said any more.
     hush: Arc<AtomicU32>,
     left: Arc<AtomicU32>,
@@ -335,17 +341,17 @@ pub struct Voice {
 impl Voice {
     /// `chosen` is a voice by what Windows calls it, "natural" for the one that runs here, or nothing.
     pub fn start(core: isize, chosen: &str, pace: f32) -> Voice {
-        let (to, todo) = channel::<String>();
+        let (to, todo) = channel::<Words>();
         let (hush, left) = (Arc::<AtomicU32>::default(), Arc::<AtomicU32>::default());
         let (theirs, count, chosen) = (hush.clone(), left.clone(), chosen.to_string());
         let run = move || {
             unsafe {
                 let _ = RoInitialize(RO_INIT_MULTITHREADED);
             }
-            let mut mouth = Mouth { chosen, pace, synth: None, engine: None, hush: theirs };
+            let mut mouth = Mouth::new(&chosen, pace);
             // One sentence is being made while the one before it is heard.
             let (ready, next) = std::sync::mpsc::sync_channel::<(u32, Option<Vec<u8>>)>(1);
-            let (hush, left) = (mouth.hush.clone(), count.clone());
+            let (hush, left) = (theirs.clone(), count.clone());
             let play = std::thread::spawn(move || {
                 while let Ok((when, sound)) = next.recv() {
                     if let Some(s) = sound.filter(|_| hush.load(Acquire) == when) {
@@ -362,10 +368,10 @@ impl Voice {
                 }
             });
             loop {
-                let t = match todo.recv_timeout(Duration::from_secs(60)) {
+                let (t, tongue) = match todo.recv_timeout(Duration::from_secs(60)) {
                     Ok(t) => t,
                     Err(RecvTimeoutError::Timeout) => {
-                        mouth.engine = None;
+                        (mouth.engine, mouth.hanzi, mouth.words) = (None, None, None);
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -374,8 +380,8 @@ impl Voice {
                     mouth.warm();
                     continue;
                 }
-                let when = mouth.hush.load(Acquire);
-                let sound = mouth.make(&t).inspect_err(|e| crate::log!("speaking: {e}")).ok();
+                let when = theirs.load(Acquire);
+                let sound = mouth.make(&t, tongue).inspect_err(|e| crate::log!("speaking: {e}")).ok();
                 if ready.send((when, sound)).is_err() {
                     break;
                 }
@@ -390,15 +396,15 @@ impl Voice {
     /// There will be something to say soon. It can take seconds until the first word is ready, which is shorter while
     /// somebody else still speaks or thinks.
     pub fn warm(&self) {
-        let _ = self.to.send(String::new());
+        let _ = self.to.send((String::new(), None));
     }
 
     /// Say a sentence, after whatever is being said.
-    pub fn say(&self, t: &str) {
+    pub fn say(&self, t: &str, tongue: Option<Tongue>) {
         let t = prose::spoken(t);
         if !t.trim().is_empty() {
             self.left.fetch_add(1, AcqRel);
-            let _ = self.to.send(t);
+            let _ = self.to.send((t, tongue));
         }
     }
 
@@ -417,67 +423,132 @@ impl Drop for Voice {
     }
 }
 
-struct Mouth {
+/// Makes sound of sentences.
+pub struct Mouth {
     chosen: String,
     pace: f32,
+    /// One of Windows' voices, and what Windows calls it.
     synth: Option<(SpeechSynthesizer, String)>,
     engine: Option<Engine>,
-    hush: Arc<AtomicU32>,
+    /// Which one of the natural voices has spoken last.
+    voice: &'static str,
+    /// How Chinese and Japanese are read, from when that has been needed.
+    hanzi: Option<sounds::Hanzi>,
+    words: Option<Dictionary>,
 }
 
 impl Mouth {
+    pub fn new(chosen: &str, pace: f32) -> Mouth {
+        Mouth { chosen: chosen.into(), pace, synth: None, engine: None, voice: "", hanzi: None, words: None }
+    }
+
+    /// The natural voice for a language, if it speaks that one and everything for it is there.
+    fn own(&self, tongue: Option<Tongue>) -> Option<(&'static str, From)> {
+        let own = sounds::speaks(tongue.unwrap_or(ENGLISH)).filter(|_| self.chosen == "natural")?;
+        (store::has(&VOICE) && store::has(&ENGINE) && (own.1 == From::Engine || store::has(&TONGUES))).then_some(own)
+    }
+
     /// Have everything there that it takes to speak.
     fn warm(&mut self) {
-        if self.chosen == "natural" && store::has(&VOICE) && store::has(&ENGINE) {
+        if self.own(None).is_some() {
             if self.engine.as_mut().is_none_or(|e| e.ready().is_err()) {
                 self.engine = Engine::start(Role::Speak, &VOICE, None).ok();
             }
         } else if self.synth.is_none() {
             // Windows loads its voices when the first of them has to say something.
-            let _ = self.ordinary("a", None);
+            let _ = self.ordinary("a", None, true);
         }
     }
 
     /// A sentence as sound.
-    fn make(&mut self, t: &str) -> std::result::Result<Vec<u8>, String> {
-        let letters = prose::script(t);
-        // The natural one only speaks English.
-        if self.chosen == "natural" && letters.is_none() && store::has(&VOICE) && store::has(&ENGINE) {
-            return self.natural(t);
+    pub fn make(&mut self, t: &str, tongue: Option<Tongue>) -> std::result::Result<Vec<u8>, String> {
+        let letters = tongues::script(t);
+        let tongue = letters.or(tongue).or_else(|| tongues::of(t));
+        if let Some((voice, from)) = self.own(tongue) {
+            match self.natural(t, voice, from) {
+                Ok(s) => return Ok(s),
+                // Windows' voices may do better.
+                Err(e) => crate::log!("the natural voice {voice}: {e}"),
+            }
         }
-        self.ordinary(t, letters).map_err(|e| e.to_string())
+        self.ordinary(t, tongue, letters.is_none()).map_err(|e| e.to_string())
     }
 
-    fn natural(&mut self, t: &str) -> std::result::Result<Vec<u8>, String> {
+    /// With the voice that runs here. English is all that it can read by itself. Of everything else, it wants to know
+    /// the sounds.
+    fn natural(&mut self, t: &str, voice: &'static str, from: From) -> std::result::Result<Vec<u8>, String> {
+        let begun = Instant::now();
+        let dir = store::place(&TONGUES);
+        let foreign = |w: &str| espeak("en-us", &[w.to_string()]).ok().and_then(|s| s.into_iter().next()).unwrap_or_default();
+        let input = match from {
+            From::Engine => t.to_string(),
+            From::Espeak(l) => sounds::with_pauses(t, |w| espeak(l, w))?,
+            From::Pinyin => {
+                if self.hanzi.is_none() {
+                    let read = |f: &str| std::fs::read_to_string(dir.join(f)).map_err(|e| e.to_string());
+                    self.hanzi = sounds::Hanzi::new(&read("signs.json")?, &read("phrases.json")?);
+                }
+                self.hanzi.as_ref().ok_or("its dictionary is broken")?.sounds(t, &foreign)
+            }
+            From::Kana => {
+                if self.words.is_none() {
+                    self.words = Dictionary::open(&dir);
+                }
+                sounds::japanese(t, self.words.as_ref().ok_or("its dictionary is broken")?, &foreign)
+            }
+        };
+        if !input.chars().any(char::is_alphabetic) {
+            return Err("there is nothing to say".into());
+        }
+        if crate::log::verbose() && std::mem::replace(&mut self.voice, voice) != voice {
+            crate::log!("speaks with the natural voice {voice}: {input:?} after {} ms", begun.elapsed().as_millis());
+        }
         if self.engine.as_mut().is_none_or(|e| e.ready().is_err()) {
             self.engine = Some(Engine::start(Role::Speak, &VOICE, None).map_err(|e| e.to_string())?);
         }
         let Some(e) = &mut self.engine else { return Err("no engine".into()) };
         e.wait(&AtomicBool::new(false))?;
-        let body = serde_json::json!({"input": t, "response_format": "wav", "speed": self.pace}).to_string();
+        let raw = from != From::Engine;
+        let body = serde_json::json!({
+            "input": input, "voice": voice, "response_format": "wav", "speed": self.pace, "raw_prompt": raw
+        });
         let mut got = vec![];
-        match e.ask("/v1/audio/speech", Some(&body), &|| false, &mut |b| got.extend_from_slice(b)) {
+        match e.ask("/v1/audio/speech", Some(&body.to_string()), &|| false, &mut |b| got.extend_from_slice(b)) {
             Ok(200) => Ok(got),
             Ok(n) => Err(format!("the engine answered with {n}")),
             Err(e) => Err(e.to_string()),
         }
     }
 
-    /// With one of the voices that come with Windows, which knows the letters that this is written in.
-    fn ordinary(&mut self, t: &str, letters: Option<&[&str]>) -> Result<Vec<u8>> {
-        let knows = |lang: &str| letters.is_none_or(|l| l.iter().any(|l| lang.to_lowercase().starts_with(l)));
-        if self.synth.as_ref().is_none_or(|s| !knows(&s.1)) {
-            let fits = |v: &VoiceInformation| v.Language().is_ok_and(|l| knows(&l.to_string()));
-            let chosen = installed().into_iter().find(|v| v.Id().is_ok_and(|i| i.to_string() == self.chosen));
-            let mine = chosen.or_else(|| SpeechSynthesizer::DefaultVoice().ok()).filter(fits);
-            let v = mine.or_else(|| installed().into_iter().find(fits));
-            let Some(v) = v else { return Err(Error::new(E_FAIL, "Windows has no voice for this language")) };
+    /// With one of the voices that come with Windows, for this language if there is one. Where there is none, `any` may
+    /// have to do: they can all read letters that they know.
+    fn ordinary(&mut self, t: &str, tongue: Option<Tongue>, any: bool) -> Result<Vec<u8>> {
+        let all = installed();
+        let speaks = |v: &VoiceInformation, l: &str| v.Language().is_ok_and(|n| n.to_string().to_lowercase().starts_with(l));
+        let chosen = all.iter().find(|v| v.Id().is_ok_and(|i| i.to_string() == self.chosen)).cloned();
+        let mine = chosen.or_else(|| SpeechSynthesizer::DefaultVoice().ok()).or_else(|| all.first().cloned());
+        let v = match tongue {
+            Some(l) => mine
+                .clone()
+                .filter(|v| l.iter().any(|l| speaks(v, l)))
+                // Those that come first fit best.
+                .or_else(|| l.iter().find_map(|l| all.iter().find(|v| speaks(v, l)).cloned()))
+                .or(mine.filter(|_| any)),
+            None => mine,
+        };
+        let Some(v) = v else { return Err(Error::new(E_FAIL, "Windows has no voice for this language")) };
+        let name = v.Id()?.to_string();
+        if self.synth.as_ref().is_none_or(|s| s.1 != name) {
             let s = SpeechSynthesizer::new()?;
             s.SetVoice(&v)?;
             if let Ok(o) = s.Options() {
                 let _ = o.SetSpeakingRate((self.pace as f64).clamp(0.5, 3.0));
             }
-            self.synth = Some((s, v.Language()?.to_string()));
+            if crate::log::verbose() {
+                let words = (v.DisplayName().unwrap_or_default(), v.Language().unwrap_or_default());
+                crate::log!("speaks with {}, {}, for {tongue:?}", words.0, words.1);
+            }
+            self.synth = Some((s, name));
         }
         let Some((s, _)) = &self.synth else { return Err(E_FAIL.into()) };
         let stream = s.SynthesizeTextToStreamAsync(&HSTRING::from(t))?.join()?;
@@ -488,6 +559,32 @@ impl Mouth {
         r.ReadBytes(&mut v)?;
         Ok(v)
     }
+}
+
+/// How each of some lines sounds in a language, from the program espeak-ng.
+fn espeak(lang: &str, lines: &[String]) -> std::result::Result<Vec<String>, String> {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let home = store::place(&TONGUES).join("espeak");
+    let mut c = Command::new(home.join("espeak-ng.exe"));
+    c.current_dir(&home).arg("--path").arg(&home).args(["-q", "--ipa", "--tie=^", "-b", "1", "-l", "9999", "-v", lang, "--stdin"]);
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0);
+    let mut run = c.spawn().map_err(|e| format!("espeak-ng did not start: {e}"))?;
+    let text: String = lines.iter().map(|l| l.replace(['\r', '\n'], " ") + "\n").collect();
+    if let Some(mut i) = run.stdin.take() {
+        let _ = i.write_all(text.as_bytes());
+    }
+    let out = run.wait_with_output().map_err(|e| e.to_string())?;
+    let said: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(sounds::from_espeak).filter(|l| !l.is_empty()).collect();
+    if said.len() == lines.len() {
+        return Ok(said);
+    }
+    if lines.len() > 1 {
+        // It has found a pause where there should be none. One by one, they cannot get mixed up.
+        return lines.iter().map(|l| Ok(espeak(lang, std::slice::from_ref(l))?.join(" "))).collect();
+    }
+    Ok(vec![said.join(" ")])
 }
 
 /// A short, soft sound: somebody is listening now.

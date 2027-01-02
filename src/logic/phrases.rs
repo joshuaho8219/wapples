@@ -3,6 +3,7 @@
 //! Only what is plain is dealt with here. Everything else, and every other language, is for the model.
 
 use super::talk::{address, Bell, Deed, From, Play, Side};
+use super::tongues::{self, Tongue};
 use super::{calc, when};
 
 /// A part of what was said, in small letters and as it was.
@@ -148,6 +149,7 @@ pub fn plain(said: &str, now: u32) -> Option<Deed> {
         .or_else(|| unplan(w))
         .or_else(|| appointment(w))
         .or_else(|| sound(w))
+        .or_else(|| keep(w))
         .or_else(|| look(w))
         .or_else(|| text(w).map(|t| Deed::Read(t.0)))
         .or_else(|| around_here(w))
@@ -1043,23 +1045,9 @@ fn around_here(w: Words) -> Option<Deed> {
     None
 }
 
-/// Notes, and what is in the calendar.
-fn diary(w: Words) -> Option<Deed> {
-    let notes = [
-        "note",
-        "make a note",
-        "take a note",
-        "write a note",
-        "new note",
-        "make a note that",
-        "take a note that",
-        "write down",
-        "write down that",
-        "note down",
-        "note that",
-        "make a note to",
-    ];
-    // "Make a note of this", "add that to my notes": what is meant is for others to find out.
+/// Something that is there already, and is to be kept as a note or a file. What is meant by it is for others to find out.
+fn keep(w: Words) -> Option<Deed> {
+    // "Make a note of this", "add that to my notes".
     let meant = w.after(&["make a note of", "take a note of", "note", "note down", "write down", "jot down", "remember"]).or_else(|| {
         let r = w.after(&["save", "add", "put", "turn", "keep", "write", "jot"])?;
         r.before(&[
@@ -1077,6 +1065,50 @@ fn diary(w: Words) -> Option<Deed> {
     if let Some(what) = meant.map(|r| r.before(&["down"]).unwrap_or(r)).and_then(|r| pronoun(r.low)) {
         return Some(Deed::Note(what.into()));
     }
+    // "Save that as a document", "make a file out of it".
+    let file = w.after(&["save", "keep", "put", "turn", "make", "export", "write"]).and_then(|r| {
+        let ways = [
+            "as a document",
+            "as a text document",
+            "as a new document",
+            "as a file",
+            "as a text file",
+            "in a document",
+            "in a new document",
+            "in a file",
+            "into a document",
+            "into a new document",
+            "into a file",
+            "into a text file",
+            "to a document",
+            "to a file",
+            "a document",
+            "a file",
+            "as document",
+            "as file",
+        ];
+        let out = ["a document of", "a document out of", "a document from", "a file of", "a file out of", "a file from"];
+        r.before(&ways).or_else(|| r.after(&out))
+    });
+    file.and_then(|r| pronoun(r.low)).map(|what| Deed::Document(String::new(), what.into()))
+}
+
+/// Notes, and what is in the calendar.
+fn diary(w: Words) -> Option<Deed> {
+    let notes = [
+        "note",
+        "make a note",
+        "take a note",
+        "write a note",
+        "new note",
+        "make a note that",
+        "take a note that",
+        "write down",
+        "write down that",
+        "note down",
+        "note that",
+        "make a note to",
+    ];
     if let Some(r) = w.after(&notes) {
         let t = r.owned();
         return (t.chars().count() > 1).then(|| {
@@ -1202,9 +1234,43 @@ pub fn pronoun(said: &str) -> Option<&'static str> {
         "this" | "these" | "this page" | "this article" | "this website" | "this text" | "the selected text" | "the selection" => {
             Some("this")
         }
-        "it" | "that" | "your answer" | "the answer" | "that answer" => Some("it"),
-        _ => None,
+        "it" | "that" => Some("it"),
+        // "The translation", "that letter"
+        s => {
+            const TEXTS: [&str; 15] = [
+                "answer",
+                "translation",
+                "summary",
+                "letter",
+                "text",
+                "poem",
+                "story",
+                "essay",
+                "speech",
+                "recipe",
+                "list",
+                "reply",
+                "response",
+                "version",
+                "article",
+            ];
+            let (first, rest) = s.split_once(' ')?;
+            let it = matches!(first, "the" | "that" | "your") && TEXTS.contains(&rest.strip_prefix("new ").unwrap_or(rest));
+            it.then_some("it")
+        }
     }
+}
+
+/// The language that somebody wants to have something in, as in "translate this into German".
+pub fn language(said: &str) -> Option<Tongue> {
+    if let Some((_, to)) = translation(said) {
+        return tongues::named(&to);
+    }
+    let (raw, low) = (tidy(said), tidy(said).to_ascii_lowercase());
+    let w = polite(Words { low: &low, raw: &raw });
+    let r = w.after(&["translate", "put", "say", "turn", "write"])?;
+    let at = [" into ", " to ", " in "].iter().filter_map(|m| Some(r.low.rfind(m)? + m.len())).max()?;
+    tongues::named(&r.low[at..])
 }
 
 /// What "this" is called, put in where somebody speaks of it in something that is to be kept: "Read this article" becomes
@@ -1464,6 +1530,38 @@ mod tests {
             ("who wrote Romeo and Juliet?", None),
         ] {
             assert_eq!(task(t, true), want, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_file_only_for_somebody_who_says_so() {
+        let file = |what: &str| Some(Deed::Document(String::new(), what.into()));
+        for (t, want) in [
+            ("save that as a document", file("it")),
+            ("Save it as a file please", file("it")),
+            ("put this into a new document", file("this")),
+            ("make a document out of it", file("it")),
+            ("save the translation as a text file", file("it")),
+            ("turn that letter into a document", file("it")),
+            ("make this shorter", Some(Deed::Read(From::This))),
+            ("save the file", None),
+        ] {
+            assert_eq!(plain(t, 800), want, "{t}");
+        }
+    }
+
+    #[test]
+    fn what_language_it_is_to_be_in() {
+        for (t, want) in [
+            ("translate this into German", Some("de")),
+            ("Translate it to Brazilian Portuguese, please", Some("pt")),
+            ("how do you say good morning in French?", Some("fr")),
+            ("say that in Spanish", Some("es")),
+            ("translate this into German and make it shorter", Some("de")),
+            ("put this in my calendar", None),
+            ("what is on my screen", None),
+        ] {
+            assert_eq!(language(t).map(|l| l[0]), want, "{t}");
         }
     }
 

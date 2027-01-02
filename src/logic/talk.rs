@@ -353,18 +353,19 @@ impl Answer {
         self.text.is_empty() && rounds(&self.thought).is_some()
     }
 
-    /// What there is to show of it so far. Small models answer by way of a tool, as `{"text": "..."}`.
-    pub fn shown(&self) -> String {
-        match self.calls.iter().find(|c| c.name == "answer") {
+    /// What there is to show of it so far. Small models answer by way of a tool, as `{"text": "..."}`. A letter that is
+    /// meant to be read counts as well, if `letters` are.
+    pub fn shown(&self, letters: bool) -> String {
+        match self.calls.iter().find(|c| c.name == "answer" || letters && c.name == "write_document") {
             Some(c) => begun(&c.args),
             None => self.text.clone(),
         }
     }
 
     /// The same for one that has to choose a tool: nothing, unless it has chosen to answer.
-    pub fn chosen(&self) -> String {
-        if self.calls.iter().any(|c| c.name == "answer") {
-            self.shown()
+    pub fn chosen(&self, letters: bool) -> String {
+        if self.calls.iter().any(|c| c.name == "answer" || letters && c.name == "write_document") {
+            self.shown(letters)
         } else {
             String::new()
         }
@@ -937,7 +938,7 @@ pub fn asked_for(d: &Deed, said: &str) -> bool {
         "compare",
     ];
     let more: &[&str] = match d {
-        Deed::Document(..) => &[],
+        Deed::Document(..) => return wants_file(said),
         Deed::Note(_) => &["remember", "remind", "forget", "down", "record"],
         Deed::Mail(..) => &["reply", "answer", "send", "invite"],
         Deed::Screenshot => &["screenshot", "screenshots", "picture", "photo", "capture", "shot", "snapshot", "image"],
@@ -988,6 +989,47 @@ pub fn asked_for(d: &Deed, said: &str) -> bool {
         more.contains(&w) || writes && (WRITING.contains(&w) || THINGS.contains(&w) && !there(i))
     };
     (0..words.len()).any(hint) || !begins(&words, &ELSE)
+}
+
+/// Whether somebody wants to have a file. A letter or a translation is there to be read first, and can be made one then.
+pub fn wants_file(said: &str) -> bool {
+    const FILES: [&str; 26] = [
+        "document",
+        "documents",
+        "doc",
+        "docx",
+        "file",
+        "files",
+        "txt",
+        "textedit",
+        "notepad",
+        "save",
+        "saved",
+        "export",
+        "dokument",
+        "datei",
+        "speichere",
+        "speicher",
+        "fichier",
+        "enregistre",
+        "enregistrer",
+        "documento",
+        "archivo",
+        "arquivo",
+        "guarda",
+        "guardar",
+        "salva",
+        "bestand",
+    ];
+    let words = words(said);
+    // "This document" and "the file" are there already.
+    let there = |i: usize| {
+        i > 0 && ["the", "this", "that", "my", "these", "das", "dieses", "die", "diese", "este", "esta"].contains(&words[i - 1].as_str())
+    };
+    (0..words.len()).any(|i| FILES.contains(&words[i].as_str()) && !there(i))
+        || ["\u{6587}\u{4ef6}", "\u{6587}\u{6863}", "\u{6587}\u{66f8}", "\u{4fdd}\u{5b58}", "\u{30d5}\u{30a1}\u{30a4}\u{30eb}"]
+            .iter()
+            .any(|w| said.contains(w))
 }
 
 /// Whether a model has already said what there is to say, before it chose a tool because it had to. Most say there that
@@ -1164,13 +1206,13 @@ mod tests {
             (doc(), "summarize this document", false),
             (doc(), "find my packing list", false),
             (doc(), "open the letter from Anna", false),
-            (doc(), "write a letter to my landlord", true),
-            (doc(), "can you draft a speech for Anna", true),
-            (doc(), "make me a packing list for Norway", true),
-            (doc(), "turn this into a letter", true),
+            (doc(), "write a letter to my landlord", false),
+            (doc(), "write a document about the roof", true),
+            (doc(), "put a packing list for Norway into a file", true),
+            (doc(), "turn this into a letter", false),
             (doc(), "translate this into German and save it as a document", true),
-            (doc(), "schreib einen Brief an Anna", true),
-            (doc(), "a poem about the sea", true),
+            (doc(), "schreib einen Brief an Anna und speichere ihn", true),
+            (doc(), "写一封信，保存成文件", true),
             (note(), "who wrote Romeo and Juliet?", false),
             (note(), "what do you think about this?", false),
             (note(), "make a note of it", true),
@@ -1387,9 +1429,9 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
             ("{\"text\": \"caf\\u00e9\"}", "caf\u{e9}"),
         ] {
             let a = Answer { calls: vec![call("answer", args)], ..Default::default() };
-            assert_eq!(a.shown(), want, "{args}");
+            assert_eq!(a.shown(false), want, "{args}");
         }
-        assert_eq!(Answer { text: "Plain.".into(), ..Default::default() }.shown(), "Plain.");
+        assert_eq!(Answer { text: "Plain.".into(), ..Default::default() }.shown(true), "Plain.");
     }
 
     #[test]
@@ -1473,7 +1515,8 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
             ("translate what I copied into English", Some(Deed::Read(From::Clipboard))),
             ("what's on my screen right now?", Some(Deed::Look(true))),
             ("can you see the error message in this window?", Some(Deed::Look(false))),
-            ("write a letter to my landlord about the broken heating", Some(Deed::Document(String::new(), String::new()))),
+            // Something to read, and no file.
+            ("write a letter to my landlord about the broken heating", None),
             (
                 "draft an email to anna@example.org saying that I will be late",
                 Some(Deed::Mail(String::new(), String::new(), String::new())),
@@ -1499,7 +1542,6 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
             (Some(Deed::Settings(_)), Some(Deed::Settings(_))) => true,
             (Some(Deed::Files(..)), Some(Deed::Files(..))) => true,
             (Some(Deed::Quit(_)), Some(Deed::Quit(_))) => true,
-            (Some(Deed::Document(..)), Some(Deed::Document(..))) => true,
             (Some(Deed::Mail(..)), Some(Deed::Mail(..))) => true,
             (Some(Deed::Sum(_)), Some(Deed::Sum(_))) => true,
             (Some(Deed::Time(_)), Some(Deed::Time(_))) => true,
@@ -1578,6 +1620,7 @@ data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\ndata: [DONE]\
             let got = a.calls.first().filter(|_| !answers(&a.text, &a.calls, q)).and_then(|c| deed(c).ok());
             let (got, text) = match got {
                 Some(Deed::Say(t)) => (None, t),
+                Some(Deed::Document(_, t)) if !wants_file(q) => (None, t),
                 got => (got, a.text.clone()),
             };
             if s > 25.0 {

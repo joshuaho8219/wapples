@@ -258,7 +258,7 @@ impl Model {
         self.act("settings", move || {
             let mut sent = sent.lock().unwrap();
             if let Some(p) = sent.patch(&to) {
-                send(&p);
+                crate::apps::send(&p);
                 *sent = to;
             }
         });
@@ -341,19 +341,5 @@ impl Model {
                 }
             },
         );
-    }
-}
-
-/// Hand a change to the process with the dock, or make it here if there is none.
-fn send(patch: &str) {
-    if !core::ask_main(crate::app::ipc::PATCH, patch) {
-        let p = settings_path();
-        let mut s = Settings::load(&p);
-        if s.follow(patch) {
-            if let Err(e) = s.save(&p) {
-                crate::log!("saving settings: {e}");
-            }
-            crate::apps::reload();
-        }
     }
 }

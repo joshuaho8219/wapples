@@ -33,14 +33,15 @@ jobs:
       - run: rustup target add x86_64-pc-windows-gnu
       - run: |
           cargo build --release --target x86_64-pc-windows-gnu
-          cargo build --release --target x86_64-pc-windows-gnu --example recorder
-          cp target/x86_64-pc-windows-gnu/release/examples/recorder.exe target/x86_64-pc-windows-gnu/release/
+          cargo build --release --target x86_64-pc-windows-gnu --example recorder --example speaker
+          cp target/x86_64-pc-windows-gnu/release/examples/{recorder,speaker}.exe target/x86_64-pc-windows-gnu/release/
       - uses: actions/upload-artifact@v4
         with:
           name: wapples
           path: |
             target/x86_64-pc-windows-gnu/release/wapples.exe
             target/x86_64-pc-windows-gnu/release/recorder.exe
+            target/x86_64-pc-windows-gnu/release/speaker.exe
   displays:
     needs: build
     runs-on: windows-latest
@@ -121,6 +122,25 @@ jobs:
         with:
           name: screenshots-${{ matrix.name }}
           path: shots
+  # The natural voice in all of its languages, as speech recognition hears it.
+  voices:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: voices, on: windows-latest }
+          - { name: older-voices, on: windows-2022 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wapples
+      - shell: pwsh
+        run: ./tests/windows/voices.ps1 -Exe wapples.exe -Speaker ./speaker.exe -Out shots
   # Somebody who is no administrator, in a session of their own, as on most computers.
   user:
     needs: build

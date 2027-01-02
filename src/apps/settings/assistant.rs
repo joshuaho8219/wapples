@@ -5,13 +5,11 @@ use super::model::*;
 use super::rows::*;
 use crate::ai::{engine, store, voice};
 use crate::apps;
-use crate::logic::parts::{amount, by_id, Part, EARS, ENGINE, MINDS, VOICE, WAKE};
+use crate::logic::parts::{amount, by_id, Part, EARS, ENGINE, MINDS, TONGUES, VOICE, WAKE};
 use crate::logic::symbols::Sym;
 use crate::settings::Speak;
 use crate::ui::form::*;
 use crate::ui::kit::Tone;
-
-const WHEN: [(Speak, &str); 3] = [(Speak::Never, "Never"), (Speak::Asked, "When asked by voice"), (Speak::Always, "Always")];
 
 pub fn qwen(m: &Model) -> Vec<G> {
     let a = &m.cfg.assistant;
@@ -77,31 +75,45 @@ pub fn qwen(m: &Model) -> Vec<G> {
         set(m, |s| &mut s.assistant.wake),
     )
     .when(wake);
-    let how = WHEN.iter().position(|w| w.0 == a.speak).unwrap_or(1);
+    out.push(group("By voice", vec![hey]).note(if ears { "What you say is turned into text on this PC, and not kept." } else { "" }));
+    // ---- What it says
+    let (always, asked) = (a.speak == Speak::Always, a.speak != Speak::Never);
     let mut speak = vec![
-        hey,
         row(
-            "Speak answers",
-            "",
-            popup(WHEN.iter().map(|w| w.1.to_string()).collect(), how, |m, n| m.edit(|s| s.assistant.speak = WHEN[n].0)),
+            "Always speak answers",
+            "Also what you ask by typing, and what the writing tools make of a text. Escape stops it.",
+            toggle(always, |m, on| m.edit(|s| s.assistant.speak = if on { Speak::Always } else { Speak::Asked })),
         ),
+        row(
+            "Speak when asked by voice",
+            "",
+            toggle(asked, |m, on| m.edit(|s| s.assistant.speak = if on { Speak::Asked } else { Speak::Never })),
+        )
+        .when(!always),
     ];
     if a.speak != Speak::Never {
         let mut all: Vec<(String, String)> = vec![(String::new(), "As in Windows".into())];
         if store::has(&VOICE) {
-            all.push(("natural".into(), "Natural (English)".into()));
+            all.push(("natural".into(), "Natural".into()));
         }
         all.extend(voice::voices().into_iter().map(|(id, name, lang)| (id, format!("{}, {lang}", name.trim_start_matches("Microsoft ")))));
         let cur = all.iter().position(|v| v.0 == a.voice).unwrap_or(0);
         let names = all.iter().map(|v| v.1.clone()).collect();
-        speak.push(row("Voice", "", popup(names, cur, move |m, n| m.edit(|s| s.assistant.voice = all[n].0.clone()))));
+        let about = match (a.voice == "natural" && cur > 0, store::has(&TONGUES)) {
+            (false, _) => "For other languages, it takes a voice that Windows has for them.",
+            (_, true) => {
+                "English, Spanish, French, Italian, Portuguese, Hindi, Chinese and Japanese. Windows\u{2019} voices speak the others."
+            }
+            _ => "For now, only English. More languages for it can be downloaded above, under Choose.",
+        };
+        speak.push(row("Voice", about, popup(names, cur, move |m, n| m.edit(|s| s.assistant.voice = all[n].0.clone()))));
         speak.push(row(
             "Speed",
             "",
             slider((a.pace - 0.6) / 1.2, ("Slow", "Fast"), |m, v| m.edit(|s| s.assistant.pace = ((0.6 + v * 1.2) * 20.0).round() / 20.0)),
         ));
     }
-    out.push(group("By voice", speak).note(if ears { "What you say is turned into text on this PC, and not kept." } else { "" }));
+    out.push(group("Spoken answers", speak));
     // ---- What it takes up
     let parts: Vec<&'static Part> = std::fs::read_dir(store::folder())
         .into_iter()

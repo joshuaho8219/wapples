@@ -11,8 +11,9 @@ use crate::logic::parts::{Mind, ENGINE};
 use crate::logic::phrases::{self, Task};
 use crate::logic::symbols::Sym;
 use crate::logic::talk::*;
+use crate::logic::tongues::Tongue;
 use crate::logic::writing::{self, Way};
-use crate::logic::{article, text, when};
+use crate::logic::{article, prose, text, when};
 use crate::sys::services::FileHit;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -49,6 +50,8 @@ pub enum News {
     Busy(String),
     /// The answer, as far as it goes.
     Says(String),
+    /// The language that the answer is going to be in.
+    Tongue(Tongue),
     /// Something was done, and the files that were found.
     Did(Sym, String, Vec<FileHit>),
     /// Something has come to the front that the panel is in the way of.
@@ -88,6 +91,7 @@ impl Brain {
             hands: Hands::default(),
             said: String::new(),
             place: (0, String::new()),
+            title: None,
             foreign: false,
             count: 0,
             did: false,
@@ -167,6 +171,8 @@ struct Thinker {
     said: String,
     /// The window that was in use when they did, and its title.
     place: (isize, String),
+    /// What the model has called its last answer, if that is a letter or the like.
+    title: Option<String>,
     /// The model has read something by somebody else, which it may take for the user's wish.
     foreign: bool,
     /// How many questions there have been.
@@ -484,6 +490,12 @@ impl Thinker {
         let plain = phrases::plain(said, t.wHour as u32 * 60 + t.wMinute as u32);
         let file = || phrases::perhaps_file(said).filter(|w| super::deeds::is_file(w));
         let plain = plain.or_else(|| file().map(|w| Deed::Files(w, said.trim_start().to_lowercase().starts_with("open"))));
+        if !matches!(plain, Some(Deed::Document(..))) {
+            self.title = None;
+        }
+        if let Some(t) = phrases::language(said) {
+            self.out.tell(News::Tongue(t));
+        }
         // No tool is needed for a translation, and small models would only get lost among them.
         if let Some((text, to)) = phrases::translation(said).filter(|_| plain.is_none()) {
             self.wake()?;
@@ -563,17 +575,19 @@ impl Thinker {
             }
             self.out.tell(News::Awake(true));
         }
+        // A letter or a poem is there to be read. It is only made a file for somebody who wants one.
+        let letters = !wants_file(said) && !looks_for(said);
         for _ in 0..STEPS {
             let (body, out, guided) = (self.talk.request(how), self.out.clone(), self.talk.guided(how));
             let a = self.stream(&self.running()?.engine, &body, "", &mut |a| {
                 // What they say before they choose a tool is not worth much, such as that they cannot do it.
-                let t = if guided { a.chosen() } else { a.shown() };
+                let t = if guided { a.chosen(letters) } else { a.shown(letters) };
                 if !t.trim().is_empty() {
                     out.tell(News::Says(t));
                 }
             })?;
             if self.stopped() {
-                self.talk.said.push(Said::Model(a.shown(), vec![]));
+                self.talk.said.push(Said::Model(a.shown(letters), vec![]));
                 return Ok(());
             }
             let mut calls: Vec<Call> = a.calls.iter().filter(|c| !c.name.is_empty()).cloned().collect();
@@ -587,11 +601,14 @@ impl Thinker {
                 continue;
             }
             let answered = calls.iter().find_map(|c| match deed(c) {
-                Ok(Deed::Say(t)) => Some(t),
+                Ok(Deed::Say(t)) => Some((None, t)),
+                Ok(Deed::Document(title, t)) if letters && !t.trim().is_empty() => Some((Some(title), t)),
                 _ => None,
             });
             if calls.is_empty() || calls.len() == 1 && answered.is_some() {
-                let t = answered.unwrap_or(a.text).trim().to_string();
+                let (title, t) = answered.unwrap_or((None, a.text));
+                let t = t.trim().to_string();
+                self.title = title.filter(|t| !t.trim().is_empty());
                 if t.trim().is_empty() && before.is_empty() {
                     return Err("The model had nothing to say".into());
                 }
@@ -641,6 +658,13 @@ impl Thinker {
                 let last = self.talk.last().filter(|_| phrases::pronoun(t) == Some("it")).map(String::from);
                 phrases::pronoun(t).and_then(|_| last.or_else(|| self.hands.whole())).map(Deed::Note)
             }
+            Deed::Document(_, t) => {
+                let last = || Some((self.title.clone(), self.talk.last()?.to_string()));
+                let marked = || Some((None, super::reading::marked(self.hands.front)?));
+                let it = if phrases::pronoun(t)? == "this" { marked().or_else(last) } else { last().or_else(marked) };
+                let (title, text) = it?;
+                Some(Deed::Document(title.unwrap_or_else(|| writing::title(&text)), prose::outside(&text)))
+            }
             Deed::Web(q) => phrases::pronoun(q).and_then(|_| self.hands.this(120)).map(Deed::Web),
             Deed::Event(t, day, at, long, place) => {
                 phrases::named(t, "")?;
@@ -670,7 +694,13 @@ impl Thinker {
                 return Ok(Step::told("That was not done, because the user has not asked for it. Answer them, or do what they asked for."));
             };
             self.out.tell(News::Says(t.to_string()));
+            if let Deed::Document(title, _) = d {
+                self.title = Some(title.clone()).filter(|t| !t.trim().is_empty());
+            }
             return Ok(Step { answer: Some(t.to_string()), ..Step::told("The user has seen this text. Nothing else was done with it.") });
+        }
+        if matches!(d, Deed::Note(t) | Deed::Document(_, t) if phrases::pronoun(t).is_some()) {
+            return Ok(Step::told("There is nothing yet that could be kept."));
         }
         if let Some(q) = risk(d).filter(|_| self.foreign && !wanted(d, &self.said)) {
             self.out.tell(News::Wants(q, "The idea may come from something that was read here."));
@@ -854,6 +884,9 @@ impl Thinker {
         };
         self.wake()?;
         let question = if said.trim().is_empty() { "Summarize this file briefly." } else { said };
+        if let Some(t) = phrases::language(question) {
+            self.out.tell(News::Tongue(t));
+        }
         self.talk.shorten(Manner::default().longest);
         // Nothing has to be done for that, so nothing is offered.
         self.about(&self.hands.now(), question, &r, phrases::task(question, true).unwrap_or(Task::Tell), false)

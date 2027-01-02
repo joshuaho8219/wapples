@@ -8,10 +8,11 @@ use crate::ai::{engine, reading, store};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::icons::Icon;
-use crate::logic::parts::{amount, Mind, Part, EARS, ENGINE, MINDS, VOICE, WAKE};
+use crate::logic::parts::{amount, Mind, Part, EARS, ENGINE, MINDS, TONGUES, VOICE, WAKE};
 use crate::logic::prose::{self, Block};
 use crate::logic::symbols::Sym;
 use crate::logic::text::unhex;
+use crate::logic::tongues::{self, Tongue, ENGLISH};
 use crate::logic::writing::{Way, LANGUAGES};
 use crate::settings::{Assistant, Speak};
 use crate::sys::services::FileHit;
@@ -59,6 +60,10 @@ struct Home {
     by_voice: bool,
     /// How much of the answer has been said.
     reader: prose::Reader,
+    /// The language that it is in, once that is clear.
+    tongue: Option<Tongue>,
+    /// Somebody was speaking here the last time anybody looked.
+    spoke: bool,
     /// What is heard is typed wherever the keyboard is.
     dictating: bool,
     core: isize,
@@ -77,6 +82,8 @@ struct Home {
     trouble: String,
     /// What is to be fetched, apart from what it cannot do without.
     wish: [bool; 3],
+    /// The natural voice is on its way, for somebody who has not had it before.
+    new_voice: bool,
     mind: &'static str,
     /// Something has come to the front, so the panel goes away by itself once nothing else is going on.
     leads: bool,
@@ -98,7 +105,7 @@ fn extras(mind: &'static Mind) -> [(&'static str, &'static str, Vec<&'static Par
     [
         ("See the screen and pictures", "Ask about whatever you are looking at", vec![&mind.eyes]),
         ("Understand speech", "Talk to it, and dictate anywhere", vec![&EARS, &WAKE]),
-        ("A natural voice", "For answers in English. Windows\u{2019} voices speak the others", vec![&VOICE]),
+        ("A natural voice", "In eight languages. Windows\u{2019} voices speak the others", vec![&VOICE, &TONGUES]),
     ]
 }
 
@@ -125,12 +132,19 @@ pub fn hear(_: &mut Ctx) -> bool {
             h.listened(n);
         }
         h.go_on();
+        // The button that stops it comes and goes.
+        let speaks = h.speaking();
+        any |= std::mem::replace(&mut h.spoke, speaks) != speaks;
         if let Some(over) = h.fetching.as_ref().and_then(|f| f.look().over) {
             h.fetching = None;
             let all = over.is_ok();
             // Whoever has stopped it knows that.
             h.trouble = over.err().filter(|e| *e != crate::ai::fetch::Why::Stopped).map(|e| e.words()).unwrap_or_default();
             if all {
+                if std::mem::take(&mut h.new_voice) && h.how.voice.is_empty() {
+                    // Whoever gets it wants to hear it.
+                    super::change(|s| s.assistant.voice = "natural".into());
+                }
                 h.brain.tell(Order::Warm);
                 (h.awake, h.choosing) = (true, false);
                 // The shortcut for dictation depends on what there is.
@@ -155,6 +169,8 @@ impl Home {
             aloud: false,
             by_voice: false,
             reader: Default::default(),
+            tongue: None,
+            spoke: false,
             dictating: false,
             core: id(cx.core),
             turns: vec![],
@@ -166,6 +182,7 @@ impl Home {
             fetching: None,
             trouble: String::new(),
             wish: [true, true, false],
+            new_voice: false,
             mind: mind.part.id,
             leads: false,
             gone: None,
@@ -238,8 +255,24 @@ impl Home {
         self.voice.get_or_insert_with(|| Voice::start(core, &how.voice, how.pace))
     }
 
+    /// Say something of our own, which is always in English.
     fn say(&mut self, t: &str) {
-        self.voice().say(t);
+        self.voice().say(t, Some(ENGLISH));
+    }
+
+    fn speaking(&self) -> bool {
+        self.voice.as_ref().is_some_and(Voice::speaking)
+    }
+
+    /// Something new is asked or to be done. What comes of it is spoken if it was asked for aloud, or if everything is.
+    fn begin(&mut self, by_voice: bool) {
+        self.hush();
+        self.by_voice = by_voice;
+        self.aloud = self.how.speak == Speak::Always || by_voice && self.how.speak == Speak::Asked;
+        (self.reader, self.tongue) = (Default::default(), None);
+        if self.aloud {
+            self.voice().warm();
+        }
     }
 
     fn hush(&mut self) {
@@ -255,14 +288,17 @@ impl Home {
             return;
         }
         let Some(Turn::Answer(t, ..)) = self.turns.last().cloned() else { return };
+        // The first sentence may be too short to tell.
+        self.tongue = self.tongue.or_else(|| tongues::of(&t));
+        let tongue = self.tongue;
         while let Some(s) = self.reader.next(&t, all) {
-            self.say(&s);
+            self.voice().say(&s, tongue);
         }
     }
 
     /// Whoever was asked something back can answer right away.
     fn go_on(&mut self) {
-        let silent = self.voice.as_ref().is_none_or(|v| !v.speaking());
+        let silent = !self.speaking();
         // Whoever has asked aloud can say yes or no aloud as well.
         if self.aloud && self.by_voice && silent && self.hark.is_none() && !self.waited && self.asks() {
             self.waited = true;
@@ -322,6 +358,7 @@ impl Home {
                 }
                 self.read_out(false);
             }
+            News::Tongue(t) => self.tongue = Some(t),
             News::Did(sym, t, files) => {
                 self.read_out(true);
                 self.reader = Default::default();
@@ -363,6 +400,9 @@ impl Home {
             News::Failed(e) => {
                 self.finish();
                 self.leads = false;
+                if self.aloud {
+                    self.say(&e);
+                }
                 self.turns.push(Turn::Trouble(e));
             }
             News::Asleep => self.awake = false,
@@ -391,11 +431,8 @@ impl Home {
             return self.allow(yes);
         }
         self.deafen();
-        self.hush();
         self.finish();
-        self.by_voice = by_voice;
-        self.aloud = self.how.speak == Speak::Always || by_voice && self.how.speak == Speak::Asked;
-        self.reader = Default::default();
+        self.begin(by_voice);
         self.turns.push(Turn::User(said.to_string()));
         self.asked.retain(|a| a != said);
         self.asked.push(said.to_string());
@@ -405,6 +442,10 @@ impl Home {
 
     fn work(&mut self, way: Way, text: &str) {
         self.finish();
+        self.begin(false);
+        if let Way::Translate(to) = way {
+            self.tongue = tongues::named(to);
+        }
         let name = match way {
             Way::Translate(to) => format!("Translate into {to}"),
             w => w.name().to_string(),
@@ -666,6 +707,7 @@ impl Qwen {
                     if t.clicked {
                         acts.push(Act::Copy(s.clone()));
                     }
+                    let mut right = b.right();
                     // In place of what was selected there, or wherever the caret is.
                     if self.window != 0 {
                         let name = if *replaces { "Replace" } else { "Insert" };
@@ -676,6 +718,20 @@ impl Qwen {
                         ui.text(name, r, Style::new(12.0).medium().center(), ink.alpha(0.85));
                         if t.clicked {
                             acts.push(Act::Replace(s.clone()));
+                        }
+                        right = r.right();
+                    }
+                    // For what is long enough to be one.
+                    if s.chars().count() >= 120 {
+                        let name = "Save as Document";
+                        let n = ui.width(name, Style::new(12.0).medium()) + 22.0;
+                        let r = rect(right + 6.0, y + h, n, 24.0);
+                        let t = ui.touch(nth("save answer", i), r, name);
+                        ui.c.fill_round(r, 12.0, ink.alpha(if t.hover { 0.16 } else { 0.08 }));
+                        ui.text(name, r, Style::new(12.0).medium().center(), ink.alpha(0.85));
+                        if t.clicked {
+                            // The same as saying so.
+                            acts.push(Act::Ask("Save it as a document".into()));
                         }
                     }
                     h += 28.0;
@@ -925,8 +981,10 @@ impl Qwen {
         y += h + 12.0;
         let mut all: Vec<&'static Part> = vec![&ENGINE, &mind.part];
         for (i, (name, about, p)) in extras(mind).into_iter().enumerate() {
-            let size: u64 = p.iter().map(|p| p.size()).sum();
-            let there = p.iter().all(|p| store::has(p));
+            let missing: Vec<&&Part> = p.iter().filter(|p| !store::has(p)).collect();
+            // Of something that has got more since then, only that is fetched.
+            let size: u64 = if missing.is_empty() { &p[..] } else { &[] }.iter().chain(missing.iter().copied()).map(|p| p.size()).sum();
+            let there = missing.is_empty();
             let r = rect(x, y, w, 40.0);
             let t = ui.touch(nth("extra", i), r, name);
             let b = rect(r.x + 1.0, r.y + 4.0, 16.0, 16.0);
@@ -999,10 +1057,10 @@ impl Qwen {
             Act::Allow(yes) => {
                 with(|h| h.allow(yes));
             }
-            Act::Copy(s) => crate::ui::field::copy(hw(own), &prose_or_plain(&s)),
+            Act::Copy(s) => crate::ui::field::copy(hw(own), &prose::outside(&s)),
             Act::Replace(s) => {
                 // The panel will be gone by then, and whoever uses the clipboard needs a window.
-                let (w, core, s) = (self.window, id(ui.cx.core), prose_or_plain(&s));
+                let (w, core, s) = (self.window, id(ui.cx.core), prose::outside(&s));
                 std::thread::spawn(move || {
                     if !reading::write(w, core, &s) {
                         crate::log!("the window did not come to the front");
@@ -1029,7 +1087,10 @@ impl Qwen {
                 let able = with(|h| (!engine::mind(h.mind).small()).then_some(h.thinks)).flatten();
                 let think = able.map(|on| [Item::new("Think First", Cmd::Pick(tag("think"), 0)).checked(on), Item::separator()]);
                 let mut items: Vec<Item> = think.into_iter().flatten().collect();
+                let always = with(|h| h.how.speak == Speak::Always).unwrap_or(false);
                 items.extend([
+                    Item::new("Always Speak Answers", Cmd::Pick(tag("speak"), 0)).checked(always),
+                    Item::separator(),
                     Item::new("Models and Voices\u{2026}", Cmd::Pick(tag("choose"), 0)),
                     Item::new("Settings\u{2026}", Cmd::Pick(tag("settings"), 0)),
                     Item::separator(),
@@ -1046,6 +1107,7 @@ impl Qwen {
                     let wish = h.wish;
                     let more = extras(mind).into_iter().enumerate().filter(|e| wish[e.0]).flat_map(|e| e.1 .2);
                     h.trouble.clear();
+                    h.new_voice = wish[2] && !store::has(&VOICE);
                     h.fetching = Some(Fetching::start([&ENGINE, &mind.part].into_iter().chain(more).collect(), core));
                     h.brain.tell(Order::Use(mind.part.id.into()));
                 });
@@ -1071,27 +1133,10 @@ impl Qwen {
 }
 
 /// Keep the choice of a model, for the next time too.
-fn save_mind(id: &str) {
-    let mut s = Settings::load(&settings_path());
+fn save_mind(id: &'static str) {
     // Nothing is for whichever suits the computer, now and later.
     let id = if engine::best().part.id == id { "" } else { id };
-    if s.assistant.mind != id {
-        s.assistant.mind = id.into();
-        let _ = s.save(&settings_path());
-        super::reload();
-    }
-}
-
-/// What an answer is outside of this panel: without the marks, unless it is a table or a program.
-fn prose_or_plain(s: &str) -> String {
-    if s.contains("```") || s.lines().any(|l| l.trim_start().starts_with('|')) {
-        return s.trim().to_string();
-    }
-    let one = |l: &str| {
-        let indent = &l[..l.len() - l.trim_start().len()];
-        format!("{indent}{}", prose::plain(l.trim_start().trim_start_matches('#').trim_start()))
-    };
-    s.trim().lines().map(one).collect::<Vec<_>>().join("\n")
+    super::change(|s| s.assistant.mind = id.into());
 }
 
 impl App for Qwen {
@@ -1137,7 +1182,18 @@ impl App for Qwen {
         }
         let ready = with(|h| h.fetching.is_none() && !h.choosing && installed(engine::mind(h.mind))).unwrap_or(false);
         let hark = with(|h| h.hark).flatten().filter(|_| ready);
-        let (busy, talking) = with(|h| (h.busy.clone(), !h.turns.is_empty())).unwrap_or_default();
+        let (busy, talking, speaking) = with(|h| (h.busy.clone(), !h.turns.is_empty(), h.speaking())).unwrap_or_default();
+        if ui.picked(tag("speak")).is_some() {
+            let to = with(|h| {
+                let on = h.how.speak != Speak::Always;
+                if !on {
+                    h.hush();
+                }
+                h.how.speak = if on { Speak::Always } else { Speak::Asked };
+                h.how.speak
+            });
+            to.map(|to| super::change(|s| s.assistant.speak = to));
+        }
         // ---- The head
         let px = finished(Drawn::App(Icon::Qwen), (24.0 * k).round() as u32, IconStyle::Tiles, ui.th.dark);
         if let Ok(b) = image::to_bitmap(&px, &ui.cx.gpu) {
@@ -1199,7 +1255,7 @@ impl App for Qwen {
             let b = rect(pill.right() - 34.0, pill.cy() - 15.0, 30.0, 30.0);
             match hark {
                 Some(h) => self.waves(ui, pill, b, h, &mut acts),
-                None => self.write(ui, pill, b, busy.is_some(), &mut acts),
+                None => self.write(ui, pill, b, busy.is_some() || speaking, &mut acts),
             }
         }
         // ---- As tall as what there is to read, up to a point
@@ -1237,7 +1293,7 @@ impl App for Qwen {
     fn key(&mut self, cx: &mut Ctx, st: &mut State, vk: u32) -> bool {
         match VIRTUAL_KEY(vk as u16) {
             VK_ESCAPE => {
-                let busy = with(|h| h.busy.is_some() || h.hark.is_some() || h.voice.as_ref().is_some_and(Voice::speaking));
+                let busy = with(|h| h.busy.is_some() || h.hark.is_some() || h.speaking());
                 if busy.unwrap_or(false) {
                     with(Home::stop);
                 } else {
@@ -1271,6 +1327,7 @@ impl App for Qwen {
         st.set_text(FIELD, "");
         with(|h| {
             h.finish();
+            h.begin(false);
             let name = crate::logic::files::file_name(&p);
             h.turns.push(Turn::User(if said.trim().is_empty() { name.to_string() } else { format!("{said}\n{name}") }));
             (h.busy, h.awake) = (Some("Looking".into()), true);

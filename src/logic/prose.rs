@@ -60,7 +60,12 @@ pub fn blocks(md: &str) -> Vec<Block> {
             plain(t.strip_prefix('>').map_or(t, str::trim_start))
         };
         match all.last_mut().filter(|_| open) {
-            Some(Block::Text(s) | Block::Item(_, _, s)) => {
+            // The lines of a poem or an address are meant as such. Those of a list only run on.
+            Some(Block::Text(s)) => {
+                s.push('\n');
+                s.push_str(&text);
+            }
+            Some(Block::Item(_, _, s)) => {
                 s.push(' ');
                 s.push_str(&text);
             }
@@ -141,6 +146,18 @@ fn links(s: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// What an answer is outside of the panel: without the marks, unless it is a table or a program.
+pub fn outside(s: &str) -> String {
+    if s.contains("```") || s.lines().any(|l| l.trim_start().starts_with('|')) {
+        return s.trim().to_string();
+    }
+    let one = |l: &str| {
+        let indent = &l[..l.len() - l.trim_start().len()];
+        format!("{indent}{}", plain(l.trim_start().trim_start_matches('#').trim_start()))
+    };
+    s.trim().lines().map(one).collect::<Vec<_>>().join("\n")
 }
 
 /// What can be read aloud of it.
@@ -241,57 +258,9 @@ const SHORT: [&str; 24] = [
     "sra", "p.ej", "a.m", "p.m",
 ];
 
-/// The languages whose letters a text is written in, where that says anything, as the beginnings of their names:
-/// a voice for another one would only stumble over them.
-pub fn script(text: &str) -> Option<&'static [&'static str]> {
-    let mut n = [0usize; 10];
-    for c in text.chars() {
-        let i = match c as u32 {
-            0x3040..=0x30ff => 0,
-            0xac00..=0xd7af | 0x1100..=0x11ff => 1,
-            0x3400..=0x9fff => 2,
-            0x0400..=0x04ff => 3,
-            0x0600..=0x06ff => 4,
-            0x0590..=0x05ff => 5,
-            0x0900..=0x097f => 6,
-            0x0e00..=0x0e7f => 7,
-            0x0370..=0x03ff => 8,
-            _ if c.is_alphabetic() => 9,
-            _ => continue,
-        };
-        n[i] += 1;
-    }
-    let all: usize = n.iter().sum();
-    // Japanese is mostly written with Chinese signs, and the others tell it apart.
-    if n[0] * 10 > all {
-        return Some(&["ja"]);
-    }
-    let most = (1..9).max_by_key(|i| n[*i]).filter(|i| n[*i] * 3 > all)?;
-    Some(
-        [&["ja"][..], &["ko"], &["zh"], &["ru", "uk", "bg", "sr"], &["ar", "fa", "ur"], &["he"], &["hi", "mr", "ne"], &["th"], &["el"]]
-            [most],
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn whose_letters_they_are() {
-        for (t, want) in [
-            ("It is noon.", None),
-            ("Es ist Mittag, schöne Grüße.", None),
-            ("现在是中午。", Some("zh")),
-            ("いま正午です。", Some("ja")),
-            ("지금은 정오입니다.", Some("ko")),
-            ("Сейчас полдень.", Some("ru")),
-            ("The word 你好 means hello in Chinese.", None),
-            ("42", None),
-        ] {
-            assert_eq!(script(t).map(|l| l[0]), want, "{t}");
-        }
-    }
 
     #[test]
     fn marks_are_taken_out() {
@@ -318,7 +287,7 @@ mod tests {
             blocks(md),
             [
                 Block::Head("Pancakes".into()),
-                t("You need three things:"),
+                t("You need\nthree things:"),
                 i(0, "•", "Flour"),
                 i(0, "•", "Milk, cold"),
                 i(1, "•", "or not"),
@@ -327,7 +296,7 @@ mod tests {
                 Block::Code("x = 1\n\nprint(x)".into()),
                 t("a   b"),
                 t("1   2"),
-                t("Enjoy #hashtag"),
+                t("Enjoy\n#hashtag"),
             ]
         );
         assert_eq!(blocks("Look:\n```\nhalf of i"), [t("Look:"), Block::Code("half of i".into())]);

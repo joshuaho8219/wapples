@@ -106,6 +106,26 @@ they sound alike, such as their, there and they're. Change nothing else: keep th
 pub const PIECE: &str = "Summarize this part of a longer text in at most five sentences. Keep the names, numbers and dates that matter \
 most. Do not go through it line by line: say in one sentence what many lines have in common.";
 
+/// What to call a text that has no name: how it begins, in a few words.
+pub fn title(text: &str) -> String {
+    let marks = |c: char| c.is_whitespace() || "#*_>-`\"'\u{201c}\u{201d}\u{201e}".contains(c);
+    let line = text.lines().map(|l| l.trim_matches(marks)).find(|l| l.chars().any(char::is_alphanumeric)).unwrap_or("");
+    let line = ["Subject:", "Title:", "Betreff:"].iter().find_map(|p| line.strip_prefix(p)).unwrap_or(line);
+    let line: String = line.chars().filter(|c| !"*_`".contains(*c)).collect();
+    // The first sentence is enough, and of a long one its beginning.
+    let first = line.split_inclusive(['.', '!', '?', ':', '\u{3002}']).next().unwrap_or("").trim();
+    let mut short = String::new();
+    for w in first.split_whitespace() {
+        if short.chars().count() + w.chars().count() >= 48 {
+            break;
+        }
+        short += w;
+        short.push(' ');
+    }
+    let short = if short.is_empty() { first.chars().take(40).collect() } else { short };
+    short.trim_matches(|c: char| marks(c) || ".,;:!?\u{3002}".contains(c)).to_string()
+}
+
 /// Take off what models like to put around a result: a fence, or quotation marks that the text did not have.
 pub fn bare<'a>(result: &'a str, text: &str) -> &'a str {
     let mut r = result.trim();
@@ -206,6 +226,21 @@ chloroplasts, where chlorophyll captures the light that drives all of this.";
         }
         let very = format!("This is {}", "very ".repeat(60));
         assert!(rounds(&very).unwrap() < 30);
+    }
+
+    #[test]
+    fn a_text_is_called_by_how_it_begins() {
+        for (t, want) in [
+            ("Dear Ms Lind,\n\nthe heating has been broken since Monday.", "Dear Ms Lind"),
+            ("**Subject:** Broken heating\n\nDear Ms Lind,", "Broken heating"),
+            ("# The roof\n\nIt leaks.", "The roof"),
+            ("The library opens at nine, and children pay nothing. Bring a card.", "The library opens at nine, and children pay"),
+            ("\u{201c}Die Bibliothek \u{f6}ffnet um neun.\u{201d}", "Die Bibliothek \u{f6}ffnet um neun"),
+            ("\n\n---\n", ""),
+            ("", ""),
+        ] {
+            assert_eq!(title(t), want, "{t}");
+        }
     }
 
     #[test]
