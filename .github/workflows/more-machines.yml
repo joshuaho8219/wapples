@@ -3,10 +3,6 @@
 name: more machines
 on:
   workflow_dispatch:
-  # For now.
-  push:
-    branches: ["claude/**"]
-    paths: ["src/**", "assets/**", "tests/windows/**", "Cargo.*", "build.rs"]
 permissions:
   contents: read
 jobs:
