@@ -18,7 +18,7 @@ use std::time::Duration;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-pub const HEIGHT: f32 = 30.0;
+pub const HEIGHT: f32 = crate::logic::framing::MENU_BAR;
 /// Backdrop and menu-owner tags for bars start here.
 pub const TAG: u32 = 100;
 const TEXT: Style = Style::new(13.0).medium().center();

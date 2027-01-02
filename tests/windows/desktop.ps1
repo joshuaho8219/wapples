@@ -64,7 +64,7 @@ Check "frames: the yellow button minimises" ([U]::IsIconic($nh))
 # Window menu > Left Half, by keyboard: open the menu with the mouse, then walk down to it
 Click (Cell "Window") 14; Start-Sleep 1; foreach ($i in 1..5) { Key 0x28; Start-Sleep -Milliseconds 60 }; Key 0x0D; Start-Sleep 1
 "after Left Half: $([U]::Frame($nh))"
-Check "menu bar: Window > Left Half" ([U]::Frame($nh) -eq "0,$Top,$($W / 2),$($H - 81)")
+Check "menu bar: Window > Left Half" ([U]::Frame($nh) -eq "0,$Top,$($W / 2),$($H - 81)"); Start-Sleep 1; "its title bar: $([U]::Bounds('', [U]::Strip($nh)))"; Check "up to the menu bar" ([U]::Bounds("", [U]::Strip($nh)).StartsWith("0,$Bar,$($W / 2),"))
 [U]::MoveWindow($nh, 680, 300, 900, 560, $true) | Out-Null
 
 # A command from the app's own menu, run through ours: Character Map has none, Registry Editor has File > Exit

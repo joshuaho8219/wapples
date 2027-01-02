@@ -87,7 +87,15 @@ pub fn monitor_rect(h: HWND) -> IRect {
 /// Explorer, which keeps the edges of the screen free for others, is not running.
 pub fn has_headroom(h: HWND, strip: f32) -> bool {
     let m = monitor_info(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) });
-    m.is_some_and(|m| frame_rect(h).t - (strip * m.scale).round() as i32 >= m.rect.t)
+    m.is_some_and(|m| crate::logic::framing::kept((frame_rect(h).t - m.rect.t) as f32 / m.scale - strip))
+}
+
+/// What there is on a display for a window of ours, which needs no strip above it, where this much is kept for those of
+/// others. In DIPs.
+pub fn room_without(m: &Monitor, strip: f32) -> IRect {
+    let ours = strip > 0.0 && crate::logic::framing::kept((m.work.t - m.rect.t) as f32 / m.scale - strip);
+    let top = if ours { m.work.t - (strip * m.scale).round() as i32 } else { m.work.t };
+    irect(m.work.l, top.max(m.rect.t), m.work.r, m.work.b)
 }
 
 /// Whether Windows has a window snapped into place. Nothing older than 2019 can say.

@@ -657,7 +657,11 @@ impl Mouth {
                 Ok(sounds::japanese(t, self.words.as_ref().ok_or("its dictionary is broken")?, &foreign))
             }
             // Its own engine knows English, but takes either letters or sounds and not both.
-            _ => sounds::with_pauses(t, |w| espeak(sounds::plain_name(tongues::code(tongue)), w)),
+            Some(_) => sounds::with_pauses(t, |w| espeak(sounds::plain_name(tongues::code(tongue)), w)),
+            None => sounds::with_pauses(t, |w| {
+                let said = espeak(sounds::plain_name(tongues::code(tongue)), w)?;
+                Ok::<_, String>(said.iter().map(|s| sounds::with_accent(s)).collect())
+            }),
         }
     }
 

@@ -10,13 +10,13 @@ use crate::event::{Btn, Ev};
 use crate::geom::*;
 use crate::gfx::*;
 use crate::logic::accel;
-use crate::logic::framing::{button_at, lights, near_buttons, Button, Lights, Order, FIRST, LIGHTS};
+use crate::logic::framing::{button_at, lights, near_buttons, Button, Lights, Order, FIRST, LIGHTS, STRIP};
 use crate::sys::win::*;
 use crate::ui::field::Field;
 use crate::ui::menu::{on_accent, Item, MenuRequest, Place};
 use crate::ui::shadow::Shadow;
 use crate::ui::veil::Veil;
-use crate::ui::window::{refit, set_cursor, set_drag_area, set_headroom, set_largest, set_smallest, Kind, Window};
+use crate::ui::window::{set_cursor, set_drag_area, set_headroom, set_largest, set_smallest, Kind, Window};
 use std::collections::HashMap;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -870,6 +870,8 @@ pub struct Pane {
     near: bool,
     pressing: Option<Button>,
     zoomed: bool,
+    /// Its round buttons are on a bar above the window instead of inside.
+    capped: bool,
     /// How and where it was before it filled the screen.
     before: Option<(u32, IRect, bool)>,
     lights: Option<(Lights, ID2D1Bitmap1)>,
@@ -927,6 +929,7 @@ impl Pane {
             near: false,
             pressing: None,
             zoomed: false,
+            capped: false,
             before: None,
             lights: None,
             dirty: true,
@@ -1001,10 +1004,18 @@ impl Pane {
         self.dirty = true;
     }
 
+    /// Like any other maximised window, this one may then have a bar above it, which has the buttons.
+    fn see_cap(&mut self, cx: &Ctx) {
+        let room = self.zoomed && has_headroom(self.win.hwnd, STRIP);
+        let capped = room && cx.cfg.windows.headroom() > 0.0 && crate::sys::core::running();
+        self.dirty |= capped != self.capped;
+        self.capped = capped;
+    }
+
     /// Settings have changed.
     pub fn reset(&mut self, cx: &Ctx) {
         set_headroom(cx.cfg.windows.headroom());
-        refit(self.win.hwnd);
+        self.see_cap(cx);
         self.reconsider(cx);
         self.dirty = true;
     }
@@ -1018,6 +1029,7 @@ impl Pane {
             Ev::Resized | Ev::Dpi(_) => {
                 let k = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(self.win.hwnd) } as f32 / 96.0;
                 self.zoomed = unsafe { IsZoomed(self.win.hwnd).as_bool() };
+                self.see_cap(cx);
                 if let Err(e) = self.win.fit(&cx.gpu, k) {
                     crate::log!("window resize: {e}");
                 }
@@ -1066,7 +1078,7 @@ impl Pane {
                     self.dirty = true;
                     return;
                 }
-                let near = !self.spec.bare && near_buttons(x, y - row);
+                let near = !self.capped && !self.spec.bare && near_buttons(x, y - row);
                 let over = if near && button_at(x, y - row).is_some() { 0 } else { self.st.at(x, y) };
                 if over != self.st.hover || near != self.near || self.st.held != 0 {
                     (self.st.hover, self.near) = (over, near);
@@ -1086,7 +1098,7 @@ impl Pane {
                 (self.st.pos, self.st.from) = ((x, y), (x, y));
                 self.st.trail = vec![(x, y)];
                 self.dirty = true;
-                if let Some(b) = button_at(x, y - row).filter(|_| !self.spec.bare) {
+                if let Some(b) = button_at(x, y - row).filter(|_| !self.capped && !self.spec.bare) {
                     self.pressing = Some(b);
                     return;
                 }
@@ -1336,6 +1348,7 @@ impl Pane {
         for r in self.st.rolls.values_mut() {
             r.drawn = false;
         }
+        let capped = self.capped;
         let mut ui = Ui {
             c,
             cx,
@@ -1343,7 +1356,7 @@ impl Pane {
             th,
             w,
             h,
-            lights: FIRST + LIGHTS.0 - LIGHTS.1 * 0.5 + 12.0,
+            lights: if capped { 12.0 } else { FIRST + LIGHTS.0 - LIGHTS.1 * 0.5 + 12.0 },
             hits: vec![],
             clips: vec![],
             busy: false,
@@ -1366,7 +1379,7 @@ impl Pane {
             }
         }
         let bald = self.app.bald();
-        if !spec.bare && !bald {
+        if !capped && !spec.bare && !bald {
             let able = [true, true, spec.sizes()];
             let look = Lights { order: Order::Usual, active: ui.st.active, hover: self.near, pressed: self.pressing, able, dark: th.dark };
             let k = ui.c.scale();
@@ -1459,7 +1472,7 @@ impl Pane {
         let px = |r: Rect| irect((r.x * k) as i32, (r.y * k) as i32, (r.right() * k).ceil() as i32, (r.bottom() * k).ceil() as i32);
         let band = rect(0.0, 0.0, self.win.size().0, self.spec.bar);
         let mut but: Vec<IRect> = self.st.hits.iter().filter(|h| h.r.y < band.h).map(|h| px(h.r)).collect();
-        if !self.spec.bare {
+        if !self.capped && !self.spec.bare {
             but.push(px(rect(0.0, self.spec.row - 11.0, FIRST + LIGHTS.0 - 8.0, 22.0)));
         }
         if self.st.alert.is_some() {

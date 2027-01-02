@@ -246,6 +246,81 @@ pub fn from_espeak(line: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The sounds of a language that none of the natural voices has learned, in those of English, which all of them can
+/// make: the way that somebody speaks it who has only heard of it.
+pub fn with_accent(s: &str) -> String {
+    const LONG: [(&str, &str); 23] = [
+        ("t\u{255}", "\u{2a7}"),
+        ("d\u{291}", "\u{2a4}"),
+        ("t\u{282}", "\u{2a7}"),
+        ("d\u{290}", "\u{2a4}"),
+        ("\u{254}\u{f8}", "Y"),
+        ("\u{254}\u{28f}", "Y"),
+        ("\u{153}y", "W"),
+        ("\u{25b}i", "A"),
+        ("\u{28c}u", "O"),
+        ("e\u{2d0}", "A"),
+        ("o\u{2d0}", "O"),
+        ("\u{f8}\u{2d0}", "\u{25c}\u{279}"),
+        ("j\u{2b2}", "j"),
+        ("\u{272}\u{2b2}", "\u{272}"),
+        // What comes after a soft consonant is soft enough.
+        ("\u{2b2}i", "i"),
+        ("\u{2b2}\u{2c8}i", "\u{2c8}i"),
+        ("\u{2b2}\u{2cc}i", "\u{2cc}i"),
+        ("\u{2b2}j", "j"),
+        ("\u{2b2} ", " "),
+        ("\u{25c} ", "\u{259}\u{279} "),
+        ("\u{250} ", "\u{259}\u{279} "),
+        ("y\u{2d0}", "u"),
+        ("\u{26b}\u{2b2}", "l"),
+    ];
+    let mut s = format!("{s} ");
+    for (a, b) in LONG {
+        s = s.replace(a, b);
+    }
+    let mut out = String::new();
+    for c in s.trim_end().chars() {
+        out += match c {
+            'a' | '\u{251}' | '\u{252}' => "\u{251}",
+            'e' | '\u{e6}' => "\u{25b}",
+            'o' => "\u{254}",
+            'y' => "u",
+            '\u{28f}' | '\u{26f}' | '\u{275}' => "\u{28a}",
+            '\u{f8}' | '\u{153}' | '\u{276}' => "\u{25c}",
+            '\u{268}' => "\u{26a}",
+            '\u{264}' => "\u{28c}",
+            '\u{250}' => "\u{259}",
+            '\u{e7}' | '\u{255}' | '\u{282}' => "\u{283}",
+            '\u{291}' | '\u{290}' => "\u{292}",
+            'x' | '\u{3c7}' | 'c' | 'q' => "k",
+            'r' | '\u{27e}' | '\u{280}' | '\u{281}' | '\u{27b}' | '\u{27d}' => "\u{279}",
+            '\u{263}' | '\u{25f}' | '\u{262}' | 'g' => "\u{261}",
+            '\u{3b2}' | '\u{28b}' => "v",
+            '\u{278}' => "f",
+            '\u{272}' => "nj",
+            '\u{28e}' => "lj",
+            '\u{266}' | '\u{127}' => "h",
+            '\u{26b}' | '\u{26d}' | '\u{26c}' | '\u{29f}' => "l",
+            '\u{2a6}' => "ts",
+            '\u{2a3}' => "dz",
+            '\u{288}' => "t",
+            '\u{256}' => "d",
+            '\u{273}' => "n",
+            '\u{271}' => "m",
+            '\u{2b2}' => "j",
+            '\u{303}' => "n",
+            // Everything that only says how long, how breathy or how high, and the stops in the throat.
+            '\u{2d0}' | '\u{2d1}' | '\u{2b0}' | '\u{2b7}' | '\u{2e4}' | '\u{2e0}' | '\u{294}' | '\u{295}' | '0'..='9' => "",
+            _ => {
+                out.push(c);
+                continue;
+            }
+        };
+    }
+    out
+}
+
 // ---- Japanese -------------------------------------------------------------------------------------
 
 /// Japanese, with the words as a dictionary tells them apart.
@@ -315,6 +390,21 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(from_espeak(e), want);
+        }
+    }
+
+    #[test]
+    fn other_languages_get_an_accent() {
+        // Die Bibliothek öffnet um neun Uhr. Kinder zahlen nichts.
+        assert_eq!(with_accent("diː bˌɪblɪoːtˈeːk ˈœfnət ʊm nˈɔøn ˈuːɾ"), "di bˌɪblɪOtˈAk ˈɜfnət ʊm nˈYn ˈuɹ");
+        assert_eq!(with_accent("kˈɪndɜ ʦˈɑːlən nˈɪçts"), "kˈɪndəɹ tsˈɑlən nˈɪʃts");
+        assert_eq!(with_accent(""), "");
+        // Nothing is left that the voices have not learned: Russian, Polish, Turkish, Vietnamese.
+        let odd = "çxʁɾryøœɯɨɲʎʲʦː\u{303}0123456789";
+        for e in ["bʲibɭʲiʌtʲˈeka ʌtkryvˈɑjiʦʌ", "dʑˈɛtɕi ɲʲɛ pwˈaʦɔ\u{303}", "kytøphanˈɛ aʧɯɫˈɯjɔr", "vˈiɛ6n mˈəː4"]
+        {
+            let s = with_accent(e);
+            assert!(!s.is_empty() && !s.chars().any(|c| odd.contains(c)) && !s.contains("jj"), "{s}");
         }
     }
 

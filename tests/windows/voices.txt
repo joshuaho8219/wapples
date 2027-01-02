@@ -29,6 +29,10 @@ one-zh|The library opens at nine, and children pay nothing.
 one-zh|今天我们学一句英文：The weather is beautiful today. 请跟我读。
 one-en|图书馆九点开门，孩子们不用付钱。
 one-en|La biblioteca abre a las nueve, y los niños no pagan nada.
-one-en|Die Bibliothek öffnet um neun Uhr, und die Kinder zahlen nichts.
 one-fr|The library opens at nine, and children pay nothing.
 one-ja|The library opens at nine, and children pay nothing.
+far-en|Die Bibliothek öffnet um neun Uhr, und die Kinder zahlen nichts.
+far-zh|Guten Morgen, heute ist das Wetter schön, und wir gehen in den Park.
+far-en|De bibliotheek gaat om negen uur open, en kinderen hoeven niet te betalen.
+far-en|Biblioteka jest otwarta od dziewiątej, a dzieci nie płacą.
+far-en|Библиотека открывается в девять часов, и дети ничего не платят.

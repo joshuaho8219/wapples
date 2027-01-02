@@ -29,6 +29,15 @@ impl Button {
 // All in DIPs.
 /// Height of a strip that sits above a window.
 pub const STRIP: f32 = 28.0;
+/// Height of the menu bar.
+pub const MENU_BAR: f32 = 30.0;
+
+/// Whether the space that begins this far below the top of a screen is what is kept there for strips: right below the
+/// menu bar, or at the very top where there is none. Otherwise, something of another program is in between.
+pub fn kept(top: f32) -> bool {
+    // The borders of a maximised window count for some programs.
+    [0.0, MENU_BAR].iter().any(|t| (t - 9.0..=t + 1.0).contains(&top))
+}
 /// From the left edge to the middle of the first button, and from one button to the next.
 pub const FIRST: f32 = 21.0;
 pub const PITCH: f32 = 21.0;
@@ -193,6 +202,8 @@ pub struct Strip<'a> {
     /// Room around the strip for its shadow.
     pub margin: i32,
     pub color: Color,
+    /// The colours from left to right, where there is more than one.
+    pub blend: Option<&'a [[u8; 3]]>,
     pub cover: Option<&'a Cover>,
     pub lights: &'a Pixels,
     /// Hide the hairline along the window's own top edge.
@@ -229,7 +240,13 @@ impl Strip<'_> {
         // A window that fills the screen has no edges to show.
         let line = if m == 0 { 0.0 } else { 1.0 };
         let edge = if dark { Color::WHITE.alpha(0.16 * line) } else { Color::BLACK.alpha(0.17 * line) };
-        let fill = [self.color.b, self.color.g, self.color.r];
+        let even = [self.color.b, self.color.g, self.color.r];
+        let blend = self.blend.filter(|b| !b.is_empty() && self.w > 0);
+        // A window that has just been made wider has more columns than have been looked at.
+        let fill = |x: i32| {
+            let at = |b: &[[u8; 3]]| b[((x - m).clamp(0, self.w - 1) as usize * b.len() / self.w as usize).min(b.len() - 1)];
+            blend.map_or(even, |b| at(b).map(|v| v as f32 / 255.0))
+        };
         let r = self.radius;
         // Distance outside a shape with rounded top corners and no bottom.
         let dist = |x: f32, y: f32| {
@@ -249,7 +266,7 @@ impl Strip<'_> {
                 // The long middle part is the same all the way across.
                 if sy > r.max(1.0) && x > m + 1 && x < m + self.w - 2 {
                     let i = ((y * w + x) * 4) as usize;
-                    put(&mut out.data[i..i + 4], fill, 1.0);
+                    put(&mut out.data[i..i + 4], fill(x), 1.0);
                     continue;
                 }
                 let sx = (x - m) as f32 + 0.5;
@@ -263,7 +280,7 @@ impl Strip<'_> {
                 }
                 if cover > 0.0 {
                     let line = clamp01(1.0 - (d + 0.9).abs()) * edge.a;
-                    let e = [edge.b, edge.g, edge.r];
+                    let (e, fill) = ([edge.b, edge.g, edge.r], fill(x));
                     for c in 0..3 {
                         px[c] = (fill[c] * (1.0 - line) + e[c] * line) * cover;
                     }
@@ -285,14 +302,14 @@ impl Strip<'_> {
                     let a = clamp01((dx * dx + dy * dy).sqrt() - self.native + 1.6);
                     for px in [m + x, m + self.w - 1 - x] {
                         let i = (((m + self.above + y) * w + px) * 4) as usize;
-                        put(&mut out.data[i..i + 4], fill, a);
+                        put(&mut out.data[i..i + 4], fill(px), a);
                     }
                 }
             }
         }
         if self.seam {
             let i = (((m + self.above) * w + m) * 4) as usize;
-            out.data[i..i + self.w as usize * 4].chunks_exact_mut(4).for_each(|p| put(p, fill, 1.0));
+            (m..).zip(out.data[i..i + self.w as usize * 4].chunks_exact_mut(4)).for_each(|(x, p)| put(p, fill(x), 1.0));
         }
         if let Some(c) = self.cover {
             for (y, row) in c.rows.iter().enumerate() {
@@ -508,6 +525,18 @@ pub fn pane(w: i32, h: i32, r: f32, k: f32) -> Pixels {
     out
 }
 
+/// A row of pixels as colours from left to right, if they only change little by little: a gradient, or glass. Nothing if
+/// there is something in it that has an end, or if it has the same colour all along.
+pub fn blended(bgra: &[u8]) -> Option<Vec<[u8; 3]>> {
+    let px: Vec<[u8; 3]> = bgra.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
+    let apart = |a: &[u8; 3], b: &[u8; 3]| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+    let first = px.first()?;
+    let even = px.iter().all(|p| apart(p, first) <= 2);
+    // Glass is a little restless, so what counts is where it is a few pixels further on.
+    let smooth = px.windows(5).all(|w| apart(&w[0], &w[4]) <= 14);
+    (!even && smooth).then_some(px)
+}
+
 /// The colour most of a row of pixels shares, if there is one.
 pub fn prevailing(bgra: &[u8]) -> Option<Color> {
     let px: Vec<[i32; 3]> = bgra.chunks_exact(4).map(|p| [p[2] as i32, p[1] as i32, p[0] as i32]).collect();
@@ -542,6 +571,7 @@ mod tests {
             native,
             margin: 20,
             color: hex(0xf0f2f5),
+            blend: None,
             cover,
             lights: l,
             seam: false,
@@ -560,6 +590,14 @@ mod tests {
         assert!([(0, 0), (0, 14), (399, 27), (200, 0), (399, 0)].iter().all(|(x, y)| p.at(*x, *y) == plain));
         // Anywhere else, there is a fine line all around it.
         assert!(sample(None, 8.0, 0).at(20, 20 + 24) != plain);
+    }
+
+    #[test]
+    fn strips_keep_to_their_room() {
+        // Maximised below the menu bar, without one, and with borders that count.
+        assert!([58.0, 28.0, 50.0, 20.0].iter().all(|t| kept(t - STRIP)));
+        // Right below the menu bar without any room, and with a toolbar of another program in between.
+        assert!(![0.0, 30.0, 90.0, 106.0, 68.0].iter().any(|t| kept(t - STRIP)));
     }
 
     #[test]
@@ -588,6 +626,24 @@ mod tests {
         // Notches under the strip are filled, and the window itself is left alone.
         assert_eq!((p.at(20, 48)[3], p.at(419, 48)[3]), (255, 255));
         assert_eq!((p.at(28, 56 - 1)[3], p.at(200, 50)[3]), (0, 0));
+    }
+
+    #[test]
+    fn a_strip_goes_on_with_a_gradient() {
+        let row: Vec<u8> = (0..400).flat_map(|x| [(x / 2) as u8, 100, 200, 255]).collect();
+        let b = blended(&row).expect("a gradient");
+        let l = lights(&look(Order::Usual), 1.0);
+        let p = Strip { blend: Some(&b), ..strip(&l, None, 8.0, 0) }.draw();
+        for x in [100u32, 200, 390] {
+            assert_eq!(p.at(20 + x, 20 + 24), [(x / 2) as u8, 100, 200, 255]);
+        }
+        // Wider than when it was looked at, it is stretched.
+        let wide = Strip { w: 800, blend: Some(&b), ..strip(&l, None, 8.0, 0) }.draw();
+        assert_eq!(wide.at(20 + 400, 20 + 24)[0], 100);
+        // One colour is one colour, and a tab is not to be drawn up into it.
+        let plain = |f: &dyn Fn(i32) -> u8| blended(&(0..400).flat_map(|x| [f(x), 9, 9, 255]).collect::<Vec<u8>>());
+        assert_eq!(plain(&|x| 50 + (x % 2) as u8), None);
+        assert_eq!(plain(&|x| if (100..180).contains(&x) { 255 } else { 90 }), None);
     }
 
     #[test]

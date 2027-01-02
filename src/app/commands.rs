@@ -128,12 +128,15 @@ impl App {
                 let _ = PostMessageW(Some(hw(h)), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
             Cmd::Arrange(h, r) => {
-                let work = monitor_info(unsafe {
+                let m = monitor_info(unsafe {
                     windows::Win32::Graphics::Gdi::MonitorFromWindow(hw(h), windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST)
-                })
-                .map(|m| m.work);
-                if let Some(w) = work {
-                    arrange(hw(h), r, w);
+                });
+                if let Some(mut m) = m {
+                    // Ours never have a bar on top, and need no room for one.
+                    if is_ours(hw(h)) {
+                        m.work = room_without(&m, cx.cfg.windows.headroom());
+                    }
+                    arrange(hw(h), r, m.work);
                 }
             }
             Cmd::SnapLayouts(h) => {

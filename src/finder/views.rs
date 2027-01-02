@@ -287,7 +287,10 @@ impl FileWindow {
     pub fn handles(&self) -> Vec<Rect> {
         let (s, w) = (self.sheet(), self.win.size().0);
         let top = self.side_top();
-        let mut v = vec![rect(FIRST + LIGHTS.0, 0.0, SIDE - FIRST - LIGHTS.0, top - 6.0), rect(0.0, top - 6.0, SIDE, 6.0)];
+        let mut v = match self.capped {
+            true => vec![rect(0.0, 0.0, SIDE, top)],
+            false => vec![rect(FIRST + LIGHTS.0, 0.0, SIDE - FIRST - LIGHTS.0, top - 6.0), rect(0.0, top - 6.0, SIDE, 6.0)],
+        };
         let mut x = SIDE;
         let mut row: Vec<Rect> = self.hits.iter().map(|h| h.1).filter(|r| r.x > SIDE && r.bottom() < s.y + BAR).collect();
         row.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -376,8 +379,10 @@ impl FileWindow {
             able: [able; 3],
             dark: cx.dark,
         };
-        if let Ok(b) = image::to_bitmap(&lights(&look, c.scale()), c.gpu) {
-            c.bitmap(&b, rect(FIRST - LIGHTS.1 * 0.5, LIGHT_ROW - LIGHTS.1 * 0.5, LIGHTS.0, LIGHTS.1).snap(c.scale()), 1.0);
+        if !self.capped {
+            if let Ok(b) = image::to_bitmap(&lights(&look, c.scale()), c.gpu) {
+                c.bitmap(&b, rect(FIRST - LIGHTS.1 * 0.5, LIGHT_ROW - LIGHTS.1 * 0.5, LIGHTS.0, LIGHTS.1).snap(c.scale()), 1.0);
+            }
         }
         let (h, top) = (self.win.size().1, self.side_top());
         c.push_clip(rect(0.0, top - 2.0, SIDE, h - top - 6.0));
@@ -422,9 +427,13 @@ impl FileWindow {
         hits.retain(|h| h.1.y >= top - 6.0);
     }
 
-    /// Where the sidebar's list begins: below the window's buttons.
+    /// Where the sidebar's list begins: below the window's buttons, if they are in here.
     fn side_top(&self) -> f32 {
-        50.0
+        if self.capped {
+            12.0
+        } else {
+            50.0
+        }
     }
 
     fn side_room(&self, sh: &Shared) -> f32 {

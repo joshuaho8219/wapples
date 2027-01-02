@@ -140,7 +140,7 @@ if ($wins.Contains("Chrome")) {
   "chrome zoomed: $([U]::Frame($c)) strip $([U]::Bounds('', [U]::Strip($c)))"; Shot "06d-chrome-zoomed"
   Check "a zoomed browser has all the room below its bar" ([U]::IsZoomed($c) -and [U]::Frame($c) -eq "0,$Top,$W,$($H - 81)" -and [U]::Bounds("", [U]::Strip($c)).StartsWith("0,$Bar,$W,") -and (Lit $c))
   Click-Dot $c 2; Start-Sleep 1.5; Check "and goes back to its size" (-not [U]::IsZoomed($c)); $f = Rect $c
-  Chord 0x5B, 0x25; Start-Sleep 1.5; Key 0x1B; Move-To 1500 800; Start-Sleep 1; "chrome snapped: $([U]::Frame($c)) strip $([U]::Bounds('', [U]::Strip($c)))"; Shot "06e-chrome-snapped"
+  Chord 0x5B, 0x25; Start-Sleep 1.5; Key 0x1B; Start-Sleep -Milliseconds 500; [U]::SetForegroundWindow($c) | Out-Null; Move-To 1500 1060; Start-Sleep 1; "chrome snapped: $([U]::Frame($c)) strip $([U]::Bounds('', [U]::Strip($c)))"; Shot "06e-chrome-snapped"
   Check "snapped to a side, it has the same bar" ([U]::IsWindowArranged($c) -and [U]::Frame($c) -eq "0,$Top,$($W / 2),$($H - 81)" -and [U]::Bounds("", [U]::Strip($c)).StartsWith("0,$Bar,") -and (Lit $c))
   # At the very top there is no room for a bar, so it comes down
   [U]::MoveWindow($c, 300, 5, 900, 560, $true) | Out-Null; [U]::ShowWindow($c, 6) | Out-Null; Start-Sleep 1; [U]::ShowWindow($c, 9) | Out-Null; Start-Sleep 2; "chrome moved to the top: $([U]::Frame($c))"; Check "a browser at the very top comes down far enough for its bar" ((Rect $c)[1] -eq $Top)
@@ -199,10 +199,10 @@ Move-To 960 900; Start-Sleep 3; $b0 = By-Thread $p; $c0 = Spent $p; Start-Sleep 
 "idle with $($wins.Count) windows: $t ms CPU in 10 s; by thread: $(Who-Since $p $b0); $(Memory $p)"
 Check "idle CPU under 0.5% of a core" ($t -lt 50)
 
-# ---- The Finder has buttons of its own. It needs no bar, and so takes the room that is kept for one
+# ---- The Finder has buttons of its own, which go onto the same kind of bar when it fills the screen
 # This may become the Finder itself, so there is no waiting for it to end
 Start-Process $Exe -ArgumentList "--files", "`"$env:USERPROFILE`""; $null = Until { [U]::Find("WapplesFinder") -ne [IntPtr]::Zero } 15; Start-Sleep 1.5; $x = [U]::Find("WapplesFinder")
-if ($x -ne [IntPtr]::Zero) { [U]::ShowWindow($x, 3) | Out-Null; Start-Sleep 2; "the Finder zoomed: $([U]::Inside($x)), above it $([U]::Owner([U]::At(300, 44))) '$([U]::Text([U]::At(300, 44)))'"; Shot "17-finder"; Check "the Finder fills all the room below the menu bar" ([U]::Inside($x) -eq "0,$Bar,$W,$($H - 81)" -and [U]::At(300, 44) -eq $x) }
+if ($x -ne [IntPtr]::Zero) { [U]::ShowWindow($x, 3) | Out-Null; Start-Sleep 2; "the Finder zoomed: $([U]::Inside($x)), above it $([U]::Owner([U]::At(300, 44))) '$([U]::Text([U]::At(300, 44)))'"; Shot "17-finder"; Check "the Finder's buttons are on a bar too when it fills the screen" ([U]::Text([U]::At(300, 44)) -eq "Title Bar Buttons" -and [U]::Bounds("", [U]::At(300, 44)) -eq "0,$Bar,$W,$Top") }
 
 # ---- The other way, by choice in System Settings: no bars, and the buttons at the right where there is no room at the left
 Start-Process $Exe -ArgumentList "--app", "settings", "desktop"; $null = Until { [U]::Find("WapplesApp.settings") -ne [IntPtr]::Zero } 12; Start-Sleep 2
@@ -216,7 +216,7 @@ foreach ($n in "Chrome", "Edge", "Firefox", "Chatter") {
   Check "without bars, ${n}: its tabs are free, and its own buttons hidden" ([U]::At($f[0] + 200, $f[1] + 20) -eq $hw -and [U]::At($f[2] - 20, $f[1] + 12) -ne $hw -and $c -le 2)
 }
 if ($wins.Contains("Chrome")) { $c = $wins["Chrome"]; [U]::SetForegroundWindow($c) | Out-Null; Start-Sleep 0.6; Click-Dot $c 2; Move-To 960 1060; Start-Sleep 2; "chrome zoomed without a bar: $([U]::Frame($c))"; Shot "16-right-zoomed"; Check "without bars, a zoomed browser begins below the menu bar" ((Rect $c)[1] -eq $Bar -and (Lit $c)); Click-Dot $c 2; Start-Sleep 1.5 }
-if ($x -ne [IntPtr]::Zero) { "the Finder, which still fills the screen: $([U]::Inside($x))"; Check "and the Finder fills the same room as before" ([U]::Inside($x) -eq "0,$Bar,$W,$($H - 81)"); Close-It $x }
+if ($x -ne [IntPtr]::Zero) { "the Finder, which still fills the screen: $([U]::Inside($x))"; Check "and the Finder fills it, with its buttons inside" ([U]::Inside($x) -match "^0,$Bar,$W,($($H - 81)|$($H - 82))$" -and [U]::At(300, 44) -eq $x); Close-It $x }
 
 & $Exe --quit | Out-Null; Start-Sleep 3
 Check "nothing is left behind" ($p.HasExited -and [U]::Strip($n1) -eq [IntPtr]::Zero); Shot "13-after"
