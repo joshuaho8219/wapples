@@ -11,11 +11,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
-    name: try-${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+        part: [small, "brave,vivaldi", "opera,vscode", "discord,slack", "spotify,thunderbird,obsidian"]
+    name: try-${{ matrix.part }}
+    runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
-        run: ./.github/try.ps1
+        run: ./.github/try.ps1 -Part "${{ matrix.part }}"

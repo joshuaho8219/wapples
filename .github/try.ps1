@@ -1,5 +1,5 @@
 # For now: what is at the left end of browsers' title rows, how to get at it while something covers it, and whether a click can be handed on.
-param([string]$Out = "shots"); $Exe = "$PSScriptRoot/try.ps1"
+param([string]$Out = "shots", [string]$Part = ""); $Exe = "$PSScriptRoot/try.ps1"
 . "$PSScriptRoot/../tests/windows/lib.ps1"
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -37,19 +37,29 @@ function Row-Of($h, $name, $k = 1) {
 function Pin($h) { $f = [int[]][U]::Frame($h).Split(","); Click ($f[0] + 90) ($f[1] + 20) -Right; Start-Sleep 1.2; Write-Keys "p"; Start-Sleep 1.5 }
 function Front($h) { [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 1; Move-To 1500 900; Start-Sleep -Milliseconds 400 }
 function Away { [U]::SetForegroundWindow([U]::Find("Progman")) | Out-Null; $null = Start-Process notepad; Start-Sleep 2 }
-foreach ($n in "chrome", "edge") {
-  $own = if ($n -eq "edge") { "edge" } else { "chrome" }
-  $a = Open-It $n "a" @("${own}://version", (Page "Second"), (Page "Third")); Front $a; Row-Of $a "$n-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $a "$n-two"; Away; Row-Of $a "$n-two-behind"; Front $a; Write-Keys "^1"; Start-Sleep 1; Away; Row-Of $a "$n-one-behind"; Front $a
-  [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 1.5; Row-Of $a "$n-one-zoomed"; Write-Keys "^2"; Start-Sleep 1; Row-Of $a "$n-two-zoomed"; [U]::ShowWindow($a, 9) | Out-Null; Start-Sleep 1
-  Write-Keys "^1"; Start-Sleep 1; Pin $a; Front $a; Row-Of $a "$n-pinned-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $a "$n-pinned-two"; $f = [int[]][U]::Frame($a).Split(","); Click ($f[0] + 150) ($f[1] + 20) -Right; Start-Sleep 1.2; Write-Keys "p"; Start-Sleep 1.5; Front $a; Write-Keys "^3"; Start-Sleep 1; Row-Of $a "$n-pinned-both"
-  $b = Open-It $n "b" (1..24 | ForEach-Object { Page "Page number $_" }); Front $b; Row-Of $b "$n-many-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $b "$n-many-two"
-  $e = Open-It $n "e" (1..12 | ForEach-Object { Page "Page number $_" }); Front $e; Row-Of $e "$n-dozen-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $e "$n-dozen-two"
-  $d = Open-It $n "d" @("${own}://version", (Page "Second")) @("--force-dark-mode", "--force-device-scale-factor=1.5"); if ($d) { Front $d; Row-Of $d "$n-dark-large" 1.5; Write-Keys "^2"; Start-Sleep 1; Row-Of $d "$n-dark-large-two" 1.5 }
-  Get-Process $(if ($n -eq "edge") { "msedge" } else { $n }) -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+function Any-Top { $x = [IntPtr]::Zero; while (($x = [U]::FindWindowEx([IntPtr]::Zero, $x, [NullString]::Value, [NullString]::Value)) -ne [IntPtr]::Zero) { if ([U]::IsWindowVisible($x)) { $f = [int[]][U]::Frame($x).Split(","); if ($f[2] - $f[0] -gt 420 -and $f[3] - $f[1] -gt 250) { $x } } } }
+function Small($h, $name, $w, $d) {
+  $r = New-Object V+RECT; [V]::GetWindowRect($h, [ref]$r) | Out-Null; $f = [int[]][U]::Frame($h).Split(","); $dx = $f[0] - $r.L; $dy = $f[1] - $r.T; $t = [Diagnostics.Stopwatch]::StartNew()
+  $b = New-Object System.Drawing.Bitmap ($dx + $w), ($dy + $d); $g = [System.Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc(); $ok = [V]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose(); $ms = $t.ElapsedMilliseconds; $hash = 0; for ($x = $dx + 2; $x -lt $dx + $w; $x += 7) { $hash = ($hash * 31 + $b.GetPixel($x, $dy + 20).ToArgb()) -band 0xffffff }
+  "$name ${w}x$d of a window of $($f[2] - $f[0])x$($f[3] - $f[1]): $ok in $ms ms, sum $hash, at 2: $($b.GetPixel($dx + 2, $dy + 20).Name), at 10: $($b.GetPixel($dx + 10, $dy + 20).Name), at 45: $($b.GetPixel($dx + 45, $dy + 20).Name)"; $b.Dispose()
 }
-$a = Open-It "firefox" "a" @("about:preferences", "about:support", (Page "Third")); if ($a) {
-  [U]::MoveWindow($a, 60, 60, 1100, 500, $true) | Out-Null; Start-Sleep 2; Front $a; Write-Keys "^1"; Start-Sleep 1; Row-Of $a "firefox-one"; Write-Keys "^2"; Start-Sleep 1; Row-Of $a "firefox-two"; Away; Row-Of $a "firefox-two-behind"; Front $a; [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 1.5; Row-Of $a "firefox-two-zoomed"; Write-Keys "^1"; Start-Sleep 1; Row-Of $a "firefox-one-zoomed"
-  [U]::ShowWindow($a, 9) | Out-Null; Start-Sleep 1; Pin $a; Front $a; Row-Of $a "firefox-pinned"; [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 1.5; Row-Of $a "firefox-pinned-zoomed"; Shot "firefox" }
-Start-Process explorer.exe $env:USERPROFILE; Start-Sleep 5; $x = [U]::Find("CabinetWClass"); if ($x -ne [IntPtr]::Zero) { Front $x; Row-Of $x "explorer" }
-if (Get-Command wt.exe -ErrorAction SilentlyContinue) { Start-Process wt.exe; Start-Sleep 6; $x = [U]::Find("CASCADIA_HOSTING_WINDOW_CLASS"); if ($x -ne [IntPtr]::Zero) { Front $x; Row-Of $x "terminal" } }
+if ($Part -eq "small") {
+  foreach ($n in "chrome", "edge", "firefox") {
+    $a = Open-It $n "a" @((Page "First"), (Page "Second")); Front $a
+    foreach ($q in 1..3) { Small $a "$n" 130 40; Small $a "$n" 1100 500 }
+    Away; Small $a "$n, covered" 130 40; Small $a "$n, covered" 1100 500; Front $a; [U]::ShowWindow($a, 3) | Out-Null; Start-Sleep 2; foreach ($q in 1..3) { Small $a "$n, zoomed" 130 40; Small $a "$n, zoomed" 1920 1000 }
+    [U]::ShowWindow($a, 6) | Out-Null; Start-Sleep 2; Small $a "$n, minimized" 130 40; [U]::ShowWindow($a, 9) | Out-Null; Start-Sleep 1
+    Get-Process $(if ($n -eq "edge") { "msedge" } else { $n }) -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+  }
+} else {
+  foreach ($n in $Part.Split(",")) {
+    $null = choco install $n -y --no-progress --limit-output --ignore-checksums 2>&1 | Out-String; "choco $n gave $LASTEXITCODE"; Get-Process | Where-Object { $_.ProcessName -match "^($n|code|chrome)" -and $_.MainWindowHandle -ne 0 } | ForEach-Object { "already there: $($_.ProcessName)" }
+    $key = @{ vscode = "Visual Studio Code"; "opera" = "Opera"; "github-desktop" = "GitHub Desktop" }[$n]; if (!$key) { $key = $n }
+    $lnk = Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu", "$env:USERPROFILE\Desktop", "$env:PUBLIC\Desktop" -Recurse -Filter "*.lnk" -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match [regex]::Escape($key) } | Select-Object -First 1
+    if (!$lnk) { "no shortcut for $n"; continue }
+    $was = Any-Top; Start-Process $lnk.FullName; $null = Until { (Any-Top | Where-Object { $_ -notin $was }).Count -gt 0 } 60; Start-Sleep 12
+    $i = 0; foreach ($x in (Any-Top | Where-Object { $_ -notin $was } | Select-Object -First 2)) { $i++; "$n ${i}: class $([U]::Class($x)), title '$([U]::Text($x))'"; Front $x; Row-Of $x "$n-$i"; [U]::ShowWindow($x, 3) | Out-Null; Start-Sleep 2; Row-Of $x "$n-$i-zoomed"; [U]::ShowWindow($x, 9) | Out-Null; Start-Sleep 1 }
+    Shot "$n-all"; foreach ($x in (Any-Top | Where-Object { $_ -notin $was })) { [U]::PostMessage($x, 0x10, 0, 0) | Out-Null }; Start-Sleep 2
+  }
+}
 Shot "all"; Finish
